@@ -102,6 +102,7 @@ type Server struct {
 	factory          http.Handler       // nil unless factory.url is set; serves POST /factory/webhook
 	mcp              http.Handler       // nil unless server.mcp.enabled; serves /mcp from this replica's own catalog
 	kbui             http.Handler       // nil unless server.kb_ui.enabled; serves /kb from this replica's own catalog
+	uiapi            http.Handler       // optional JSON/SSE UI API mounted at /api/
 	seenEvents       *seenSet           // Slack event_id dedup for delivery retries
 	telemetryMetrics *telemetry.Metrics // nil unless telemetry is configured; nil-safe throughout
 	// eventDispatcher and busyDispatcher run detached mention handlers and the
@@ -228,6 +229,7 @@ type Actions struct {
 	Factory      http.Handler       // opt-in agent factory webhook receiver (factory.url); mounted at POST /factory/webhook
 	MCP          http.Handler       // opt-in read-only KB tools (server.mcp); mounted at /mcp, never forwarded
 	KBUI         http.Handler       // opt-in read-only KB HTML explorer (server.kb_ui); mounted at /kb, never forwarded
+	UIAPI        http.Handler       // optional JSON/SSE UI API handler mounted at /api/
 	Metrics      *telemetry.Metrics // optional; nil-safe — powers the mentions-dropped-on-saturation counter
 	// FeedbackEnabled reports whether ANY enabled transport offers a 👍/👎 control
 	// (notify.slack.feedback_buttons or notify.matrix.feedback_reactions) — a
@@ -268,6 +270,7 @@ func New(ready func() bool, acts Actions, built []source.Built, pipe *source.Pip
 		factory:          liveIface(acts.Factory),
 		mcp:              liveIface(acts.MCP),
 		kbui:             liveIface(acts.KBUI),
+		uiapi:            liveIface(acts.UIAPI),
 		seenEvents:       newSeenSet(1024),
 		telemetryMetrics: acts.Metrics,
 		eventDispatcher:  thread.NewDispatcher(maxConcurrentMentions, mentionHandlerTimeout, log),
@@ -319,6 +322,9 @@ func New(ready func() bool, acts Actions, built []source.Built, pipe *source.Pip
 	if s.kbui != nil {
 		mux.Handle("/kb", s.kbui)
 		mux.Handle("/kb/", s.kbui)
+	}
+	if s.uiapi != nil {
+		mux.Handle("/api/", s.uiapi)
 	}
 	if s.metrics != nil {
 		mux.Handle("GET /metrics", s.metrics)

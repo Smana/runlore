@@ -81,6 +81,12 @@ func recordObservedChange(ctx context.Context, repoURL, fromRev, toRev string, d
 	recordObservedChangeKind(ctx, false, repoURL, fromRev, toRev, diff, commitSHAs...)
 }
 
+// RecordObservedGitOpsChange records a server-observed GitOps change from a
+// what_changed tool implementation so provenance links and revert targets verify.
+func RecordObservedGitOpsChange(ctx context.Context, repoURL, fromRev, toRev string, diff providers.Diff) {
+	recordObservedChangeKind(ctx, true, repoURL, fromRev, toRev, diff)
+}
+
 // recordObservedGitOpsChange records a server-observed GitOps change from
 // what_changed. Only changes recorded here are eligible for op=revert_pr.
 func recordObservedGitOpsChange(ctx context.Context, repoURL, fromRev, toRev string, diff providers.Diff) {

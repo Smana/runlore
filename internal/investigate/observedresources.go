@@ -78,6 +78,11 @@ func (o *observedResources) matches(t providers.Workload) bool {
 	return ok
 }
 
+// RecordObserved adds server-confirmed resources to the investigation's observed set.
+func RecordObserved(ctx context.Context, ws ...providers.Workload) {
+	recordObserved(ctx, ws...)
+}
+
 // recordObserved adds server-confirmed resources to the investigation's observed set.
 // A no-op when ctx carries no collector (e.g. unit tests / the recall path).
 func recordObserved(ctx context.Context, ws ...providers.Workload) {

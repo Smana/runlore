@@ -302,6 +302,15 @@ type LoopInvestigator struct {
 	// to stderr.
 	OnToolCall func(step int, call providers.ToolCall)
 
+	// OnToolResult, when set, is invoked on the loop goroutine after each tool call
+	// completes, carrying the redacted, truncated tool output and elapsed duration.
+	// Nil-safe with zero overhead when unset.
+	OnToolResult func(step int, call providers.ToolCall, output string, trimmed int, dur time.Duration)
+
+	// OnPreVerify, when set, is invoked right before verifyFindings runs so callers
+	// can observe the pre-verification confidence before the adversarial pass adjusts it.
+	OnPreVerify func(preConfidence float64)
+
 	// Pricing (optional) estimates a per-investigation cost from the accumulated token
 	// totals. nil ⇒ token totals are still reported but no cost is shown. The verify
 	// pass's tokens are priced at Verifier's own rates when it has a model of its own,
@@ -775,6 +784,9 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 			if tr.trimmed > 0 && li.Metrics != nil {
 				li.Metrics.ToolOutputTruncatedBytes.Add(ctx, int64(tr.trimmed))
 			}
+			if li.OnToolResult != nil && run[i].Name != submitFindingsName {
+				li.OnToolResult(step, run[i], tr.content, tr.trimmed, tr.dur)
+			}
 			messages = append(messages, providers.Message{Role: "tool", ToolCallID: run[i].ID, Content: tr.content})
 		}
 		// Interim progress ping (opt-in, off by default): a lightweight status update
@@ -820,6 +832,9 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 			if li.Metrics != nil {
 				// Usage-anchored when the provider reported usage; heuristic otherwise.
 				li.Metrics.InvestigationTokens.Record(ctx, int64(calib.estimate(sys, messages, specs)))
+			}
+			if li.OnPreVerify != nil {
+				li.OnPreVerify(inv.Confidence)
 			}
 			if li.Verify {
 				// Ground the review in the tool results the loop actually gathered: pass
@@ -1229,6 +1244,7 @@ const maxConcurrentToolCalls = 4
 type toolResult struct {
 	content string
 	trimmed int
+	dur     time.Duration
 }
 
 // dispatchTools executes one assistant turn's tool calls concurrently (bounded by
@@ -1269,8 +1285,9 @@ func (li *LoopInvestigator) dispatchTools(ctx context.Context, byName map[string
 			// later quotes into the KB PR + chat is protected too. Strict order:
 			// redact -> truncate -> wrap so a secret near the cap is still masked and
 			// truncation never slices off the closing </untrusted_data> tag.
+			t0 := time.Now()
 			out, trimmed := truncateOutput(redact.Secrets(li.runTool(ctx, byName, tc)), li.MaxToolOutputBytes)
-			results[i] = toolResult{content: untrusted.Wrap("tool:"+tc.Name, out), trimmed: trimmed}
+			results[i] = toolResult{content: untrusted.Wrap("tool:"+tc.Name, out), trimmed: trimmed, dur: time.Since(t0)}
 		}(i, tc)
 	}
 	wg.Wait()

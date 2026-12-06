@@ -79,6 +79,9 @@ enough to fire at all.
 
 ## ⚡ Try it in one minute — no cluster, no keys
 
+> [!TIP]
+> **Interactive SRE Workbench UI (Slack + OKF PRs + Gemini + Baseline Eval):** Run `./hack/workbench-demo.sh` (or `.\hack\workbench-demo.ps1` on Windows) to launch the React + Go workbench on `http://127.0.0.1:8080`. See [`CHALLENGE.md`](CHALLENGE.md) for the full problem framing, Gemini architecture, fault-injection suite, and evaluation workflow.
+
 Before you wire up anything, watch RunLore investigate a real incident and reach a real root cause —
 no Kubernetes, no LLM key, no network. You only need Go:
 

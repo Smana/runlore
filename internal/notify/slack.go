@@ -394,6 +394,12 @@ const (
 // at the point of use. Headers are plain_text (never escaped) and slackDate
 // emits a raw <!date^…> token that is blocks-only — it must never enter the
 // escaped fallback text.
+// SlackCardPayload builds the Slack Block Kit card payload for an investigation,
+// including optional feedback buttons and silence window presets.
+func SlackCardPayload(inv providers.Investigation, withFeedback bool, silenceWindows []time.Duration) map[string]any {
+	return slackMessageWith(inv, withFeedback, silenceWindows)
+}
+
 func slackMessage(inv providers.Investigation) map[string]any {
 	return slackMessageWith(inv, false, nil)
 }

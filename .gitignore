@@ -1,6 +1,12 @@
 # build output
 /lore
+/lore.exe
+/lore.new.exe
+.runlore-workbench/
 /dist/
+ui/node_modules/
+ui/dist/
+.env
 *.test
 *.out
 coverage.out

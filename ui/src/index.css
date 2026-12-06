@@ -1,0 +1,156 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --linear-primary: #5e6ad2;
+    --linear-primary-hover: #828fff;
+    --linear-primary-focus: #5e69d1;
+    --linear-ink: #f7f8f8;
+    --linear-ink-muted: #d0d6e0;
+    --linear-ink-subtle: #8a8f98;
+    --linear-ink-tertiary: #62666d;
+    --linear-canvas: #010102;
+    --linear-surface-1: #0f1011;
+    --linear-surface-2: #141516;
+    --linear-surface-3: #18191a;
+    --linear-surface-4: #191a1b;
+    --linear-hairline: #23252a;
+    --linear-hairline-strong: #34343a;
+    --linear-hairline-tertiary: #3e3e44;
+    --linear-success: #27a644;
+  }
+
+  body {
+    background-color: var(--linear-canvas);
+    color: var(--linear-ink);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    letter-spacing: -0.005em;
+  }
+
+  code, pre, .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+}
+
+.linear-panel {
+  background-color: var(--linear-surface-1);
+  border: 1px solid var(--linear-hairline);
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.04);
+}
+
+.linear-panel-lg {
+  background-color: var(--linear-surface-1);
+  border: 1px solid var(--linear-hairline);
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+}
+
+.linear-inset {
+  background-color: var(--linear-surface-2);
+  border: 1px solid var(--linear-hairline);
+  border-radius: 8px;
+}
+
+.linear-btn-primary {
+  background-color: var(--linear-primary);
+  color: #ffffff;
+  border-radius: 8px;
+  font-weight: 500;
+  transition: background-color 150ms ease;
+}
+
+.linear-btn-primary:hover:not(:disabled) {
+  background-color: var(--linear-primary-hover);
+}
+
+.linear-btn-secondary {
+  background-color: var(--linear-surface-1);
+  color: var(--linear-ink);
+  border: 1px solid var(--linear-hairline);
+  border-radius: 8px;
+  font-weight: 500;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.linear-btn-secondary:hover:not(:disabled) {
+  background-color: var(--linear-surface-2);
+  border-color: var(--linear-hairline-strong);
+}
+
+@keyframes spinSlow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes spinReverse {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes dashFlow {
+  from { stroke-dashoffset: 40; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes marqueeLeft {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+@keyframes marqueeRight {
+  0% { transform: translateX(-50%); }
+  100% { transform: translateX(0); }
+}
+
+.animate-spin-slow {
+  transform-origin: center;
+  animation: spinSlow 36s linear infinite;
+}
+
+.animate-spin-reverse {
+  transform-origin: center;
+  animation: spinReverse 24s linear infinite;
+}
+
+.animate-dash-flow {
+  animation: dashFlow 2.2s linear infinite;
+}
+
+.marquee-mask {
+  mask-image: linear-gradient(to right, transparent 0%, black 8%, black 92%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, black 8%, black 92%, transparent 100%);
+}
+
+.animate-marquee-left {
+  display: flex;
+  width: max-content;
+  animation: marqueeLeft 38s linear infinite;
+}
+
+.animate-marquee-right {
+  display: flex;
+  width: max-content;
+  animation: marqueeRight 44s linear infinite;
+}
+
+.marquee-group:hover .animate-marquee-left,
+.marquee-group:hover .animate-marquee-right {
+  animation-play-state: paused;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #010102;
+}
+::-webkit-scrollbar-thumb {
+  background: #23252a;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #34343a;
+}

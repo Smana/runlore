@@ -352,6 +352,11 @@ func collectProvenanceLinks(inv providers.Investigation) []providers.ProvenanceL
 	return out
 }
 
+// DraftKBEntry renders an investigation as a merge-ready OKF knowledge entry.
+func DraftKBEntry(inv providers.Investigation) providers.KBEntry {
+	return draftKBEntry(inv)
+}
+
 // evidenceLineMax bounds the one evidence line shown in the PR review card.
 const evidenceLineMax = 200
 

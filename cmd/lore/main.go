@@ -29,6 +29,7 @@ Usage:
   lore demo investigate --offline default                watch a REAL recorded investigation — no cluster, no API key, no network
   lore demo investigate [--scenario <name>]           watch a full investigation against fake providers (no cluster; needs a model API key)
   lore serve [--config <path>] [--addr <addr>]        run the in-cluster agent (react to incidents)
+  lore workbench [--addr 127.0.0.1:8080]              start the interactive Change-Aware SRE Workbench UI & API
   lore catalog sync [--config <path>]                 clone/pull + index the knowledge catalog
   lore kb search <query> [--config <path>] [--dir <catalog>] [-k 10] [--json] [--ledger <jsonl>]   search the knowledge base
   lore kb show <entry> [--config <path>] [--dir <catalog>]   print one KB entry (frontmatter card + body)
@@ -61,6 +62,11 @@ func main() {
 	case "serve":
 		if err := app.RunServe(version, os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "serve:", err)
+			os.Exit(1)
+		}
+	case "workbench":
+		if err := app.RunWorkbench(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "workbench:", err)
 			os.Exit(1)
 		}
 	case "eval":
