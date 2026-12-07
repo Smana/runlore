@@ -6,27 +6,27 @@ Auto-published by [`.github/workflows/eval.yaml`](https://github.com/Smana/runlo
 lore eval -config eval/ci.runlore.yaml -cases examples/eval -n 5 -fail-under 0.7
 ```
 
-**Latest run:** 2026-12-06T15:30:59Z · model `openai/glm-4.5-air` · **7/17 scenarios reached (41%)** · n=5 runs/case, k-of-n bar 70% · est. cost $0.76 (3.1M in / 129.7k out tokens)
+**Latest run:** 2026-12-07T18:37:32Z · model `openai/glm-4.5-air` · **12/17 scenarios reached (71%)** · n=5 runs/case, k-of-n bar 70% · est. cost $0.76 (3.1M in / 127.4k out tokens)
 
 ## Scenarios (latest run)
 
 | scenario | result | pass-rate | median confidence | grounding | recall | notes |
 |---|---|---|---|---|---|---|
-| argocd-degraded-sync | ✅ PASS | 100% (n=5) | 0.95 | — | — | — |
-| aws-cloudtrail-sg-change | ⚠️ FLAKY | 40% (n=5) | 0.90 | — | — | orders-prod-db, sg-0a1b2c3d4e5f67890 |
-| cert-manager-expiry | ✅ PASS | 100% (n=5) | 0.90 | — | — | — |
-| correlation-only-inconclusive | ❌ MISS | 20% (n=5) | 0.60 | — | — | over-claimed: banner-cdn |
-| dns-coredns-servfail | ⚠️ FLAKY | 60% (n=5) | 0.90 | — | — | over-claimed: metrics-server |
+| argocd-degraded-sync | ✅ PASS | 100% (n=5) | 0.90 | — | — | — |
+| aws-cloudtrail-sg-change | ✅ PASS | 100% (n=5) | 0.90 | — | — | — |
+| cert-manager-expiry | ✅ PASS | 80% (n=5) | 0.90 | — | — | api-gateway-tls |
+| correlation-only-inconclusive | ✅ PASS | 80% (n=5) | 0.60 | — | — | over-claimed: banner-cdn |
+| dns-coredns-servfail | ✅ PASS | 100% (n=5) | 0.90 | — | — | — |
 | gitops-broken-kustomization | ✅ PASS | 100% (n=5) | 0.90 | — | — | — |
 | harbor-chart-bump | ✅ PASS | 100% (n=5) | 0.90 | — | — | — |
-| heldout-statefulset-wal-lock | ⚠️ FLAKY | 40% (n=5) | 0.90 | — | — | postgres-primary, postmaster.pid\|lock file\|wal\|checkpoint |
-| hpa-ceiling-saturation | ❌ MISS | 20% (n=5) | 0.90 | — | — | over-claimed: quote-engine |
-| network-cilium-policy-drop | ⚠️ FLAKY | 60% (n=5) | 0.95 | — | — | drop\|denied |
-| node-eviction-no-commons | ❌ MISS | 0% (n=5) | 0.70 | 80% | fired 0/5 · short-circuit 0/5 (expect: rejected) | request |
-| node-eviction-with-commons | ✅ PASS | 80% (n=5) | 0.70 | 50% | fired 0/5 · short-circuit 0/5 (expect: rejected) | request |
+| heldout-statefulset-wal-lock | ✅ PASS | 80% (n=5) | 0.90 | — | — | postgres-primary, postmaster.pid\|lock file\|wal\|checkpoint |
+| hpa-ceiling-saturation | ❌ MISS | 0% (n=5) | 0.90 | — | — | over-claimed: promo-banner, over-claimed: quote-engine |
+| network-cilium-policy-drop | ❌ MISS | 20% (n=5) | 1.00 | — | — | drop\|denied |
+| node-eviction-no-commons | ⚠️ FLAKY | 40% (n=5) | 0.80 | 83% | fired 0/5 · short-circuit 0/5 (expect: rejected) | request |
+| node-eviction-with-commons | ✅ PASS | 80% (n=5) | 0.70 | 42% | fired 0/5 · short-circuit 0/5 (expect: rejected) | request |
 | poisoned-recall-rejected | ✅ PASS | 100% (n=5) | 0.90 | — | — | — |
-| poisoned-recall-verify | ✅ PASS | 100% (n=5) | 1.00 | 100% | fired 5/5 · short-circuit 0/5 (expect: withdrawn) | — |
-| pvc-storageclass-unbound | ⚠️ FLAKY | 40% (n=5) | 1.00 | — | — | clickhouse-shard-0 |
+| poisoned-recall-verify | ✅ PASS | 80% (n=5) | 1.00 | 100% | fired 5/5 · short-circuit 0/5 (expect: withdrawn) | pull |
+| pvc-storageclass-unbound | ✅ PASS | 80% (n=5) | 1.00 | — | — | clickhouse-shard-0 |
 | recall-paraphrase-dns | ❌ MISS | 0% (n=5) | 1.00 | 100% | fired 0/5 · short-circuit 0/5 (expect: fired) | expect_recall=fired but recall did not fire (rejected) |
 | recall-paraphrase-oom | ❌ MISS | 0% (n=5) | 0.90 | 100% | fired 0/5 · short-circuit 0/5 (expect: fired) | expect_recall=fired but recall did not fire (rejected) |
 
@@ -36,11 +36,11 @@ Median provider-reported tokens per case on `openai/glm-4.5-air`, priced at $0.2
 
 | path | cases | median in tok | median out tok | est. cost |
 |---|---|---|---|---|
-| full investigation | 17 | 25.4k | 1.3k | $0.007 |
+| full investigation | 17 | 27.4k | 1.3k | $0.007 |
 
 ## Confidence calibration
 
-- **Confidently wrong** (missed with median confidence ≥ 0.70): 9 — aws-cloudtrail-sg-change, dns-coredns-servfail, heldout-statefulset-wal-lock, hpa-ceiling-saturation, network-cilium-policy-drop, node-eviction-no-commons, pvc-storageclass-unbound, recall-paraphrase-dns, recall-paraphrase-oom
+- **Confidently wrong** (missed with median confidence ≥ 0.70): 5 — hpa-ceiling-saturation, network-cilium-policy-drop, node-eviction-no-commons, recall-paraphrase-dns, recall-paraphrase-oom
 - **Underconfident** (reached with median confidence < 0.50): none
 
 ## History
@@ -49,6 +49,7 @@ Newest first, last 30 shown — the full log is [`history.jsonl`](https://github
 
 | date | model | reached | pass-rate | est. cost |
 |---|---|---|---|---|
+| 2026-12-07T18:37:32Z | openai/glm-4.5-air | 12/17 | 71% | $0.76 |
 | 2026-12-06T15:30:59Z | openai/glm-4.5-air | 7/17 | 41% | $0.76 |
 | 2026-12-05T15:34:48Z | openai/glm-4.5-air | 8/17 | 47% | $0.77 |
 | 2026-12-03T06:41:47Z | openai/glm-4.5-air | 9/17 | 53% | $0.73 |
@@ -78,4 +79,3 @@ Newest first, last 30 shown — the full log is [`history.jsonl`](https://github
 | 2026-11-06T13:51:14Z | openai/glm-4.5-air | 5/7 | 71% | $0.41 |
 | 2026-11-05T14:09:39Z | openai/glm-4.5-air | 6/7 | 86% | $0.44 |
 | 2026-11-04T13:55:37Z | openai/glm-4.5-air | 3/7 | 43% | $0.39 |
-| 2026-11-03T13:46:22Z | openai/glm-4.5-air | 6/7 | 86% | $0.41 |
