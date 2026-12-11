@@ -116,3 +116,4 @@
 {"at":"2026-12-08T17:59:28Z","model":"openai/glm-4.5-air","n":5,"pass_rate":0.5294117647058824,"reached":9,"total":17,"input_tokens":3178825,"output_tokens":128067,"cost_usd":0.7766387}
 {"at":"2026-12-09T20:17:23Z","model":"openai/glm-4.5-air","n":5,"pass_rate":0.4117647058823529,"reached":7,"total":17,"input_tokens":3235801,"output_tokens":132145,"cost_usd":0.7925196999999999}
 {"at":"2026-12-10T22:11:55Z","model":"openai/glm-4.5-air","n":5,"pass_rate":0.5294117647058824,"reached":9,"total":17,"input_tokens":2964590,"output_tokens":129323,"cost_usd":0.7351733}
+{"at":"2026-12-11T23:11:11Z","model":"openai/glm-4.5-air","n":5,"pass_rate":0.47058823529411764,"reached":8,"total":17,"input_tokens":3164956,"output_tokens":136847,"cost_usd":0.7835229}
