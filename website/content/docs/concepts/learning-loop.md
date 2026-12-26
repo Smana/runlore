@@ -492,6 +492,15 @@ With `forge.dedup_backend` `model` or `jev`, **Dedup** and **Suppress** are not 
 file-time gate compares causes before a PR opens, rejected PRs included
 ([Closing a PR]({{< relref "reviewing-knowledge.md#closing-a-pr" >}})).
 
+**A self-healed incident is filed when it returns.** With `model` or `jev` and an outcome ledger, a
+finding whose top cause is `transient`, or whose alerts all resolved while it was investigated, opens
+no PR the first time: the chat still has it, and the ledger records its cause, redacted, as
+`unfiled`. When such a finding would be filed again, it is first compared with the unfiled causes of
+the last 30 days on the same resource (the newest 8). A match opens the PR, and so does an unsure
+answer; its body says that the fault came back, and when it was last seen. A comparison that fails
+records the cause and opens nothing. The finding is filed at once when it cannot be remembered: no
+ledger, a failed write, or no resource to match it on. The ledger keeps the newest 200 causes.
+
 Three further passes are also wired, all **ledger-backed** (they read the outcome
 ledger, so they stay source-neutral):
 

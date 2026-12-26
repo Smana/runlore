@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Smana/runlore/internal/catalog"
+	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/samecause"
 )
@@ -66,6 +67,7 @@ type record struct {
 	related   providers.RelatedEntry // Number set for a PR, Path for a merged entry
 	refs      []string               // identity refs of every resource the record names
 	rejected  bool                   // a PR closed without merging
+	seen      time.Time              // when an unfiled cause was recorded
 }
 
 // identityRefs drops the empty refs and reduces the rest to what they are compared by.
@@ -138,6 +140,29 @@ func (c *Curator) rejectedRecords(inv providers.Investigation, fp string, prs []
 		}
 	}
 	return out[:min(len(out), maxCandidates)]
+}
+
+// unfiledRecords returns at most maxCandidates of the unfiled causes of the last
+// outcome.UnfiledWindow that share a resource with the finding, newest first.
+func (c *Curator) unfiledRecords(inv providers.Investigation, now time.Time) []record {
+	shares := sharedResource(inv)
+	unfiled := slices.Clone(c.Unfiled.UnfiledSince(now.Add(-outcome.UnfiledWindow)))
+	slices.SortStableFunc(unfiled, func(a, b outcome.Unfiled) int { return b.At.Compare(a.At) })
+	var out []record
+	for i, u := range unfiled {
+		if len(out) == maxCandidates {
+			break
+		}
+		if !shares(identityRefs(u.Resource, u.AlertResource)) {
+			continue
+		}
+		out = append(out, record{
+			candidate: samecause.Candidate{ID: "unfiled-" + strconv.Itoa(i), Resource: u.Resource,
+				AlertResource: u.AlertResource, Cause: u.Cause},
+			seen: u.At,
+		})
+	}
+	return out
 }
 
 // mergedRecords are the catalog's own live entries that match. The one carrying the

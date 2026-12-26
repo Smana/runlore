@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -724,6 +725,11 @@ func BuildInvestigator(ctx context.Context, cfg *config.Config, deps *Deps, appr
 		cur.Confirmations = ledger
 		// A known cause lengthens the trigger's next quiet time.
 		cur.Repeats = ledger
+		// A self-healed incident waits for its return. Without a ledger there is no memory,
+		// so it is filed at once: a disabled ledger must not be wired as one.
+		if ledger.Enabled() {
+			cur.Unfiled = ledger
+		}
 		curOrNil = cur
 	}
 	if o.curation != nil {
@@ -939,6 +945,17 @@ func onInvestigationComplete(ctx context.Context, found providers.Investigation,
 			found.Prior.Recalls, found.Prior.Resolved = agg.Recalls, agg.Resolved
 		}
 	}
+	// The alerts this investigation answers: one, or a coalesced batch.
+	fps := found.Fingerprints
+	if len(fps) == 0 && found.Fingerprint != "" {
+		fps = []string{found.Fingerprint}
+	}
+	// An incident whose every alert resolved while it was investigated healed by itself.
+	if len(fps) > 0 && !slices.ContainsFunc(fps, func(fp string) bool {
+		return !ledger.ResolvedSince(fp, found.InvestigationStartedAt)
+	}) {
+		found.SelfHealed = true
+	}
 	// Curate BEFORE recording the outcome open — the open event is the durable record
 	// of THIS investigation and must carry the KB link that recurrence pointers and
 	// the learning loop later read back; delivery also links to the KB issue/PR. A
@@ -981,10 +998,6 @@ func onInvestigationComplete(ctx context.Context, found providers.Investigation,
 	// resolved-alert webhook later stamps whether it actually resolved. Skip sources
 	// without an alert fingerprint (GitOps watch, reinvestigate poller) — they could
 	// never be matched by a resolved-alert webhook.
-	fps := found.Fingerprints
-	if len(fps) == 0 && found.Fingerprint != "" {
-		fps = []string{found.Fingerprint}
-	}
 	if len(fps) > 0 {
 		kind := OutcomeKind(found.Recalled)
 		now := time.Now()

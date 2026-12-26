@@ -410,7 +410,7 @@ func RunServe(version string, args []string) error {
 	// pipeline's Canceller; the pipeline only calls it when
 	// triggers.incidents.cancel_queued_on_resolve is on.
 	pipe := source.NewPipeline(cfg, alertEnq, resolve, log).
-		WithMetrics(metrics).WithContext(workCtx).WithCanceller(queue)
+		WithMetrics(metrics).WithContext(workCtx).WithCanceller(queue).WithFiring(ledger.Firing)
 	if w := cfg.Triggers.Incidents.DebounceWindow(); w > 0 {
 		log.Info("incident debounce enabled",
 			"window", w,

@@ -17,8 +17,10 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -62,7 +64,7 @@ func Derived(fp string) bool {
 
 // Event is one ledger line: an investigation opened, or an incident resolved.
 type Event struct {
-	Event          string `json:"event"`                     // "open" | "resolve" | "feedback" | "silence" | "checkpoint" | "confirm" | "verify" | "link" | "repeat"
+	Event          string `json:"event"`                     // "open" | "resolve" | "feedback" | "silence" | "checkpoint" | "confirm" | "verify" | "link" | "repeat" | "unfiled"
 	Fingerprint    string `json:"fingerprint"`               // Alertmanager fingerprint (stable firing↔resolved)
 	DupFingerprint string `json:"dup_fingerprint,omitempty"` // curator dedup fingerprint (resource+cause); the curated-PR resolution join key
 
@@ -71,6 +73,9 @@ type Event struct {
 	Title    string    `json:"title,omitempty"`
 	Resource string    `json:"resource,omitempty"`
 	At       time.Time `json:"at"`
+	// AlertResource and Cause are set on an "unfiled" line only; the cause is redacted.
+	AlertResource string `json:"alert_resource,omitempty"`
+	Cause         string `json:"cause,omitempty"`
 
 	// StartedAt is, on an open, the wall-clock time the INVESTIGATION BEGAN — whereas At
 	// stamps its COMPLETION. The gap between the two is unbounded in practice (queue wait
@@ -247,6 +252,9 @@ type Ledger struct {
 	// ResolveChannelLive). Deliberately incremented before any pairing decision: a
 	// resolve that buffers, or is dropped as stale, still proves the channel works.
 	resolvesSeen int
+	lastResolve  map[string]time.Time
+	// unfiled holds the self-healed causes that opened no PR.
+	unfiled []Unfiled
 
 	// maxEvents bounds the JSONL before loadLocked compacts it (0 disables). corruptLines
 	// records how many lines the last load could not parse (so the skip is observable, not
@@ -305,6 +313,9 @@ type checkpointData struct {
 	// from the retained tail only, which degrades to "channel not proven" — conservative
 	// (decay is withheld), never the reverse.
 	ResolvesSeen int `json:"resolves_seen,omitempty"`
+	// Unfiled and LastResolve are absent from an older checkpoint.
+	Unfiled     []Unfiled            `json:"unfiled,omitempty"`
+	LastResolve map[string]time.Time `json:"last_resolve,omitempty"`
 }
 
 type triggerAggJSON struct {
@@ -551,6 +562,8 @@ func (l *Ledger) resetStateLocked() {
 	l.droppedResolves = 0
 	l.staleResolves = 0
 	l.resolvesSeen = 0
+	l.lastResolve = map[string]time.Time{}
+	l.unfiled = nil
 }
 
 // foldLocked folds one replayed event into the derived state. Open/resolve maintain the
@@ -587,6 +600,9 @@ func (l *Ledger) foldLocked(e Event) {
 		l.applyLinkLocked(e)
 	case "repeat":
 		l.applyRepeatLocked(e)
+	case "unfiled":
+		l.applyUnfiledLocked(Unfiled{Resource: e.Resource, AlertResource: e.AlertResource, Cause: e.Cause,
+			TriggerKey: e.TriggerKey, At: e.At})
 	case "checkpoint":
 		l.seedCheckpointLocked(e.Checkpoint)
 	}
@@ -639,6 +655,8 @@ func (l *Ledger) seedCheckpointLocked(cd *checkpointData) {
 	l.droppedResolves += cd.DroppedResolves
 	l.staleResolves += cd.StaleResolves
 	l.resolvesSeen += cd.ResolvesSeen
+	l.unfiled = append(l.unfiled, cd.Unfiled...)
+	maps.Copy(l.lastResolve, cd.LastResolve)
 }
 
 // pruneLapsedSilencesLocked drops every standing silence whose window has already
@@ -705,6 +723,7 @@ func (l *Ledger) compactLocked(events []Event) error {
 	// into it outlives the file it came from — the one place the leak becomes durable
 	// rather than merely resident. Pruned on the same terms as the live map above.
 	scratch.pruneLapsedSilencesLocked(time.Now())
+	scratch.pruneExpiredLocked(time.Now())
 	return l.rewriteFileLocked(scratch.snapshotCheckpointLocked(), events[cut:])
 }
 
@@ -718,6 +737,8 @@ func (l *Ledger) snapshotCheckpointLocked() *checkpointData {
 		DroppedResolves: l.droppedResolves,
 		StaleResolves:   l.staleResolves,
 		ResolvesSeen:    l.resolvesSeen,
+		Unfiled:         l.unfiled,
+		LastResolve:     l.lastResolve,
 	}
 	if len(l.byTrigger) > 0 {
 		cd.ByTrigger = make(map[string]triggerAggJSON, len(l.byTrigger))
@@ -951,6 +972,7 @@ func (l *Ledger) applyResolveLocked(fp string, at time.Time) {
 	// resolve pairs, buffers, or is discarded says nothing about whether the SENDER
 	// emits resolves, and that is the only question ResolveChannelLive answers.
 	l.resolvesSeen++
+	l.noteResolveLocked(fp, at)
 	stack := l.pendingOpens[fp]
 	if len(stack) == 0 {
 		// No pending open yet — buffer this resolve for a later open (resolve-before-open).
@@ -1221,6 +1243,127 @@ func (l *Ledger) applyRepeatLocked(e Event) {
 	a := l.byTrigger[e.TriggerKey]
 	a.repeatPending = true
 	l.byTrigger[e.TriggerKey] = a
+}
+
+// Unfiled is the cause of a self-healed incident that opened no PR.
+type Unfiled struct {
+	Resource      string    `json:"resource,omitempty"`
+	AlertResource string    `json:"alert_resource,omitempty"`
+	Cause         string    `json:"cause,omitempty"`
+	TriggerKey    string    `json:"trigger_key,omitempty"`
+	At            time.Time `json:"at"`
+}
+
+// UnfiledWindow is how long an unfiled cause is remembered.
+const UnfiledWindow = 30 * 24 * time.Hour
+
+// The checkpoint is one line of the file and readEvents refuses a line over 1 MiB, so what
+// it carries is bounded. 200 unfiled records stay under that even when JSON escapes every
+// byte of a 500-byte cause.
+const (
+	maxUnfiled      = 200
+	maxLastResolves = 1000
+	// lastResolveTTL is far longer than any investigation, the only span a resolve time is
+	// asked about.
+	lastResolveTTL = 24 * time.Hour
+)
+
+// RecordUnfiled remembers the cause of a self-healed incident that opened no PR; a binary
+// that predates the event ignores it. A disabled ledger is an error, so that the caller
+// files the finding instead of losing it.
+func (l *Ledger) RecordUnfiled(u Unfiled) error {
+	if !l.enabled() {
+		return fmt.Errorf("unfiled: the outcome ledger is disabled")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := Event{Event: "unfiled", Resource: u.Resource, AlertResource: u.AlertResource, Cause: u.Cause,
+		TriggerKey: u.TriggerKey, At: u.At}
+	if err := l.appendLocked(e); err != nil {
+		return err
+	}
+	l.applyUnfiledLocked(Unfiled{Resource: u.Resource, AlertResource: u.AlertResource, Cause: u.Cause,
+		TriggerKey: u.TriggerKey, At: u.At})
+	return nil
+}
+
+// applyUnfiledLocked keeps the newest maxUnfiled records.
+func (l *Ledger) applyUnfiledLocked(u Unfiled) {
+	l.unfiled = append(l.unfiled, u)
+	for len(l.unfiled) > maxUnfiled {
+		oldest := 0
+		for i := range l.unfiled {
+			if l.unfiled[i].At.Before(l.unfiled[oldest].At) {
+				oldest = i
+			}
+		}
+		l.unfiled = slices.Delete(l.unfiled, oldest, oldest+1)
+	}
+}
+
+// UnfiledSince returns the unfiled causes recorded at or after since, newest first.
+func (l *Ledger) UnfiledSince(since time.Time) []Unfiled {
+	if !l.enabled() {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []Unfiled
+	for _, u := range l.unfiled {
+		if !u.At.Before(since) {
+			out = append(out, u)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Unfiled) int { return b.At.Compare(a.At) })
+	return out
+}
+
+// ResolvedSince reports whether the alert fingerprint resolved at or after since and has
+// not fired again. A zero since is unknown, and answers false.
+func (l *Ledger) ResolvedSince(fingerprint string, since time.Time) bool {
+	if !l.enabled() || since.IsZero() {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	at, ok := l.lastResolve[fingerprint]
+	return ok && !at.Before(since)
+}
+
+// Firing records that the alert fingerprint fired: an earlier resolve no longer stands.
+// Held in memory only, since ResolvedSince is asked about an investigation that this
+// process is running.
+func (l *Ledger) Firing(fingerprint string) {
+	if !l.enabled() {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.lastResolve, fingerprint)
+}
+
+// noteResolveLocked keeps the latest resolve time per fingerprint. Over the cap it drops
+// the oldest quarter, so that a storm does not sort on every resolve.
+func (l *Ledger) noteResolveLocked(fp string, at time.Time) {
+	if fp == "" || at.Before(l.lastResolve[fp]) {
+		return
+	}
+	l.lastResolve[fp] = at
+	if len(l.lastResolve) <= maxLastResolves {
+		return
+	}
+	fps := slices.SortedFunc(maps.Keys(l.lastResolve), func(a, b string) int {
+		return l.lastResolve[a].Compare(l.lastResolve[b])
+	})
+	for _, old := range fps[:maxLastResolves/4] {
+		delete(l.lastResolve, old)
+	}
+}
+
+// pruneExpiredLocked drops, at compaction, what is too old to be read again.
+func (l *Ledger) pruneExpiredLocked(now time.Time) {
+	l.unfiled = slices.DeleteFunc(l.unfiled, func(u Unfiled) bool { return now.Sub(u.At) > UnfiledWindow })
+	maps.DeleteFunc(l.lastResolve, func(_ string, at time.Time) bool { return now.Sub(at) > lastResolveTTL })
 }
 
 // ConclusivePrior is the newest investigation of a trigger whose verdict was an

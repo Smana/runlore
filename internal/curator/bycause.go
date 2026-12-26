@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/Smana/runlore/internal/okf"
+	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 	"github.com/Smana/runlore/internal/samecause"
 )
 
@@ -33,6 +35,16 @@ type DraftEditor interface {
 type RepeatSink interface {
 	Repeat(triggerKey string, at time.Time) error
 }
+
+// UnfiledStore remembers the causes of self-healed incidents that opened no PR.
+// *outcome.Ledger satisfies it.
+type UnfiledStore interface {
+	RecordUnfiled(outcome.Unfiled) error
+	UnfiledSince(since time.Time) []outcome.Unfiled
+}
+
+// maxUnfiledCause bounds a recorded cause, in bytes.
+const maxUnfiledCause = 500
 
 // band is what a comparison allows the curator to do.
 type band int
@@ -63,9 +75,10 @@ func (c *Curator) bandOf(m samecause.Match, err error) band {
 // it. Only a confident "same cause" files nothing: every failure on the way ends in a
 // PR or in a comment naming the new cause.
 //
-// It compares twice, so that a PR closed as a duplicate never answers for the record it
+// It compares in steps, so that a PR closed as a duplicate never answers for the record it
 // duplicates: first with the merged entries and open PRs, then, when those do not
-// explain the finding, with the rejected PRs.
+// explain the finding, with the rejected PRs. A self-healed finding that would then be
+// filed is compared with the unfiled causes first; see heldBack.
 func (c *Curator) curateByCause(ctx context.Context, inv providers.Investigation) (providers.Ref, error) {
 	prs, err := c.Forge.ListPRsByLabel(ctx, "runlore")
 	if err != nil {
@@ -75,13 +88,14 @@ func (c *Curator) curateByCause(ctx context.Context, inv providers.Investigation
 	fp := DupFingerprint(inv)
 	var suspect *providers.RelatedEntry
 	answered := true
+	failed := false // a comparison gave no usable answer
 	if live := c.records(inv, fp, prs); len(live) > 0 {
 		r, b, m, err := c.compare(ctx, inv, live)
 		switch {
 		case err != nil:
 			// An outage costs one timeout, not two: the rejected PRs are not asked about.
 			// The first record is the best suspect there is.
-			suspect, answered = &live[0].related, false
+			suspect, answered, failed = &live[0].related, false, true
 		case b == bandSame:
 			return providers.Ref{}, c.knownCause(ctx, inv, r, m.Confidence)
 		case b == bandUnsure:
@@ -92,9 +106,11 @@ func (c *Curator) curateByCause(ctx context.Context, inv providers.Investigation
 		if rejected := c.rejectedRecords(inv, fp, c.rejections(ctx, time.Now())); len(rejected) > 0 {
 			r, b, m, err := c.compare(ctx, inv, rejected)
 			switch {
-			case err != nil && suspect == nil:
-				suspect = &rejected[0].related
 			case err != nil:
+				failed = true
+				if suspect == nil {
+					suspect = &rejected[0].related
+				}
 			case b == bandSame:
 				return providers.Ref{}, c.knownCause(ctx, inv, r, m.Confidence)
 			case b == bandUnsure && suspect == nil:
@@ -113,11 +129,64 @@ func (c *Curator) curateByCause(ctx context.Context, inv providers.Investigation
 		}
 		c.Log.Warn("dedup: repeat comment failed; filing instead", "pr", n, "err", err)
 	}
+	var returned *providers.Returned
+	if inv.SelfHealed {
+		seen, held := c.heldBack(ctx, inv, failed)
+		if held {
+			return providers.Ref{}, nil
+		}
+		returned = seen
+	}
 	hits, err := Novelty{Catalog: c.Catalog}.Hits(ctx, inv, relatedK)
 	if err != nil {
 		c.Log.Warn("dedup: catalog search failed", "err", err)
 	}
-	return c.file(ctx, inv, hits, suspect)
+	return c.file(ctx, inv, hits, suspect, returned)
+}
+
+// heldBack decides about a self-healed finding that would otherwise be filed. It reports
+// held when the cause was only recorded, and no PR must open. A cause seen before is filed,
+// with that sighting. After a failed comparison no further call is made: the chat already
+// has the finding. A finding is filed as usual when it cannot be remembered: no ledger, a
+// write that fails, or no resource to match it on later. So is a held entry that carries a
+// verified fix, which did not heal by itself.
+func (c *Curator) heldBack(ctx context.Context, inv providers.Investigation, failed bool) (seen *providers.Returned, held bool) {
+	resource, alert := normalizeResource(inv.Resource), normalizeResource(inv.AlertResource)
+	if c.Unfiled == nil || len(inv.Resolutions) > 0 || len(identityRefs(resource, alert)) == 0 {
+		return nil, false
+	}
+	now := time.Now()
+	if !failed {
+		if records := c.unfiledRecords(inv, now); len(records) > 0 {
+			if r, b, _, err := c.compare(ctx, inv, records); err == nil && b != bandDifferent {
+				c.Log.Info("self-healed fault seen before; filing", "last_seen", r.seen, "sure", b == bandSame)
+				return &providers.Returned{LastSeen: r.seen, Sure: b == bandSame}, false
+			}
+		}
+	}
+	var cause string
+	if len(inv.RootCauses) > 0 {
+		cause = inv.RootCauses[0].Summary
+	}
+	err := c.Unfiled.RecordUnfiled(outcome.Unfiled{
+		Resource: bounded(resource), AlertResource: bounded(alert), Cause: bounded(redact.Secrets(cause)),
+		TriggerKey: inv.TriggerKey, At: now,
+	})
+	if err != nil {
+		c.Log.Warn("recording a self-healed cause failed; filing instead", "err", err)
+		return nil, false
+	}
+	c.Log.Info("self-healed; no PR until it returns", "title", inv.Title, "resource", resource, "trigger_key", inv.TriggerKey)
+	c.recordCuration(ctx, "pr", "unfiled")
+	return nil, true
+}
+
+// bounded cuts s to maxUnfiledCause bytes on a rune boundary.
+func bounded(s string) string {
+	if len(s) <= maxUnfiledCause {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxUnfiledCause], "")
 }
 
 // compare asks which of records, if any, has the finding's cause, and places the
@@ -135,7 +204,7 @@ func (c *Curator) compare(ctx context.Context, inv providers.Investigation, reco
 	}
 	switch {
 	case err != nil:
-		c.Log.Warn("dedup: comparison failed; filing as a possible duplicate", "err", err)
+		c.Log.Warn("dedup: comparison failed", "err", err)
 	case b == bandDifferent:
 		c.Log.Info("dedup: not a known cause", "records", len(records), "confidence", m.Confidence)
 	default:

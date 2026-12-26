@@ -69,7 +69,10 @@ type Curator struct {
 	// filed again. A not-kb-worthy or wontfix close has no end. By-cause path only.
 	RejectionWindow time.Duration
 	Repeats         RepeatSink // optional; nil records no repeat, so the cooldown never grows
-	Log             *slog.Logger
+	// Unfiled holds a self-healed incident back until it returns. Nil files it at once. By-cause
+	// path only.
+	Unfiled UnfiledStore
+	Log     *slog.Logger
 }
 
 // Curate applies the three-step gate. It returns the created PR ref, or an empty
@@ -169,13 +172,13 @@ func (c *Curator) Curate(ctx context.Context, inv providers.Investigation) (prov
 		return providers.Ref{}, nil
 	}
 
-	return c.file(ctx, inv, hits, nil)
+	return c.file(ctx, inv, hits, nil, nil)
 }
 
 // file drafts the entry and opens its PR: the third step of both paths. hits is the
 // reviewer's related-knowledge list; suspect, when set, is the record the PR is marked
-// a possible duplicate of.
-func (c *Curator) file(ctx context.Context, inv providers.Investigation, hits []catalog.ScoredEntry, suspect *providers.RelatedEntry) (providers.Ref, error) {
+// a possible duplicate of, and returned the earlier sighting of a self-healed fault.
+func (c *Curator) file(ctx context.Context, inv providers.Investigation, hits []catalog.ScoredEntry, suspect *providers.RelatedEntry, returned *providers.Returned) (providers.Ref, error) {
 	// 3. draft a merge-ready PR (labels: runlore + triggered; the curate agent
 	// later advances solved/resolved/ready-to-merge — Phase 2, not here)
 	entry := draftKBEntry(inv)
@@ -186,6 +189,7 @@ func (c *Curator) file(ctx context.Context, inv providers.Investigation, hits []
 	// which is committed into the catalog file, so a merged entry never carries a
 	// stale review note.
 	entry.SuspectedDuplicate = suspect
+	entry.Returned = returned
 	if c.Comparer != nil && len(inv.RootCauses) > 0 {
 		entry.Cause = redact.Secrets(inv.RootCauses[0].Summary)
 	}
@@ -214,7 +218,7 @@ type fingerprintFinder interface {
 }
 
 // recordCuration increments the curations_total counter (nil-safe). kind is the
-// forge artifact (e.g. "pr"); result is opened | coalesced | rejected | error.
+// forge artifact (e.g. "pr"); result is opened | coalesced | rejected | unfiled | error.
 func (c *Curator) recordCuration(ctx context.Context, kind, result string) {
 	if c.Metrics == nil {
 		return

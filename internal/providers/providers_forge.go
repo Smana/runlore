@@ -357,6 +357,9 @@ type KBEntry struct {
 	// a stale review note a human already decided was a false positive. Nil unless
 	// something is suspected.
 	SuspectedDuplicate *RelatedEntry
+	// Returned, when set, says that this self-healed fault was seen before. Rendered in the
+	// PR body only.
+	Returned *Returned
 }
 
 // RelatedEntry is a nearby catalog entry surfaced to the KB PR reviewer so
@@ -416,6 +419,12 @@ type RevertForge interface {
 	FileBlob(ctx context.Context, repo, ref, path string) ([]byte, bool, error)
 	FindOpenPRByHead(ctx context.Context, repo, headBranch string) (url string, number int, found bool, err error)
 	CreateRevertDraftPR(ctx context.Context, req RevertPRRequest) (url string, number int, err error)
+}
+
+// Returned is an earlier sighting of a self-healed fault, one that opened no PR.
+type Returned struct {
+	LastSeen time.Time
+	Sure     bool // false: the comparison could not tell whether it is the same cause
 }
 
 // PossibleDuplicateHeading opens the section a forge writes into a KB PR's body when a

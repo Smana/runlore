@@ -90,8 +90,11 @@ type Investigation struct {
 	// never by the model: when non-empty, curator.DupFingerprint returns it, so the draft's marker,
 	// the coalesce and the catalog check all read the hold's identity.
 	PinnedFingerprint string
-	Recalled          bool     // true when produced by instant recall (a KB cache hit); the curator skips re-curating it
-	Resource          Workload // the workload the investigation identified as affected; defaults to the originating alert workload when none was named (stored on curated entries for structural recall)
+	// SelfHealed reports that the fault ended without a fix: the top cause is transient, or
+	// every alert resolved while the investigation ran. Set by RunLore at runtime.
+	SelfHealed bool
+	Recalled   bool     // true when produced by instant recall (a KB cache hit); the curator skips re-curating it
+	Resource   Workload // the workload the investigation identified as affected; defaults to the originating alert workload when none was named (stored on curated entries for structural recall)
 	// AlertResource is the workload the ORIGINATING ALERT fired on, stamped verbatim
 	// from the Request and never touched by the model. It is NOT Resource: Resource is
 	// where the fault was FOUND, which the investigation routinely refines to a deeper
@@ -332,4 +335,7 @@ type Hypothesis struct {
 	Grounding       *EvidenceGrounding `json:"grounding,omitempty"`
 	SuggestedAction string             // reversible-first
 	Reversible      bool
+	// Transient marks a cause of the "transient" category. It only feeds
+	// Investigation.SelfHealed.
+	Transient bool `json:"-"`
 }

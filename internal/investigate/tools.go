@@ -252,6 +252,11 @@ func unevidencedConclusion(inv providers.Investigation) bool {
 	return true
 }
 
+// transientCause reports whether the top cause went away by itself.
+func transientCause(causes []providers.Hypothesis) bool {
+	return len(causes) > 0 && causes[0].Transient
+}
+
 // buildInvestigation maps the parsed findings shape onto a providers.Investigation,
 // clamping confidences. Shared by the direct and the tolerant parse paths.
 func buildInvestigation(f findings) providers.Investigation {
@@ -268,8 +273,10 @@ func buildInvestigation(f findings) providers.Investigation {
 			Evidence:        rc.Evidence,
 			SuggestedAction: rc.SuggestedAction,
 			Reversible:      rc.Reversible,
+			Transient:       strings.EqualFold(strings.TrimSpace(rc.Category), "transient"),
 		})
 	}
+	inv.SelfHealed = transientCause(inv.RootCauses)
 	enforceDefectActionable(&inv, f)
 	for _, a := range f.Actions {
 		inv.Actions = append(inv.Actions, providers.Action{
