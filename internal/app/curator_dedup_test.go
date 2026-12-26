@@ -102,3 +102,36 @@ func TestDupScoreIgnoredWarning(t *testing.T) {
 		}
 	}
 }
+
+// The start-up line names the gate that runs and its bars, and nothing of the other gate:
+// a dup_score in it reads as the threshold in force.
+func TestCuratorStartupLineNamesTheGate(t *testing.T) {
+	t.Setenv("TEST_GITLAB_TOKEN", "tok")
+	model := config.Model{Provider: "anthropic", Model: "m"}
+	for name, tc := range map[string]struct {
+		backend string
+		model   config.Model
+		want    string
+		not     string
+	}{
+		"by default":             {model: model, want: "dedup_backend=model dedup_skip_above=0.85 dedup_annotate_above=0.5", not: "dup_score="},
+		"bm25":                   {backend: "bm25", model: model, want: "dedup_backend=bm25 dup_score=5", not: "dedup_skip_above="},
+		"model, none configured": {backend: "model", want: "dedup_backend=bm25 dup_score=5", not: "dedup_skip_above="},
+	} {
+		cfg := &config.Config{Model: tc.model}
+		cfg.Forge.Provider, cfg.Forge.KBRepo, cfg.Forge.GitLab.TokenEnv = "gitlab", "g/kb", "TEST_GITLAB_TOKEN"
+		cfg.Forge.DedupBackend = tc.backend
+		config.ApplyDefaults(cfg)
+		var out bytes.Buffer
+		BuildCurator(cfg, nil, nil, slog.New(slog.NewTextHandler(&out, nil)))
+		var line string
+		for l := range strings.Lines(out.String()) {
+			if strings.Contains(l, "curator enabled") {
+				line = l
+			}
+		}
+		if !strings.Contains(line, tc.want) || strings.Contains(line, tc.not) {
+			t.Errorf("%s: line = %q, want %q and no %q", name, line, tc.want, tc.not)
+		}
+	}
+}
