@@ -195,8 +195,8 @@ func (q Queue) runOnResolution(ctx context.Context, refused map[int]string) erro
 		return err
 	}
 	for _, pr := range prs {
-		if slices.Contains(pr.Labels, readyLabel) {
-			continue // already queued
+		if isEntryEditProposal(pr.Labels) || slices.Contains(pr.Labels, readyLabel) {
+			continue // a human's merge, or already queued
 		}
 		if _, no := refused[pr.Number]; no {
 			continue

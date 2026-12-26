@@ -125,7 +125,8 @@ func (c *Client) checkRebuildable(number int, pr prHead, head string) error {
 	if !c.ownHead(pr) {
 		return fmt.Errorf("github PR %d: head branch is in %q, not %s/%s (fork); refusing to rebuild", number, pr.repo, c.owner, c.repo)
 	}
-	if !kbBranchPattern.MatchString(pr.branch) {
+	// The upkeep branch matches the pattern, and it may hold a human's commits.
+	if !kbBranchPattern.MatchString(pr.branch) || pr.branch == upkeepBranch {
 		return fmt.Errorf("github PR %d (branch %q): %w", number, pr.branch, providers.ErrNotRunLorePR)
 	}
 	if pr.headSHA != head {

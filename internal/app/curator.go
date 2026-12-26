@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/config"
@@ -141,6 +142,7 @@ func BuildCurator(cfg *config.Config, cat *catalog.Catalog, metrics *telemetry.M
 	}
 	cur.RejectionWindow = cfg.Curate.RejectionWindow.Std()
 	wireComparer(cur, cfg, metrics, log)
+	cur.Proposer = affectedProposer(client, cat, cur.RejectionWindow, log)
 	return cur
 }
 
@@ -155,6 +157,29 @@ func comparesByCause(cfg *config.Config) bool {
 		return cfg.DecisionModelUsable()
 	}
 	return false
+}
+
+// affectedProposer takes a new affected resource for a merged entry: the shared upkeep PR on
+// GitHub, a log line on GitLab, which has no upkeep merge request.
+func affectedProposer(client forgeClient, cat *catalog.Catalog, window time.Duration, log *slog.Logger) curator.AffectedProposer {
+	gh, ok := client.(*github.Client)
+	if !ok {
+		return logProposer{log}
+	}
+	u := &github.Upkeep{Client: gh, Window: window}
+	if cat != nil {
+		u.Entries = cat.Entries
+	}
+	return u
+}
+
+// logProposer records what the GitLab forge does not propose.
+type logProposer struct{ log *slog.Logger }
+
+// ProposeAffected logs the entry and the resource.
+func (p logProposer) ProposeAffected(_ context.Context, entryPath, ref string) error {
+	p.log.Info("new affected resource; not proposed on GitLab", "entry", entryPath, "resource", ref)
+	return nil
 }
 
 // wireComparer turns on the by-cause path for the backends that compare causes. Without
