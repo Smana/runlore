@@ -216,7 +216,7 @@ func NewMetrics() *Metrics {
 		CatalogEmbedDegraded:  ctr("catalog_embed_degraded_total", "catalog reloads that left hybrid recall without vectors (embed failure)"),
 		AlertRuleDegraded:     ctr("alert_rule_degraded_total", "alert_rule tool calls that answered with an \"unavailable\" note instead of the firing rule's expression (label: reason=no_capability|backend_error|no_rules|unmatched_alert, class=systemic|routine)"),
 
-		DecisionConfidence: histF("decision_model_confidence", "calibrated confidence returned by the decision model (labels: consumer; choice=none|candidate on the rerank consumer)"),
+		DecisionConfidence: histF("decision_model_confidence", "calibrated confidence returned by the decision model (labels: consumer; choice=none|candidate on the rerank and same_cause consumers)"),
 		DecisionShadow:     ctr("decision_model_shadow_total", "shadow-mode comparisons against the live backend (labels: consumer, agreement)"),
 	}
 }
