@@ -65,7 +65,10 @@ type Curator struct {
 	DedupAnnotateAbove float64
 	// Proposer takes a new affected resource of a merged entry. Nil means log only.
 	Proposer AffectedProposer
-	Log      *slog.Logger
+	// RejectionWindow is how long a plain close of a KB PR keeps its cause from being
+	// filed again. A not-kb-worthy or wontfix close has no end. By-cause path only.
+	RejectionWindow time.Duration
+	Log             *slog.Logger
 }
 
 // Curate applies the three-step gate. It returns the created PR ref, or an empty
@@ -210,7 +213,7 @@ type fingerprintFinder interface {
 }
 
 // recordCuration increments the curations_total counter (nil-safe). kind is the
-// forge artifact (e.g. "pr"); result is opened | coalesced | error.
+// forge artifact (e.g. "pr"); result is opened | coalesced | rejected | error.
 func (c *Curator) recordCuration(ctx context.Context, kind, result string) {
 	if c.Metrics == nil {
 		return

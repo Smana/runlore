@@ -350,7 +350,7 @@ type KBEntry struct {
 	Related        []RelatedEntry
 	Occurrences    int
 	PrevCuratedURL string
-	// SuspectedDuplicate is the merged entry or open PR that may already explain this
+	// SuspectedDuplicate is the merged entry or PR (open, or closed as rejected) that may already explain this
 	// finding, when the comparison by cause was unsure or gave no answer. Review metadata, rendered into
 	// the PR/MR description only — like Related, never into Body — because Body is
 	// committed into the catalog file (okf.Render) and a merged entry must not carry
@@ -362,7 +362,7 @@ type KBEntry struct {
 // RelatedEntry is a nearby catalog entry surfaced to the KB PR reviewer so
 // "is this a duplicate / what do we already know?" is answerable in the PR.
 type RelatedEntry struct {
-	Number   int    // an open PR, when set; Path is then empty
+	Number   int    // an open or closed PR, when set; Path is then empty
 	Path     string // bundle-relative entry path (the forge renders the web link)
 	Title    string
 	Resource string  // affected resource, when the entry names one

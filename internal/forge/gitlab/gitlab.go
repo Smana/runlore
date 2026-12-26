@@ -313,11 +313,12 @@ type rawItem struct {
 	Title       string    `json:"title"`
 	Description string    `json:"description"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	ClosedAt    time.Time `json:"closed_at"` // null while open, and on some old closes
 	Labels      []string  `json:"labels"`
 }
 
 func (r rawItem) curated() providers.CuratedIssue {
-	return providers.CuratedIssue{Number: r.IID, Title: r.Title, Body: r.Description, Labels: r.Labels, UpdatedAt: r.UpdatedAt}
+	return providers.CuratedIssue{Number: r.IID, Title: r.Title, Body: r.Description, Labels: r.Labels, UpdatedAt: r.UpdatedAt, ClosedAt: r.ClosedAt}
 }
 
 // perPage is the page size RunLore ASKS for. GitLab clamps it to the instance's
@@ -392,6 +393,12 @@ func (c *Client) listPaged(ctx context.Context, resource, state, label string) (
 // ListPRsByLabel returns all open merge requests carrying the given label.
 func (c *Client) ListPRsByLabel(ctx context.Context, label string) ([]providers.CuratedIssue, error) {
 	return c.listPaged(ctx, "merge_requests", "opened", label)
+}
+
+// ListClosedUnmergedPRsByLabel returns the merge requests carrying the label that were
+// closed without merging. GitLab's "closed" state leaves merged ones out.
+func (c *Client) ListClosedUnmergedPRsByLabel(ctx context.Context, label string) ([]providers.CuratedIssue, error) {
+	return c.listPaged(ctx, "merge_requests", "closed", label)
 }
 
 // ListIssuesByLabel returns all open issues carrying the given label.

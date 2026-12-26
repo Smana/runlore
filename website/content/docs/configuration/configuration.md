@@ -544,7 +544,7 @@ passed the quality bar, before a KB entry is drafted:
 | Value | What decides |
 |---|---|
 | `bm25` (default) | The exact fingerprint of a merged entry, then the `dup_score` threshold above, then an open PR with the same fingerprint. |
-| `model` | `model.verify`, else the main model, compares the finding's **cause** with the merged entries and open PRs that name the same resource. |
+| `model` | `model.verify`, else the main model, compares the finding's **cause** with the merged entries and open PRs that name the same resource, then, when none has it, with the rejected PRs: up to two calls. |
 | `jev` | The [`decision_model`](#decision_model--a-non-generative-decider) answers the same question. |
 
 `model` without a configured model, and `jev` without a usable `decision_model`, fall back to `bm25`.
@@ -555,11 +555,17 @@ passed the quality bar, before a KB entry is drafted:
 
 | Answer | Result |
 |---|---|
-| at or above `dedup_skip_above` | Same cause: no new PR. A merged entry is confirmed; an open PR gets the affected resource and its repeat comment. |
+| at or above `dedup_skip_above` | Same cause: no new PR. A merged entry is confirmed; an open PR gets the affected resource and its repeat comment; a rejected PR gets nothing and the finding stays in chat. |
 | between the two bars, or no usable answer | A PR that names the suspect in its description (never in the entry). |
 | below `dedup_annotate_above`, or no match | A new PR. |
 
 While the model is down, one marked PR is opened per incident and later firings comment on it.
+
+With `model` or `jev`, the groomer no longer closes duplicates or re-drafts of rejected entries
+(its Suppress and Dedup passes are left out): the gate decides before a PR opens. A rejected PR is
+a closed, unmerged one that [a label or its age]({{< relref "reviewing-knowledge.md#5-approve-or-reject" >}})
+still counts. A PR opened before the gate compared causes carries no identity marker and blocks
+nothing.
 
 ### `notify` — where findings go
 `slack` (`webhook_url_env` or `bot_token_env`, `channel`, `signing_secret_env`, `approver_ids`,
@@ -1257,7 +1263,11 @@ mcp:
   the Helm chart ships `720h` (30 days). `0`/unset disables stale-close.
 - `recurrence_threshold` — open a knowledge-gap issue after this many unresolved occurrences of a
   pattern; **default `3`**. A knowledge-gap issue flags patterns RunLore keeps encountering without
-  resolving — a signal to write a runbook.
+  resolving — a signal to write a runbook. In the in-server sweep, a resource that a live merged
+  entry blames (its `resource` field) gets none; `lore curate` loads no catalog and skips that check.
+- `rejection_window` — with `forge.dedup_backend` `model` or `jev`, how long a KB PR closed with no
+  label keeps its cause from being filed again; **default `2160h`** (90 days). `not-kb-worthy` and
+  `wontfix` closes never expire, `needs-work` closes never block. The `bm25` gate does not read it.
 - `retirement` — the **opt-in** KB retirement pass: opens a human-reviewed *retire* PR that stamps
   `status: retired` into a **merged** entry whose outcome track record has sustainably decayed. It
   never merges or deletes (a human is the gate; the entry stays in git history), is idempotent, and

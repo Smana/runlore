@@ -35,18 +35,16 @@ type ClosedPRLister interface {
 	ListClosedUnmergedPRsByLabel(ctx context.Context, label string) ([]providers.CuratedIssue, error)
 }
 
-// suppressReviseLabels mark a closed KB PR as "revise & resubmit" rather than an
-// outright rejection: the entry IS considered KB-worthy, it just needs work. Such a
-// close is NOT suppressed (it must not be escalated as a "reconsider" — a human
-// already said yes-with-changes), so its incident flows through the generic
-// recurrence path instead.
-var suppressReviseLabels = []string{"needs-work"}
-
-// suppressRejectLabels are explicit "not KB-worthy" close reasons; the first one
-// present is captured on the SuppressedEntry so the escalation can cite it. A close
-// with NO distinguishing label is treated as a rejection too (the default) — the
-// escalation still fires, just without a named reason.
-var suppressRejectLabels = []string{"wontfix", "not-kb-worthy"}
+// firstLabelIn returns the first label from set that is present in labels, and whether
+// any matched.
+func firstLabelIn(labels, set []string) (string, bool) {
+	for _, l := range set {
+		if slices.Contains(labels, l) {
+			return l, true
+		}
+	}
+	return "", false
+}
 
 // ClosedPRSuppression derives the suppression set on every run from the forge's
 // closed-unmerged KB PRs — no mutable store or watermark, mirroring Recurrence's
@@ -70,7 +68,7 @@ func (s ClosedPRSuppression) Suppressed(ctx context.Context) (map[string]Suppres
 		if fp == "" {
 			continue // markerless: nothing stable to key the suppression on
 		}
-		reason, suppress := classifyClose(pr.Labels)
+		reason, suppress := providers.ClassifyClose(pr.Labels)
 		if !suppress {
 			continue // not a deliberate rejection (revise-and-resubmit, or RunLore's own close)
 		}
@@ -82,35 +80,6 @@ func (s ClosedPRSuppression) Suppressed(ctx context.Context) (map[string]Suppres
 		out[fp] = SuppressedEntry{Fingerprint: fp, PRNumber: pr.Number, Reason: reason}
 	}
 	return out, nil
-}
-
-// classifyClose reads a closed KB PR's labels to decide whether the close is a
-// deliberate rejection (suppress=true) and, if so, its named reason. A "revise"
-// label wins: it is an accept-with-changes, not a rejection. A reject label comes
-// next, so a human can still veto a PR RunLore closed. autoClosedLabel then keeps
-// RunLore's own close from counting as one.
-func classifyClose(labels []string) (reason string, suppress bool) {
-	if _, ok := firstLabelIn(labels, suppressReviseLabels); ok {
-		return "", false
-	}
-	if l, ok := firstLabelIn(labels, suppressRejectLabels); ok {
-		return l, true
-	}
-	if slices.Contains(labels, autoClosedLabel) {
-		return "", false
-	}
-	return "", true // no distinguishing label: a plain close-without-merge is still a "no"
-}
-
-// firstLabelIn returns the first label from set that is present in labels, and whether
-// any matched. It keeps the label-set membership checks out of classifyClose.
-func firstLabelIn(labels, set []string) (string, bool) {
-	for _, l := range set {
-		if slices.Contains(labels, l) {
-			return l, true
-		}
-	}
-	return "", false
 }
 
 // Suppress closes open KB PRs that RE-DRAFT an entry a human already rejected

@@ -113,7 +113,7 @@ func TestListClosedUnmergedPRsByLabel(t *testing.T) {
 		// returned, a merged PR (merged_at set → excluded by the MergedAt backstop),
 		// and a plain issue (no pull_request → excluded).
 		_, _ = w.Write([]byte(`{"total_count":1,"items":[
-		  {"number":48,"title":"KB: A","body":"b","labels":[{"name":"runlore"},{"name":"not-kb-worthy"}],"pull_request":{"url":"x","merged_at":null}},
+		  {"number":48,"title":"KB: A","body":"b","closed_at":"2026-06-01T12:00:00Z","labels":[{"name":"runlore"},{"name":"not-kb-worthy"}],"pull_request":{"url":"x","merged_at":null}},
 		  {"number":50,"title":"KB: B","body":"b","labels":[{"name":"runlore"}],"pull_request":{"url":"y","merged_at":"2026-06-01T12:00:00Z"}},
 		  {"number":39,"title":"plain issue","body":"b","labels":[{"name":"runlore"}]}
 		]}`))
@@ -127,6 +127,9 @@ func TestListClosedUnmergedPRsByLabel(t *testing.T) {
 	}
 	if len(prs) != 1 || prs[0].Number != 48 {
 		t.Fatalf("want only the closed-unmerged PR #48, got %+v", prs)
+	}
+	if prs[0].ClosedAt.IsZero() {
+		t.Fatal("closed_at not parsed: a plain close could never expire")
 	}
 	if len(prs[0].Labels) != 2 || prs[0].Labels[1] != "not-kb-worthy" {
 		t.Fatalf("labels not parsed: %+v", prs[0].Labels)

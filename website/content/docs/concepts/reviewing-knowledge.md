@@ -306,16 +306,34 @@ file content is indexed.)
   within minutes, and becomes **instant-recall-able** for every future matching
   incident (RunLore answers in milliseconds instead of re-investigating). Add the
   `accepted` label if you want an explicit audit trail.
-- **Reject = close the PR.** Use this for transient noise, a wrong/duplicate
-  finding, or knowledge you don't want to keep. Nothing is lost — RunLore will
-  re-propose if the incident genuinely recurs.
+- **Reject = close the PR.** Use this for transient noise, a wrong or duplicate
+  finding, or knowledge you don't want to keep.
 
-**RunLore's own closes are not rejections.** The curate passes close stale, duplicate and
-already-rejected drafts themselves. They add the `runlore-auto-closed` label before closing, and
-RunLore reads such a close as housekeeping: it suppresses nothing. To reject one of those drafts
-yourself, add `not-kb-worthy` to it. To bring it back, reopen it: the next sweep removes the label.
-If you reopen a draft and close it again before that sweep, remove the label yourself, or your close
-is not counted.
+### Closing a PR
+
+What a close means depends on its label:
+
+| You close with | Same cause found again |
+|---|---|
+| no label | not filed for 90 days (`curate.rejection_window`), then filed again |
+| `not-kb-worthy` (or `wontfix`) | never filed |
+| `needs-work` | filed again at once: you want a better draft |
+
+The table is what RunLore does when `forge.dedup_backend` is `model` or `jev`. The finding
+still reaches chat. An unsure match opens a PR marked as a possible duplicate of the one you
+closed. Merged entries and open PRs are compared on their own first, and rejected PRs only when
+none of them has the cause, so closing a duplicate does not silence the cause. A PR drafted
+before the gate compared causes blocks nothing.
+
+With the default `bm25` backend there is no 90 days: the groomer closes a later draft of the
+same finding after a plain, `not-kb-worthy` or `wontfix` close, however old the close is.
+
+**RunLore's own closes are not rejections.** The curate passes close stale drafts themselves
+(with `bm25`, also duplicates and re-drafts). They add the `runlore-auto-closed` label before
+closing, and RunLore reads such a close as housekeeping: it blocks nothing. To reject one of
+those drafts yourself, add `not-kb-worthy` to it. To bring it back, reopen it: the next sweep
+removes the label. If you reopen a draft and close it again before that sweep, remove the label
+yourself, or your close is not counted.
 
 That single merge/close decision **is** "validating a KB entry". There is no
 separate approval UI — your Git review *is* the gate.
@@ -363,8 +381,8 @@ Nothing runs it for you on a merge, so the two files lag behind until you do.
 |---|---|---|
 | `runlore` | Opened by RunLore | RunLore |
 | `runlore-auto-closed` | RunLore closed this PR itself; not a rejection | the groomer; removed if the PR is reopened |
-| `not-kb-worthy` | Rejected: RunLore closes later drafts of the same finding (`wontfix` does the same) | you |
-| `needs-work` | Closed to be revised and resubmitted; not a rejection | you |
+| `not-kb-worthy` | Rejected for good: the same cause is not filed again (`wontfix` does the same) | you |
+| `needs-work` | Closed to be revised and resubmitted; a better draft may be filed at once | you |
 | `triggered` | Raw finding, not yet reviewed | RunLore |
 | `investigating` | A human is working it | you |
 | `accepted` | Reviewed & merged knowledge | you (on merge) |

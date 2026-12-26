@@ -120,6 +120,18 @@ func TestApplyDefaultsInstantRecall(t *testing.T) {
 // Applied unconditionally (not gated on forge credentials) precisely so the
 // resolved value is readable without building a forge client; it is inert when
 // no curator is wired.
+func TestRejectionWindowDefaultAndBounds(t *testing.T) {
+	c := &Config{}
+	ApplyDefaults(c)
+	if got := c.Curate.RejectionWindow.Std(); got != 90*24*time.Hour {
+		t.Fatalf("default = %v, want 90 days", got)
+	}
+	c.Curate.RejectionWindow = Duration(-time.Hour)
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "curate.rejection_window") {
+		t.Fatalf("a negative window must be refused, got %v", err)
+	}
+}
+
 func TestApplyDefaultsCurationGates(t *testing.T) {
 	var c Config
 	ApplyDefaults(&c)

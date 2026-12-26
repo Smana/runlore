@@ -5,11 +5,12 @@ package curate
 import (
 	"context"
 	"fmt"
+
+	"github.com/Smana/runlore/internal/providers"
 )
 
-// autoClosedLabel marks a PR RunLore closed itself. GitHub's listing does not say who
-// closed a PR, and without the label RunLore reads its own housekeeping as a human "no".
-const autoClosedLabel = "runlore-auto-closed"
+// autoClosedLabel marks a PR RunLore closed itself (see providers.LabelAutoClosed).
+const autoClosedLabel = providers.LabelAutoClosed
 
 // closeAsRunLore comments, labels, then closes. It stops at the first failure, so a PR is
 // never closed without its explanation or without the mark that says who closed it.

@@ -56,6 +56,10 @@ func (c *Curator) bandOf(m samecause.Match, err error) band {
 // curateByCause files a finding unless a record on the same resource already explains
 // it. Only a confident "same cause" files nothing: every failure on the way ends in a
 // PR or in a comment naming the new cause.
+//
+// It compares twice, so that a PR closed as a duplicate never answers for the record it
+// duplicates: first with the merged entries and open PRs, then, when those do not
+// explain the finding, with the rejected PRs.
 func (c *Curator) curateByCause(ctx context.Context, inv providers.Investigation) (providers.Ref, error) {
 	prs, err := c.Forge.ListPRsByLabel(ctx, "runlore")
 	if err != nil {
@@ -64,28 +68,32 @@ func (c *Curator) curateByCause(ctx context.Context, inv providers.Investigation
 	}
 	fp := DupFingerprint(inv)
 	var suspect *providers.RelatedEntry
-	if records := c.records(inv, fp, prs); len(records) > 0 {
-		cands := make([]samecause.Candidate, len(records))
-		for i, r := range records {
-			cands[i] = r.candidate
-		}
-		m, err := c.Comparer.Compare(ctx, findingOf(inv), cands)
-		if err != nil {
-			c.Log.Warn("dedup: comparison failed; filing as a possible duplicate", "err", err)
-		}
-		at := slices.IndexFunc(records, func(r record) bool { return r.candidate.ID == m.ID })
-		switch b := c.bandOf(m, err); {
-		case err != nil || (b != bandDifferent && at < 0):
-			// No usable answer: the first record is the best suspect there is.
-			suspect = &records[0].related
+	answered := true
+	if live := c.records(inv, fp, prs); len(live) > 0 {
+		r, b, m, err := c.compare(ctx, inv, live)
+		switch {
+		case err != nil:
+			// An outage costs one timeout, not two: the rejected PRs are not asked about.
+			// The first record is the best suspect there is.
+			suspect, answered = &live[0].related, false
 		case b == bandSame:
-			return providers.Ref{}, c.knownCause(ctx, inv, records[at], m.Confidence)
+			return providers.Ref{}, c.knownCause(ctx, inv, r, m.Confidence)
 		case b == bandUnsure:
-			c.Log.Info("dedup: possibly a known cause; filing with the suspect named",
-				"record", m.ID, "confidence", m.Confidence)
-			suspect = &records[at].related
-		default:
-			c.Log.Info("dedup: not a known cause; filing", "records", len(records), "confidence", m.Confidence)
+			suspect = &r.related
+		}
+	}
+	if answered {
+		if rejected := c.rejectedRecords(inv, fp, c.rejections(ctx, time.Now())); len(rejected) > 0 {
+			r, b, m, err := c.compare(ctx, inv, rejected)
+			switch {
+			case err != nil && suspect == nil:
+				suspect = &rejected[0].related
+			case err != nil:
+			case b == bandSame:
+				return providers.Ref{}, c.knownCause(ctx, inv, r, m.Confidence)
+			case b == bandUnsure && suspect == nil:
+				suspect = &r.related
+			}
 		}
 	}
 	// One marked PR per incident: while a model is down, every later firing would
@@ -106,9 +114,42 @@ func (c *Curator) curateByCause(ctx context.Context, inv providers.Investigation
 	return c.file(ctx, inv, hits, suspect)
 }
 
+// compare asks which of records, if any, has the finding's cause, and places the
+// answer. err means no usable answer: r is then the zero record.
+func (c *Curator) compare(ctx context.Context, inv providers.Investigation, records []record) (r record, b band, m samecause.Match, err error) {
+	cands := make([]samecause.Candidate, len(records))
+	for i, rec := range records {
+		cands[i] = rec.candidate
+	}
+	m, err = c.Comparer.Compare(ctx, findingOf(inv), cands)
+	b = c.bandOf(m, err)
+	at := slices.IndexFunc(records, func(rec record) bool { return rec.candidate.ID == m.ID })
+	if err == nil && b != bandDifferent && at < 0 {
+		err = fmt.Errorf("record %q was not offered", m.ID)
+	}
+	switch {
+	case err != nil:
+		c.Log.Warn("dedup: comparison failed; filing as a possible duplicate", "err", err)
+	case b == bandDifferent:
+		c.Log.Info("dedup: not a known cause", "records", len(records), "confidence", m.Confidence)
+	default:
+		if b == bandUnsure {
+			c.Log.Info("dedup: possibly a known cause", "record", m.ID, "confidence", m.Confidence)
+		}
+		r = records[at]
+	}
+	return r, b, m, err
+}
+
 // knownCause records a finding whose cause r already explains: a merged entry is
-// confirmed, an open draft gets the repeat, and either gains the affected resource.
+// confirmed, an open draft gets the repeat, and either gains the affected resource. A
+// rejected PR gets nothing: the finding stays in chat.
 func (c *Curator) knownCause(ctx context.Context, inv providers.Investigation, r record, confidence float64) error {
+	if r.rejected {
+		c.Log.Info("dedup: a human rejected this cause; not filing", "pr", r.related.Number, "confidence", confidence)
+		c.recordCuration(ctx, "pr", "rejected")
+		return nil
+	}
 	ref := affectedRef(inv)
 	if !strings.Contains(ref, "/") {
 		ref = "" // a bare namespace is not a resource an entry can list
