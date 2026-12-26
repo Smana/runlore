@@ -67,7 +67,7 @@ Repeats update a single comment: how many times, first and last seen, which reso
 
 ### 6. Self-healed incidents
 
-An incident counts as self-healed when the top cause is marked `transient`, or when its alert resolved before the investigation ended. The first time, RunLore records the cause in the ledger as `unfiled` and opens no PR. Unfiled causes from the last 30 days are candidates for the comparison, and a match opens the PR. Without a ledger there is no memory, so RunLore files at once, as today.
+An incident counts as self-healed when the top cause is marked `transient`, or when its alert resolved before the investigation ended. The first time, RunLore records the cause in the ledger as `unfiled` and opens no PR. Before a self-healed incident would be filed, it is compared with the unfiled causes of the last 30 days on the same resource. A match opens the PR, and so does an unsure answer. Without a ledger there is no memory, so RunLore files at once, as today.
 
 ### 7. Knowledge-gap issues (#642)
 

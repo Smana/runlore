@@ -365,7 +365,7 @@ func (g *RecurrenceGate) window(req Request, prior outcome.TriggerRecurrence) ti
 ```
 
   - `decide` compares with `g.window(req, prior)` instead of `g.Cooldown`.
-  - The curator records the repeat on every "same cause" result. It runs before the open is recorded, so the ledger keeps a pending flag per trigger that the next open consumes.
+  - The curator records the repeat on every "same cause" result, a rejected cause included. It runs before the open is recorded, so the ledger keeps a pending flag per trigger that the next open consumes.
   - Store the streak and the pending flag in the checkpoint, with `omitempty`.
   - Config: `investigation.recurrence_cooldown_max`, default `12h`, raised to the cooldown when the cooldown is larger. A negative value, or an explicit value below the cooldown, is an error.
   - The Slack line reads `Still happening: <title>. Same cause as before: <KB link>. Next look in <duration>.` The loop remembers in memory the last look it announced for each trigger.
@@ -410,7 +410,8 @@ type UnfiledStore interface {
 | self-healed, nothing known | no PR, recorded as unfiled |
 | self-healed, same cause unfiled 10 days ago | PR opened, which says that it came back |
 | self-healed, same cause unfiled 40 days ago | no PR, recorded again |
-| self-healed, comparison fails | no PR, recorded as unfiled: Slack already has the finding |
+| self-healed, any comparison fails | no PR, recorded as unfiled: Slack already has the finding |
+| self-healed, unsure whether an unfiled cause is the same | PR opened, which says that it may have come back |
 | self-healed, merged entry has the cause | confirmed as usual |
 | **not** self-healed, same cause unfiled | PR opened |
 | self-healed, no ledger | PR opened, as today |
@@ -421,7 +422,7 @@ type UnfiledStore interface {
 The ledger cases must hold live, after a reload and after a compaction. Entries older than 30 days are dropped at compaction.
 
 - [ ] **Step 2: Run them and see them fail.** Run: `go test ./internal/curator/ ./internal/outcome/ ./internal/investigate/ -run 'SelfHealed|Unfiled|ResolvedSince' -v`
-- [ ] **Step 3: Implement.** Set `SelfHealed` in `tools.go` when the first root cause's category is `transient`, and in `onInvestigationComplete` when `ResolvedSince` holds for every fingerprint. Unfiled causes are the last candidates, inside the cap of 8. Redact the cause before it is written to the ledger. Under `factory.curation.defer`, check that the factory's hold still sees the finding, and list what you found in the report.
+- [ ] **Step 3: Implement.** Set `SelfHealed` in `tools.go` when the first root cause's category is `transient`, and in `onInvestigationComplete` when `ResolvedSince` holds for every fingerprint. Compare a self-healed finding with the unfiled causes of the last 30 days on the same resource in one more step, just before it would be filed: newest first, capped at 8. A finding that did not self-heal skips this step and is filed as usual. Redact the cause before it is written to the ledger. Under `factory.curation.defer`, check that the factory's hold still sees the finding, and list what you found in the report.
 - [ ] **Step 4: Run the full test suite with `-race` and the quality gate.** Expected: PASS.
 - [ ] **Step 5: Commit** `feat(curator): file a self-healed incident only when it returns`
 
