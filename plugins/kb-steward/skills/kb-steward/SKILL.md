@@ -96,11 +96,12 @@ Target for a first sitting: 5–15 entries the SRE confirms are true.
    benign churn, not knowledge).
 5. You recommend — the human merges. Never merge or close yourself unless
    explicitly told to.
-6. **Warn about merge order.** Every RunLore entry PR appends to the same
-   lines of `log.md` (and `index.md` when the catalog has one), so merging one
-   invalidates the rest. Recommend closing the closables first, then merging
-   keepers one at a time, rebasing (or dropping the index/log hunks) between
-   each. Retirement PRs touch only their entry file — they merge in any order.
+6. **Warn about merge order only for older PRs.** A RunLore entry PR holds the
+   entry alone, so these merge in any order. One opened by an older RunLore also
+   appends to `log.md` (and `index.md`), so merging one invalidates the other
+   such PRs: recommend closing the closables first, then merging keepers one at a
+   time, rebasing (or dropping the index/log hunks) between each. Retirement PRs
+   touch only their entry file.
 7. If most of the queue is noise, say so and point at the config levers:
    `forge.skip_verdicts: ["no_action"]`, `forge.min_confidence`,
    `forge.dup_score` (see https://runlore.io/docs/concepts/reviewing-knowledge/).

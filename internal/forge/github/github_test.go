@@ -175,7 +175,7 @@ func TestOpenPR(t *testing.T) {
 		_, _ = w.Write([]byte(`{}`))
 	})
 	mux.HandleFunc("GET /repos/o/r/contents/{path...}", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNotFound) // bare bundle: no index.md / log.md yet
+		w.WriteHeader(http.StatusNotFound) // nothing to read: OpenPR writes the entry alone
 	})
 	mux.HandleFunc("PUT /repos/o/r/contents/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, "PUT "+r.PathValue("path"))
@@ -196,10 +196,10 @@ func TestOpenPR(t *testing.T) {
 	if ref.URL != "https://github.com/o/r/pull/9" {
 		t.Fatalf("ref=%s", ref.URL)
 	}
-	// base ref → branch → entry file → log.md (bundle maintenance) → PR
+	// base ref → branch → entry file → PR
 	got := strings.Join(paths, ",")
-	if len(paths) != 5 || !strings.Contains(got, "PUT incidents/db-outage-") || !strings.Contains(got, "PUT log.md") {
-		t.Fatalf("expected the 5-call PR sequence ending in pulls, got %v", paths)
+	if len(paths) != 4 || !strings.Contains(got, "PUT incidents/db-outage-") {
+		t.Fatalf("expected the 4-call PR sequence ending in pulls, got %v", paths)
 	}
 	if paths[len(paths)-1] != "/repos/o/r/pulls" {
 		t.Fatalf("the PR must be opened last, got %v", paths)

@@ -25,7 +25,7 @@ import (
 )
 
 // prFilesPerPage asks for every changed path in one page. A RunLore curation PR
-// changes at most three files (the entry plus the reserved index.md / log.md),
+// changes one file, or three if it predates entry-only PRs (index.md, log.md),
 // so this is a ceiling far above the real case rather than a pagination scheme.
 //
 // It is NOT okf.EntryFile that catches a truncated listing — a >100-file pull

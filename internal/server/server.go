@@ -53,11 +53,11 @@ const (
 	// handler (see handleSlackEvent) may run before its context is cancelled.
 	//
 	// Justified against the WORST case, not the common one. github.Client.OpenPR
-	// — the path a standalone operator-note PR takes — makes ~6 sequential forge
-	// calls (get the base ref, create the branch, PUT the entry file, PUT
-	// index.md, PUT log.md, open the PR), each riding httpx.SecureClient's own
+	// — the path a standalone operator-note PR takes — makes ~5 sequential forge
+	// calls (get the base ref, create the branch, PUT the entry file, open the
+	// PR, label it), each riding httpx.SecureClient's own
 	// 30s HTTP timeout. A degraded or rate-limited forge can hold every one of
-	// those calls to its full 30s, which is close to 3 minutes for one mention —
+	// those calls to its full 30s, which is 2.5 minutes for one mention —
 	// and, unbounded (the previous context.WithoutCancel behaviour, which strips
 	// the deadline along with cancellation), that mention would hold one of
 	// maxConcurrentMentions slots for as long as the forge stays degraded, not

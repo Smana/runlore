@@ -19,19 +19,6 @@ func staticToken(tok string) TokenFunc {
 	return func(context.Context) (string, error) { return tok, nil }
 }
 
-// isBundleRead reports whether r is one of the two OKF bundle reads OpenPR makes
-// before it commits (index.md / log.md on the target branch).
-func isBundleRead(r *http.Request) bool {
-	return strings.Contains(r.URL.EscapedPath(), "/repository/files/")
-}
-
-// bundleAbsent answers a bundle read with a 404 — "this bundle has neither file".
-// Tests that are not ABOUT bundle maintenance use it so they see the entry-only
-// commit; the maintenance behaviour itself is pinned by TestOpenPRMaintainsBundle*.
-func bundleAbsent(w http.ResponseWriter) {
-	http.Error(w, `{"message":"404 File Not Found"}`, http.StatusNotFound)
-}
-
 // TestOpenPRURLEncodesProjectPath pins the single most common GitLab-client bug:
 // the project path ("group/project") must be URL-encoded into the API path
 // (group%2Fproject), or every call 404s in a way that looks like a permissions
@@ -46,8 +33,6 @@ func TestOpenPRURLEncodesProjectPath(t *testing.T) {
 	var gotCommitPath, gotMRPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case isBundleRead(r):
-			bundleAbsent(w)
 		case strings.HasSuffix(r.URL.EscapedPath(), "/repository/commits"):
 			gotCommitPath = r.URL.EscapedPath()
 			_, _ = w.Write([]byte(`{"id":"abc123"}`))
@@ -84,8 +69,6 @@ func TestOpenPR(t *testing.T) {
 	var commitBody, mrBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case isBundleRead(r):
-			bundleAbsent(w)
 		case strings.HasSuffix(r.URL.EscapedPath(), "/repository/commits"):
 			if got := r.Header.Get("PRIVATE-TOKEN"); got != "tok" {
 				t.Fatalf("PRIVATE-TOKEN header = %q, want tok", got)
@@ -159,8 +142,6 @@ func TestOpenPRAppendsExtraLabels(t *testing.T) {
 	var mrBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case isBundleRead(r):
-			bundleAbsent(w)
 		case strings.HasSuffix(r.URL.EscapedPath(), "/repository/commits"):
 			_, _ = w.Write([]byte(`{"id":"deadbeef"}`))
 		case strings.HasSuffix(r.URL.EscapedPath(), "/merge_requests"):
@@ -189,8 +170,6 @@ func TestOpenPRFingerprintMarkerRoundTrips(t *testing.T) {
 	var gotDescription string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case isBundleRead(r):
-			bundleAbsent(w)
 		case strings.HasSuffix(r.URL.EscapedPath(), "/repository/commits"):
 			_, _ = w.Write([]byte(`{"id":"x"}`))
 		case strings.HasSuffix(r.URL.EscapedPath(), "/merge_requests"):
@@ -723,24 +702,12 @@ func TestOpenPRTokenError(t *testing.T) {
 	}
 }
 
-// bundleServer mocks the endpoints OpenPR touches, serving the given bundle
-// files (path -> content; absent paths 404) and capturing the commit actions.
-func bundleServer(t *testing.T, files map[string]string, actions *[]map[string]any) *httptest.Server {
+// commitServer records the commit's actions and fails the test on any other request but the
+// merge request, so a file read before the commit would show.
+func commitServer(t *testing.T, actions *[]map[string]any) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case isBundleRead(r):
-			// GitLab wants the file path as ONE encoded segment; EscapedPath keeps
-			// the "%2E"/"%2F" the client actually sent, so this also proves the
-			// encoding rather than relying on net/url having decoded it for us.
-			name := strings.TrimSuffix(strings.TrimPrefix(r.URL.EscapedPath(),
-				"/api/v4/projects/o%2Fr/repository/files/"), "/raw")
-			content, ok := files[name]
-			if !ok {
-				bundleAbsent(w)
-				return
-			}
-			_, _ = w.Write([]byte(content))
 		case strings.HasSuffix(r.URL.EscapedPath(), "/repository/commits"):
 			var body struct {
 				Actions []map[string]any `json:"actions"`
@@ -766,118 +733,27 @@ func findAction(actions []map[string]any, path string) (map[string]any, bool) {
 	return nil, false
 }
 
-func bundleKBEntry() providers.KBEntry {
+func harborEntry() providers.KBEntry {
 	return providers.KBEntry{
 		Type: "Incident", Title: "Harbor down", Description: "valkey down",
 		Body: "## body", Fingerprint: "deadbeefcafebabe",
 	}
 }
 
-// TestOpenPRMaintainsBundleFiles pins GitLab parity with github.Client.OpenPR:
-// the merge request keeps the OKF bundle self-describing — index.md gains the
-// entry's link line and log.md gains a chronological record. Without this a
-// GitLab-hosted catalog keeps accumulating entries while its index and log rot,
-// and nothing errors to say so.
-//
-// It also pins the structural win over GitHub: all three writes ride ONE commit
-// call (GitHub needs four further round trips after creating its branch), so the
-// bundle can never be left half-maintained on the branch.
-func TestOpenPRMaintainsBundleFiles(t *testing.T) {
+// TestOpenPRWritesOnlyTheEntry pins parity with github.Client.OpenPR: the one commit holds the
+// entry alone, and nothing is read before it.
+func TestOpenPRWritesOnlyTheEntry(t *testing.T) {
 	var actions []map[string]any
-	srv := bundleServer(t, map[string]string{
-		"index.md": "# Catalog\n\n## Incidents\n",
-		"log.md":   "# Knowledge catalog update log\n\n## 2026-06-20\n\n* **Creation**: Added [Old](o.md).\n",
-	}, &actions)
+	srv := commitServer(t, &actions)
 	defer srv.Close()
 
 	c := New(srv.URL, "o/r", "main", staticToken("tok"))
-	if _, err := c.OpenPR(context.Background(), bundleKBEntry()); err != nil {
+	if _, err := c.OpenPR(context.Background(), harborEntry()); err != nil {
 		t.Fatalf("OpenPR: %v", err)
-	}
-	if len(actions) != 3 {
-		t.Fatalf("want one commit carrying entry+index+log (3 actions), got %d: %+v", len(actions), actions)
 	}
 	entry, ok := findAction(actions, "incidents/harbor-down-deadbeef.md")
-	if !ok || entry["action"] != "create" {
-		t.Fatalf("entry action missing or not a create: %+v", actions)
-	}
-	idx, ok := findAction(actions, "index.md")
-	if !ok || idx["action"] != "update" {
-		t.Fatalf("index.md must be UPDATED when the bundle has one: %+v", actions)
-	}
-	if c, _ := idx["content"].(string); !strings.Contains(c, "- [Harbor down](incidents/harbor-down-deadbeef.md) — valkey down") {
-		t.Fatalf("index.md not maintained: %q", c)
-	}
-	logAct, ok := findAction(actions, "log.md")
-	if !ok || logAct["action"] != "update" {
-		t.Fatalf("log.md must be UPDATED when the bundle has one: %+v", actions)
-	}
-	content, _ := logAct["content"].(string)
-	if !strings.Contains(content, "* **Creation**: Added [Harbor down](incidents/harbor-down-deadbeef.md).") {
-		t.Fatalf("log.md not maintained: %q", content)
-	}
-	if !strings.Contains(content, "## 2026-06-20") {
-		t.Fatalf("log.md must preserve older entries: %q", content)
-	}
-}
-
-// TestOpenPRSkipsIndexWhenAbsent: no index.md in the bundle → RunLore does not
-// impose one (its structure is the owner's choice); log.md is still CREATED (its
-// shape is fully specified by OKF §7). Same rule as the GitHub client.
-func TestOpenPRSkipsIndexWhenAbsent(t *testing.T) {
-	var actions []map[string]any
-	srv := bundleServer(t, nil, &actions)
-	defer srv.Close()
-
-	c := New(srv.URL, "o/r", "main", staticToken("tok"))
-	if _, err := c.OpenPR(context.Background(), bundleKBEntry()); err != nil {
-		t.Fatalf("OpenPR: %v", err)
-	}
-	if _, ok := findAction(actions, "index.md"); ok {
-		t.Fatalf("an absent index.md must not be created: %+v", actions)
-	}
-	logAct, ok := findAction(actions, "log.md")
-	if !ok || logAct["action"] != "create" {
-		t.Fatalf("log.md must be created when absent: %+v", actions)
-	}
-}
-
-// TestOpenPRSurvivesBundleReadFailure: bundle upkeep is best-effort and must
-// never cost the entry. A bundle read failing for any reason other than "absent"
-// (a 500, a token whose scope covers merge requests but not repository files)
-// leaves the entry committed and the merge request opened — the entry is the
-// product, the index is the convenience.
-func TestOpenPRSurvivesBundleReadFailure(t *testing.T) {
-	var actions []map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case isBundleRead(r):
-			http.Error(w, `{"message":"403 Forbidden"}`, http.StatusForbidden)
-		case strings.HasSuffix(r.URL.EscapedPath(), "/repository/commits"):
-			var body struct {
-				Actions []map[string]any `json:"actions"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			actions = body.Actions
-			_, _ = w.Write([]byte(`{"id":"abc"}`))
-		case strings.HasSuffix(r.URL.EscapedPath(), "/merge_requests"):
-			_, _ = w.Write([]byte(`{"iid":3,"web_url":"https://gitlab.com/o/r/-/merge_requests/3"}`))
-		default:
-			t.Errorf("unexpected request: %s %s", r.Method, r.URL.EscapedPath())
-		}
-	}))
-	defer srv.Close()
-
-	c := New(srv.URL, "o/r", "main", staticToken("tok"))
-	ref, err := c.OpenPR(context.Background(), bundleKBEntry())
-	if err != nil {
-		t.Fatalf("a bundle read failure must not fail OpenPR: %v", err)
-	}
-	if ref.URL == "" {
-		t.Fatal("merge request was not opened")
-	}
-	if len(actions) != 1 {
-		t.Fatalf("want the entry action alone when bundle reads fail, got %+v", actions)
+	if len(actions) != 1 || !ok || entry["action"] != "create" {
+		t.Fatalf("want one create action for the entry, got %+v", actions)
 	}
 }
 
@@ -890,10 +766,6 @@ func TestOpenPRSurvivesBundleReadFailure(t *testing.T) {
 func TestWritesAreNotRetried(t *testing.T) {
 	var posts int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isBundleRead(r) {
-			bundleAbsent(w)
-			return
-		}
 		if r.Method == http.MethodPost {
 			posts++
 		}
@@ -914,11 +786,7 @@ func TestWritesAreNotRetried(t *testing.T) {
 // that get logged and surfaced to operators.
 func TestTokenNeverAppearsInErrors(t *testing.T) {
 	const secret = "glpat-SUPERSECRETVALUE1234"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isBundleRead(r) {
-			bundleAbsent(w)
-			return
-		}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		// A hostile/naive server echoing the credential back must not get it
 		// laundered into our error text.

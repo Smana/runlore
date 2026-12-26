@@ -594,12 +594,9 @@ func TestRefreshAfterAMerge(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 
-	d := repo.diffAgainstBase(nb) // Maku's added-entry: one added file, additions-only companions
-	if !slices.Equal(d.Paths(), []string{path, "index.md", "log.md"}) || !d.Added(path) || d.Deletions("index.md") != 0 || d.Deletions("log.md") != 0 {
-		t.Fatalf("the shape changed: %+v\nlog.md was %q, is %q", d.Paths(), d.base["log.md"], d.head["log.md"])
-	}
-	if add := d.Additions("index.md") + d.Additions("log.md"); add == 0 || add > 10 {
-		t.Fatalf("the companions add at most 10 lines, got %d", add)
+	d := repo.diffAgainstBase(nb) // Maku's added-entry: one added file
+	if !slices.Equal(d.Paths(), []string{path}) || !d.Added(path) {
+		t.Fatalf("the shape changed: %+v", d.Paths())
 	}
 	if repo.file(st.Branch, path) != before {
 		t.Fatal("the entry file is re-put unchanged")
@@ -689,7 +686,7 @@ func TestEntryPRState(t *testing.T) {
 		if !strings.HasPrefix(st.Branch, "runlore/kb-first-incident-") || st.HeadSHA != repo.head(repo.number(ref)) {
 			t.Fatalf("%+v", st)
 		}
-		if !slices.Equal(st.Files, []string{"incidents/first-incident-aaaaaaaa.md", "log.md"}) {
+		if !slices.Equal(st.Files, []string{"incidents/first-incident-aaaaaaaa.md"}) {
 			t.Fatalf("%+v", st.Files)
 		}
 	})
@@ -736,9 +733,9 @@ func TestEntryPRState(t *testing.T) {
 
 func TestRebuildEntryPR(t *testing.T) {
 	ctx := context.Background()
-	// Hooks are installed after OpenPR ran, so a write to log.md here is the rebuild's.
-	isLogPut := func(r *http.Request) bool {
-		return r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/contents/log.md")
+	// Hooks are installed after OpenPR ran, so a write of the entry here is the rebuild's.
+	isEntryPut := func(r *http.Request) bool {
+		return r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, secondPath)
 	}
 	cases := []struct {
 		name    string
@@ -755,10 +752,10 @@ func TestRebuildEntryPR(t *testing.T) {
 			want: providers.ErrHeadMoved,
 		},
 		{
-			name: "a push landing after the bundle is written, before the PATCH",
+			name: "a push landing after the entry is written, before the PATCH",
 			arrange: func(_ *testing.T, repo *fakeRepo, n int) string {
 				repo.after = func(r *http.Request) {
-					if isLogPut(r) {
+					if isEntryPut(r) {
 						repo.after = nil
 						repo.mu.Lock()
 						branch := repo.prs[n].branch
@@ -778,32 +775,6 @@ func TestRebuildEntryPR(t *testing.T) {
 				return repo.head(n)
 			},
 			want: providers.ErrEntryOnBase,
-		},
-		{
-			name: "a failing index read",
-			arrange: func(_ *testing.T, repo *fakeRepo, n int) string {
-				repo.before = func(r *http.Request) int {
-					if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/contents/index.md") {
-						return 500
-					}
-					return 0
-				}
-				return repo.head(n)
-			},
-			wantMsg: "read index.md",
-		},
-		{
-			name: "a failing log write: a missing companion would change the shape",
-			arrange: func(_ *testing.T, repo *fakeRepo, n int) string {
-				repo.before = func(r *http.Request) int {
-					if isLogPut(r) {
-						return 500
-					}
-					return 0
-				}
-				return repo.head(n)
-			},
-			wantMsg: "contents/log.md",
 		},
 		{
 			name: "a failing entry write",
@@ -875,7 +846,7 @@ func TestRebuildEntryPR(t *testing.T) {
 			wantMsg: "does not read as a catalog entry",
 		},
 		{
-			name: "an entry missing the fields its index line needs",
+			name: "an entry missing its type and title",
 			arrange: func(_ *testing.T, repo *fakeRepo, n int) string {
 				repo.mu.Lock()
 				branch := repo.prs[n].branch
@@ -948,7 +919,7 @@ func TestRebuildEntryPR(t *testing.T) {
 
 // A commit is the bot's only with the bot as author, web-flow as committer and GitHub's signature:
 // what every commit on runlore-kb #157 to #163 reads. A local amend, rebase or spoofed email keeps
-// the author and loses the rest, and a rebuild would lose its hand edits to index.md and log.md.
+// the author and loses the rest, and a rebuild would lose the hand edits.
 func TestRefreshRefusesACommitThatOnlyNamesTheBot(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
@@ -1009,7 +980,7 @@ func TestRefreshRebuildsAPRTwice(t *testing.T) {
 		t.Fatalf("first merge: %+v %v", res, err)
 	}
 	st, err := c.EntryPRState(ctx, nd)
-	if err != nil || len(st.CommitAuthors) != 3 || slices.ContainsFunc(st.CommitAuthors, func(a string) bool { return a != curate.BotLogin }) {
+	if err != nil || len(st.CommitAuthors) != 1 || slices.ContainsFunc(st.CommitAuthors, func(a string) bool { return a != curate.BotLogin }) {
 		t.Fatalf("the rebuilt commits are the bot's: %+v %v", st, err)
 	}
 
@@ -1018,8 +989,26 @@ func TestRefreshRebuildsAPRTwice(t *testing.T) {
 		t.Fatalf("a second conflict on a rebuilt PR: %+v %v", res, err)
 	}
 	diff := repo.diffAgainstBase(nd)
-	if path := "incidents/third-incident-dddddddd.md"; !diff.Added(path) || !slices.Equal(diff.Paths(), []string{path, "index.md", "log.md"}) || diff.Deletions("index.md") != 0 || diff.Deletions("log.md") != 0 {
+	if path := "incidents/third-incident-dddddddd.md"; !diff.Added(path) || !slices.Equal(diff.Paths(), []string{path}) {
 		t.Fatalf("the shape changed: %v", diff.Paths())
+	}
+}
+
+// PRs opened before entry-only filing carry index.md and log.md: a rebuild leaves both behind.
+func TestRebuildEntryPRDropsTheCompanionsOfAnOlderPR(t *testing.T) {
+	repo, c, n := conflicting(t)
+	st, err := c.EntryPRState(context.Background(), n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.push(st.Branch, curate.BotLogin, "index.md", "# Index\n\n## Incidents\n\n- a line\n")
+	repo.push(st.Branch, curate.BotLogin, "log.md", "# Change log\n\na line\n")
+	res, err := curate.RefreshEntries{Forge: c, Evidence: heldFor{"bbbbbbbb"}, Log: slog.Default()}.Once(context.Background())
+	if err != nil || !slices.Equal(res.Rebuilt, []int{n}) {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if d := repo.diffAgainstBase(n); !slices.Equal(d.Paths(), []string{secondPath}) {
+		t.Fatalf("the rebuilt branch holds more than the entry: %v", d.Paths())
 	}
 }
 
@@ -1097,7 +1086,7 @@ func TestRefreshOnePROverHTTP(t *testing.T) {
 	if repo.head(n) == st.HeadSHA || repo.hasRefWithPrefix("runlore/rebuild-") {
 		t.Fatalf("rebuilt, nothing left: %q", repo.writeEvents())
 	}
-	if d := repo.diffAgainstBase(n); d.Deletions("log.md") != 0 || !d.Added(secondPath) {
+	if d := repo.diffAgainstBase(n); !slices.Equal(d.Paths(), []string{secondPath}) || !d.Added(secondPath) {
 		t.Fatalf("the shape: %v", d.Paths())
 	}
 
@@ -1124,7 +1113,7 @@ func TestRefreshStopsOnALimitOverHTTP(t *testing.T) {
 			headB, headD := repo.head(nb), repo.head(nd)
 			// The limit hits a read inside the rebuild, the path that does not go through do.
 			repo.before = func(r *http.Request) int {
-				if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/contents/log.md") {
+				if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/contents/incidents/") {
 					return status
 				}
 				return 0

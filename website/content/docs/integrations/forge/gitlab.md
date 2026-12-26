@@ -104,7 +104,8 @@ curl --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
 
 The Learn loop is complete on GitLab: an investigation drafts a merge request, a recurrence
 coalesces onto the open one instead of duplicating it, the `reinvestigate` label re-runs the
-investigation and posts the findings back, and `index.md`/`log.md` stay in step with every entry.
+investigation and posts the findings back. As on GitHub, a merge request holds the entry alone;
+[`lore kb index`]({{< relref "reviewing-knowledge.md#indexmd-and-logmd" >}}) generates `index.md` and `log.md`.
 
 **Phase-2 grooming is GitHub-only.** These do not work on a GitLab-hosted knowledge base today:
 

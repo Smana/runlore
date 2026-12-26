@@ -2,9 +2,9 @@
 
 package github
 
-// This file rebuilds a conflicting entry PR on the current base (KP19). Every entry PR
-// inserts at the same place in log.md and often index.md, and nothing rebases them, so
-// merging one makes the next conflict.
+// This file rebuilds a conflicting entry PR on the current base (KP19). A PR opened before
+// entry PRs held the entry alone inserts into log.md and often index.md, and nothing rebases
+// it, so merging one makes the next conflict. The rebuild leaves those two files behind.
 //
 // It is RunLore's one force-push, so its limits are stated here and checked here rather
 // than trusted to the caller: an open PR, whose head is in this repository, on an entry
@@ -134,8 +134,8 @@ func (c *Client) checkRebuildable(number int, pr prHead, head string) error {
 	return nil
 }
 
-// RebuildEntryPR makes the PR's branch the current base plus the entry file, unchanged,
-// plus its index.md and log.md lines: the shape OpenPR makes. head is the PR head the
+// RebuildEntryPR makes the PR's branch the current base plus the entry file, unchanged:
+// the shape OpenPR makes. head is the PR head the
 // caller examined; any other head returns providers.ErrHeadMoved and moves nothing. An
 // entry the base already has returns providers.ErrEntryOnBase.
 //
@@ -168,7 +168,7 @@ func (c *Client) RebuildEntryPR(ctx context.Context, number int, head string) er
 	if !okf.HasFrontmatter(raw) {
 		return fmt.Errorf("github PR %d: %s on branch %s does not read as a catalog entry; refusing to rebuild it", number, path, pr.branch)
 	}
-	entry, err := bundleFields(raw)
+	entry, err := entryFields(raw)
 	if err != nil {
 		return fmt.Errorf("github PR %d: %s: %w", number, path, err)
 	}
@@ -194,11 +194,6 @@ func (c *Client) RebuildEntryPR(ctx context.Context, number int, head string) er
 	if err := c.putFile(ctx, path, tmp, "", "runlore: draft KB entry "+entry.Title, raw); err != nil {
 		return err
 	}
-	// Returned, unlike in OpenPR: there it must not lose a new entry, here the PR already
-	// exists, and a missing companion would change the shape the merge gate admits.
-	if err := c.maintainBundle(ctx, entry, path, tmp); err != nil {
-		return err
-	}
 	rebuilt, err := c.branchHead(ctx, tmp)
 	if err != nil {
 		return err
@@ -213,21 +208,21 @@ func (c *Client) RebuildEntryPR(ctx context.Context, number int, head string) er
 		map[string]any{"sha": rebuilt, "force": true}, nil)
 }
 
-// bundleFields reads from an entry's frontmatter what its index.md and log.md lines hold.
-func bundleFields(raw []byte) (providers.KBEntry, error) {
+// entryFields reads from an entry's frontmatter its title, which names the rebuilt commit, and
+// refuses a file with no type or title: that is not an entry RunLore drafted.
+func entryFields(raw []byte) (providers.KBEntry, error) {
 	fm, _ := catalog.SplitFrontmatter(raw)
 	var meta struct {
-		Type        string `yaml:"type"`
-		Title       string `yaml:"title"`
-		Description string `yaml:"description"`
+		Type  string `yaml:"type"`
+		Title string `yaml:"title"`
 	}
 	if err := yaml.Unmarshal(fm, &meta); err != nil {
 		return providers.KBEntry{}, fmt.Errorf("frontmatter: %w", err)
 	}
 	if meta.Type == "" || meta.Title == "" {
-		return providers.KBEntry{}, fmt.Errorf("frontmatter has no type or title for the index and log lines")
+		return providers.KBEntry{}, fmt.Errorf("frontmatter has no type or title")
 	}
-	return providers.KBEntry{Type: meta.Type, Title: meta.Title, Description: meta.Description}, nil
+	return providers.KBEntry{Type: meta.Type, Title: meta.Title}, nil
 }
 
 // branchHead reads a branch's head commit.

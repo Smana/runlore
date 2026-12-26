@@ -47,7 +47,7 @@ import (
 // refuse the identically shaped request, but it is NOT the same kind of number:
 // GitHub's is a page size doing double duty, while `/changes` takes no page
 // parameter, so this one is only the sanity ceiling. A RunLore curation request
-// changes at most three files (the entry plus the reserved index.md / log.md).
+// changes one file, or three if it predates entry-only PRs (index.md, log.md).
 const maxChangedPaths = 100
 
 // AppendToEntryOnPR appends body to the KB entry file carried by the merge
@@ -196,7 +196,7 @@ func (c *Client) AppendToEntryOnPR(ctx context.Context, number int, body, key st
 // getEntryFile reads a file's bytes AND the id of the last commit that touched
 // it, at ref, via the non-raw repository-files endpoint.
 //
-// It exists rather than reusing getRawFile because of that second return value.
+// It reads the non-raw endpoint because of that second return value.
 // The Commits API overwrites a file UNCONDITIONALLY unless the update action
 // carries last_commit_id, and this whole call is a read-modify-write: without it
 // a reviewer fixing a typo in the web IDE has their commit silently reverted by

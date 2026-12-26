@@ -2,15 +2,7 @@
 
 package github
 
-// This file is OKF bundle maintenance: keep the reserved index.md / log.md files
-// in step with the entry a PR adds, so the bundle stays self-describing for every
-// OKF consumer (progressive-disclosure index, chronological change log) and the
-// reviewer sees the whole change in one diff.
-//
-// Only the GitHub-specific transport lives here (a read + a PUT per file, four
-// calls in all). The markdown surgery itself is okf.UpdateIndex / okf.UpdateLog,
-// shared with internal/forge/gitlab so the bundle's shape can't depend on which
-// forge hosts the KB.
+// This file is the contents API: reading and writing one file on a branch.
 
 import (
 	"context"
@@ -21,39 +13,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/Smana/runlore/internal/httpx"
-	"github.com/Smana/runlore/internal/okf"
-	"github.com/Smana/runlore/internal/providers"
 )
-
-// maintainBundle updates index.md (only when the bundle already has one — its
-// structure is the owner's choice) and creates/appends log.md (whose shape OKF §7
-// fully specifies) on the branch. It returns the first failure, and the caller decides:
-// OpenPR ignores it (a failure must never lose the entry PR), RebuildEntryPR stops on it
-// (a missing companion would change the shape of a PR that already exists).
-func (c *Client) maintainBundle(ctx context.Context, e providers.KBEntry, entryPath, branch string) error {
-	date := time.Now().UTC().Format("2006-01-02")
-
-	idx, idxSHA, found, err := c.getFile(ctx, "index.md", branch)
-	if err != nil {
-		return fmt.Errorf("read index.md: %w", err)
-	}
-	if found {
-		if err := c.putFile(ctx, "index.md", branch, idxSHA,
-			"runlore: index "+e.Title, okf.UpdateIndex(idx, e, entryPath)); err != nil {
-			return err
-		}
-	}
-
-	logMD, logSHA, _, err := c.getFile(ctx, "log.md", branch)
-	if err != nil {
-		return fmt.Errorf("read log.md: %w", err)
-	}
-	return c.putFile(ctx, "log.md", branch, logSHA,
-		"runlore: log "+e.Title, okf.UpdateLog(logMD, e, entryPath, date))
-}
 
 // errNotBase64 is getFile's refusal of a blob the contents API did not send: it is too large.
 var errNotBase64 = errors.New("content is not base64")
@@ -69,7 +31,7 @@ func escapePath(path string) string {
 }
 
 // getFile reads a file's content + blob SHA at ref via the contents API.
-// A 404 is not an error: found=false says "the bundle doesn't have this file".
+// A 404 is not an error: found=false says "the branch doesn't have this file".
 func (c *Client) getFile(ctx context.Context, path, ref string) (data []byte, sha string, found bool, err error) {
 	tok, err := c.token(ctx)
 	if err != nil {

@@ -150,7 +150,8 @@ func (c *Client) OpenIssue(ctx context.Context, inv providers.Investigation) (pr
 // kbBranchPrefix names the branches OpenPR creates, the only ones RebuildEntryPR moves.
 const kbBranchPrefix = "runlore/kb-"
 
-// OpenPR drafts the KB entry on a new branch and opens a PR.
+// OpenPR drafts the KB entry on a new branch and opens a PR. The entry is the only file it
+// writes: index.md and log.md are generated after merges (okf.BuildIndex, okf.BuildLog).
 func (c *Client) OpenPR(ctx context.Context, e providers.KBEntry) (providers.Ref, error) {
 	slug := slugify(e.Title)
 	now := time.Now().Unix()
@@ -177,11 +178,7 @@ func (c *Client) OpenPR(ctx context.Context, e providers.KBEntry) (providers.Ref
 		map[string]any{"message": "runlore: draft KB entry " + e.Title, "content": content, "branch": branch}, nil); err != nil {
 		return providers.Ref{}, err
 	}
-	// 4. keep the OKF bundle self-describing: index.md link line + log.md record
-	// on the same branch. Best-effort — a bundle-maintenance failure must not lose
-	// the entry PR (same contract as labelling below).
-	_ = c.maintainBundle(ctx, e, path, branch)
-	// 5. open the PR
+	// 4. open the PR
 	var out struct {
 		HTMLURL string `json:"html_url"`
 		Number  int    `json:"number"`
@@ -190,7 +187,7 @@ func (c *Client) OpenPR(ctx context.Context, e providers.KBEntry) (providers.Ref
 		map[string]any{"title": "KB: " + e.Title, "head": branch, "base": c.baseBranch, "body": c.prBody(e)}, &out); err != nil {
 		return providers.Ref{}, err
 	}
-	// 6. label the PR (the create-PR API doesn't accept labels; set them via the
+	// 5. label the PR (the create-PR API doesn't accept labels; set them via the
 	// issues endpoint). Best-effort: a labelling failure must not lose the PR, so
 	// the error is intentionally ignored — the PR URL is already returned.
 	if out.Number != 0 {
