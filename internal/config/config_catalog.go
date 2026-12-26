@@ -369,7 +369,7 @@ type Forge struct {
 	KBRepo        string    `yaml:"kb_repo"`        // GitHub: "owner/name"; GitLab: the project path ("group/project", possibly nested)
 	BaseBranch    string    `yaml:"base_branch"`    // PR/MR target branch (default "main")
 	GitHubAPIURL  string    `yaml:"github_api_url"` // override for GHES/tests (default https://api.github.com)
-	DupScore      float64   `yaml:"dup_score"`      // file-time catalog BM25 dedup threshold (default 5.0)
+	DupScore      float64   `yaml:"dup_score"`      // file-time catalog BM25 dedup threshold, read by the bm25 backend only (default DefaultDupScore)
 	MinConfidence float64   `yaml:"min_confidence"` // file-time quality gate: min overall confidence (default 0.75)
 	// SkipVerdicts lists investigation verdicts that must NOT draft a KB PR — the
 	// finding is still delivered to chat, but no repo artifact is created. Values are
@@ -397,20 +397,24 @@ type Forge struct {
 	// forever. A bare host: no scheme, path, port, userinfo, and ASCII only.
 	GitHost string `yaml:"git_host"`
 
-	// DedupBackend selects the file-time dedup gate: "bm25" (default: the exact
-	// fingerprint, then the DupScore threshold), "model" (model.verify, else the main
-	// model, compares the finding's cause with the records on the same resource) or
-	// "jev" (the decision model answers that question). model falls back to bm25 when
-	// no model is configured, jev when no decision model is usable.
+	// DedupBackend selects the file-time dedup gate: "model" (default when a model is
+	// configured: model.verify, else the main model, compares the finding's cause with the
+	// records on the same resource), "bm25" (default without a model: the exact
+	// fingerprint, then the DupScore threshold) or "jev" (the decision model answers the
+	// cause question). model falls back to bm25 when no model is configured, jev when no
+	// decision model is usable.
 	DedupBackend string `yaml:"dedup_backend"`
 	// DedupSkipAbove / DedupAnnotateAbove are the bars on that comparison's confidence.
 	// At or above skip: a known cause, nothing new is filed. Between: file, naming the
 	// suspect in the PR/MR description (never in the entry, which is what gets committed —
 	// see providers.KBEntry.SuspectedDuplicate). Below annotate: file as usual. model
-	// defaults them to 0.9 and 0.5; jev requires both.
+	// defaults them to 0.85 and 0.5; jev requires both.
 	DedupSkipAbove     float64 `yaml:"dedup_skip_above"`
 	DedupAnnotateAbove float64 `yaml:"dedup_annotate_above"`
 }
+
+// DefaultDupScore is forge.dup_score when it is not set.
+const DefaultDupScore = 5.0
 
 // GitLab holds GitLab forge credentials. Unlike GitHubApp (a short-lived,
 // minted installation token), GitLab has no GitHub-App equivalent bot

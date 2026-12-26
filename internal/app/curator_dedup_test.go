@@ -3,9 +3,11 @@
 package app
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +71,34 @@ func TestBuildCuratorComparer(t *testing.T) {
 		}
 		if tc.want != "" && (cur.DedupSkipAbove != 0.9 || cur.DedupAnnotateAbove != 0.5) {
 			t.Errorf("%s: bars = %v/%v", name, cur.DedupSkipAbove, cur.DedupAnnotateAbove)
+		}
+	}
+}
+
+// A tuned dup_score does nothing once causes are compared, and says so once; the default
+// value and the bm25 gate stay silent.
+func TestDupScoreIgnoredWarning(t *testing.T) {
+	t.Setenv("TEST_GITLAB_TOKEN", "tok")
+	for name, tc := range map[string]struct {
+		backend string
+		score   float64
+		want    int
+	}{
+		"tuned, by default":   {score: 0.5, want: 1},
+		"tuned, with model":   {backend: "model", score: 0.5, want: 1},
+		"tuned, with bm25":    {backend: "bm25", score: 0.5},
+		"default, with model": {backend: "model"},
+	} {
+		cfg := &config.Config{Model: config.Model{Provider: "anthropic", Model: "m"}}
+		cfg.Forge.Provider, cfg.Forge.KBRepo, cfg.Forge.GitLab.TokenEnv = "gitlab", "g/kb", "TEST_GITLAB_TOKEN"
+		cfg.Forge.DedupBackend, cfg.Forge.DupScore = tc.backend, tc.score
+		config.ApplyDefaults(cfg)
+		var out bytes.Buffer
+		if BuildCurator(cfg, nil, nil, slog.New(slog.NewTextHandler(&out, nil))) == nil {
+			t.Fatalf("%s: no curator", name)
+		}
+		if got := strings.Count(out.String(), "forge.dup_score is not used"); got != tc.want {
+			t.Errorf("%s: %d warnings, want %d\n%s", name, got, tc.want, out.String())
 		}
 	}
 }

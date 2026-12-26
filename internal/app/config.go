@@ -23,14 +23,7 @@ func ModelProvider(cfg *config.Config) string {
 
 // ModelConfigured reports whether a usable model is configured: a provider with a
 // built-in default endpoint (anthropic, gemini), or any provider with a base_url.
-func ModelConfigured(cfg *config.Config) bool {
-	switch cfg.Model.Provider {
-	case "anthropic", "gemini":
-		return true
-	default:
-		return cfg.Model.BaseURL != ""
-	}
-}
+func ModelConfigured(cfg *config.Config) bool { return cfg.Model.Configured() }
 
 // CatalogConfigured reports whether the operator asked for a knowledge catalog
 // (a mounted dir or a git-sync repo). It is independent of whether the load

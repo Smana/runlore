@@ -104,7 +104,7 @@ Target for a first sitting: 5–15 entries the SRE confirms are true.
    touch only their entry file.
 7. If most of the queue is noise, say so and point at the config levers:
    `forge.skip_verdicts: ["no_action"]`, `forge.min_confidence`,
-   `forge.dup_score` (see https://runlore.io/docs/concepts/reviewing-knowledge/).
+   `forge.dedup_skip_above` (`forge.dup_score` with `bm25`; see https://runlore.io/docs/concepts/reviewing-knowledge/).
 
 ## Flow 4 — Maintenance
 

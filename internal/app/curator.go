@@ -197,6 +197,10 @@ func wireComparer(cur *curator.Curator, cfg *config.Config, metrics *telemetry.M
 		}
 		return
 	}
+	if s := cfg.Forge.DupScore; s != 0 && s != config.DefaultDupScore {
+		log.Warn("forge.dup_score is not used when causes are compared; set forge.dedup_backend to bm25 to keep that gate",
+			"dup_score", s, "dedup_backend", cfg.Forge.DedupBackend)
+	}
 	switch cfg.Forge.DedupBackend {
 	case "model":
 		// The recall reranker's choice of tier.

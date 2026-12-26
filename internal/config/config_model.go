@@ -169,6 +169,17 @@ type Model struct {
 	Pricing *Pricing `yaml:"pricing"`
 }
 
+// Configured reports whether m names a usable model: a provider with a built-in default
+// endpoint (anthropic, gemini), or any provider with a base_url.
+func (m Model) Configured() bool {
+	switch m.Provider {
+	case "anthropic", "gemini":
+		return true
+	default:
+		return m.BaseURL != ""
+	}
+}
+
 // Pricing sets model token rates in USD per MILLION tokens, used to estimate a
 // per-investigation cost. All rates are optional and default to 0; a rate must be
 // non-negative.

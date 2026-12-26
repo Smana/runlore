@@ -177,7 +177,7 @@ directly into KB notes, and external tools can query the live catalog over HTTP 
 > **Optionally, put an agent on the queue.** The [kb-steward skill](https://runlore.io/docs/reference/kb-steward/) triages open KB
 > PRs from your terminal — quality and duplicate check per PR, a merge / refine / close call with the
 > concrete fix, and a pointer at the volume levers (`forge.skip_verdicts`, `min_confidence`,
-> `dup_score`) when the queue is systematically noisy. It
+> `dedup_skip_above`) when the queue is systematically noisy. It
 > recommends; you merge. Install is two commands, no binary:
 >
 > ```
