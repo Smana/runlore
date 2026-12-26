@@ -5,6 +5,7 @@ package catalog
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -204,6 +205,31 @@ Body.
 	e := entries[0]
 	if e.Status != "retired" || e.LastValidated != "2026-01-10" {
 		t.Errorf("Status=%q LastValidated=%q, want retired / 2026-01-10", e.Status, e.LastValidated)
+	}
+}
+
+func TestLoadParsesAffectedResources(t *testing.T) {
+	dir := t.TempDir()
+	writeEntry(t, dir, "a.md", "---\ntype: Incident\ntitle: t\nresource: flux-system/source-controller\naffected_resources:\n  - apps/tooling\n  - apps/web\n---\nbody\n")
+	c, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits, err := c.Search("tooling", 5)
+	if err != nil || len(hits) != 1 {
+		t.Fatalf("an affected resource must retrieve the entry: hits=%d err=%v", len(hits), err)
+	}
+	if got, want := hits[0].AffectedResources, []string{"apps/tooling", "apps/web"}; !slices.Equal(got, want) {
+		t.Errorf("AffectedResources = %q, want %q", got, want)
+	}
+}
+
+// An entry without the field keeps the exact corpus text it had, so no
+// embedding is recomputed.
+func TestEntryTextUnchangedWithoutAffectedResources(t *testing.T) {
+	e := Entry{Title: "t", Description: "d", Resource: "ns/n", Tags: []string{"a"}, Body: "b"}
+	if got, want := entryText(e), "t d ns/n a b"; got != want {
+		t.Errorf("entryText = %q, want %q", got, want)
 	}
 }
 

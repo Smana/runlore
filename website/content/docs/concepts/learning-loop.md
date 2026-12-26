@@ -436,6 +436,12 @@ The two load-bearing ideas:
     lowercased summary when tokenization would erase a terse/acronym cause (e.g.
     "IO GC"), so two different terse causes on one resource can't collide.
 
+**One cause, several resources.** An entry's `resource` is where the fault was found and
+`alert_resource` is what alerted. When the same cause hits other objects, they are listed
+in the optional `affected_resources` frontmatter (`namespace/name`, one per controller:
+pod names are reduced). The list is indexed with the entry, so a search naming one of them
+can find it. Recall's structural gate (§3) does not read it yet.
+
 **Phase-2 grooming** (`internal/curate/`) keeps the backlog healthy on a schedule. It
 runs **inside the serve pod** (leader-only, every `curate.sweeps.interval`, default 6 h)
 whenever the KB forge is configured — **in dry-run by default**: candidates are logged and

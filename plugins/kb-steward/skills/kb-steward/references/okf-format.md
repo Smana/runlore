@@ -11,17 +11,19 @@ The loader parses exactly these fields (anything else is tolerated and
 ignored — OKF consumers must accept unknown keys):
 
 <!-- parsed-fields:start -->
-`type` · `title` · `description` · `resource` · `alert_resource` · `tags` ·
-`timestamp` · `fingerprint` · `status` · `last_validated`
+`type` · `title` · `description` · `resource` · `alert_resource` ·
+`affected_resources` · `tags` · `timestamp` · `fingerprint` · `status` ·
+`last_validated`
 <!-- parsed-fields:end -->
 
 | Field | Required | Why it matters |
 |---|---|---|
 | `type` | yes (gate) | `Incident`, `Playbook`, or `Concept` (capitalized). Decides the write directory and body requirements. |
-| `title` | yes (gate) | Single line, ≤120 bytes (the gate measures bytes, so accented or emoji titles hit the limit sooner than the character count suggests). It *is* stored as a separate `title` field, but no query ever targets that field — all retrieval runs against the single corpus (title + description + resource + tags + body) backing both BM25 and the embedding. So title text carries full recall weight through that corpus and gets no boost of its own. Make it the scoped symptom ("KubeContainerOOMKilled for oom-app"), never a vague theme ("OOM issues"). |
+| `title` | yes (gate) | Single line, ≤120 bytes (the gate measures bytes, so accented or emoji titles hit the limit sooner than the character count suggests). It *is* stored as a separate `title` field, but no query ever targets that field — all retrieval runs against the single corpus (title + description + resource + affected resources + tags + body) backing both BM25 and the embedding. So title text carries full recall weight through that corpus and gets no boost of its own. Make it the scoped symptom ("KubeContainerOOMKilled for oom-app"), never a vague theme ("OOM issues"). |
 | `description` | yes (gate) | One or two sentences carrying the words an alert or a query would contain — prime recall signal. |
 | `resource` | Incident: yes (gate) | `namespace/name` of the affected workload, no whitespace. Drives recall's structural workload filter. The gate checks only that it is present (Incident) and whitespace-free — the `namespace/name` shape is what recall *matching* needs, not what the gate enforces. Think hard before omitting it: a resource-less ("scopeless") entry can only be recalled by an incident that itself carries no workload at all, so any namespaced Kubernetes alert will never match it. It stays findable via `kb_search` inside an investigation. |
 | `alert_resource` | no | Set when the alert fired on a different resource than the fault (symptom pod vs faulty config). An additional way for recall to match, never a replacement. |
+| `affected_resources` | no | List of further `namespace/name` resources the same cause affects, besides `resource` and `alert_resource`. Indexed for search; it does not yet count for recall's structural workload filter. |
 | `tags` | no (warned if empty) | Include the workload kind and namespace at minimum; reuse the platform's tag vocabulary. Lexical + vector signal, not a hard filter. |
 | `timestamp` | no | RFC3339 or `YYYY-MM-DD`. Fallback freshness date when `last_validated` is absent. |
 | `fingerprint` | no | Opaque dedup identity on agent-drafted entries. Omit on hand-written entries. |
@@ -56,7 +58,7 @@ verified under `factory.curation.defer`. Leave both alone when you edit.
   `## Resolution` sections; `## Investigate` (how to confirm this entry
   applies) is strongly recommended.
 - Recall indexes ONE text corpus per entry: title + description + resource +
-  tags + body. Everything you want the entry found by must appear in one of
+  affected resources + tags + body. Everything you want the entry found by must appear in one of
   those.
 
 ## Example

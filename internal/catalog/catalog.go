@@ -353,9 +353,11 @@ func docFor(e Entry) map[string]any {
 // entryText is the single corpus text per entry — used for BOTH the BM25 doc and the
 // embedding, so the lexical and vector views index the same content. Resource is
 // included so a query naming the affected object/pattern gets lexical lift (it also
-// drives the recall structural filter — same signal, now scored).
+// drives the recall structural filter — same signal, now scored). Affected resources
+// follow it; an entry without any keeps the exact text it had before the field.
 func entryText(e Entry) string {
-	return strings.Join([]string{e.Title, e.Description, e.Resource, strings.Join(e.Tags, " "), e.Body}, " ")
+	resources := strings.Join(append([]string{e.Resource}, e.AffectedResources...), " ")
+	return strings.Join([]string{e.Title, e.Description, resources, strings.Join(e.Tags, " "), e.Body}, " ")
 }
 
 // Len reports the number of indexed entries.

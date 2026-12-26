@@ -34,9 +34,12 @@ type Entry struct {
 	// entry curated before this field existed; the structural gate treats it as an
 	// ADDITIONAL way to agree, never a replacement, so those entries behave exactly as before.
 	AlertResource string
-	Tags          []string // frontmatter: tags
-	Timestamp     string   // frontmatter: timestamp (OKF-recommended, RFC3339; "" when absent)
-	Fingerprint   string   // frontmatter: fingerprint (curator.DupFingerprint identity; "" on hand-written entries)
+	// AffectedResources is frontmatter: affected_resources — further resources the
+	// same cause affects. Indexed for search; recall's structural gate does not read it.
+	AffectedResources []string
+	Tags              []string // frontmatter: tags
+	Timestamp         string   // frontmatter: timestamp (OKF-recommended, RFC3339; "" when absent)
+	Fingerprint       string   // frontmatter: fingerprint (curator.DupFingerprint identity; "" on hand-written entries)
 	// Status is frontmatter: status — the entry's lifecycle state ("", "active",
 	// "retired", "draft", or any foreign value). Recall treats anything other than
 	// retired/draft as active (OKF §9: consumers tolerate unknown vocabulary), so

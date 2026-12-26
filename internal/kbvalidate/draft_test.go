@@ -155,6 +155,24 @@ func TestWarnDraftReportsBothHalvesOfADefectiveDraft(t *testing.T) {
 	}
 }
 
+// An affected ref is a match key too, so each one is held to resource's shape.
+func TestWarnDraftReportsABareNamespaceAmongAffectedResources(t *testing.T) {
+	var logs bytes.Buffer
+	WarnDraft(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)), nil, providers.KBEntry{
+		Type: "Concept", Title: "t", Description: "d", Tags: []string{"runlore"}, Body: "b",
+		AffectedResources: []string{"apps/web", "monitoring"},
+	})
+	out := logs.String()
+	for _, want := range []string{"recall index", "field=affected_resources", "value=monitoring", "bare namespace"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the report never mentioned %q; got:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "value=apps/web") {
+		t.Errorf("a well-shaped ref must not be reported; got:\n%s", out)
+	}
+}
+
 // TestWarnDraftIsSilentOnACleanConcept is the type distinction, checked at the
 // level that owns it. A Concept is abstract knowledge: OKF omits `resource` for
 // it and ValidateStructural requires one for Incident only, so the entry thread

@@ -313,7 +313,10 @@ type KBEntry struct {
 	// from Resource (the fault locus). Recall matches by alert resource; without this
 	// an entry whose fault sits deeper than its alert is permanently unrecallable.
 	AlertResource string
-	Tags          []string
+	// AffectedResources are further `namespace/name` resources the same cause
+	// affects, besides Resource and AlertResource.
+	AffectedResources []string
+	Tags              []string
 	// ExtraLabels are additional FORGE labels (GitHub/GitLab issue/PR labels)
 	// OpenPR appends to its standard lifecycle labels ("runlore", "triggered").
 	// Unlike Tags above — which renders into the committed OKF entry's

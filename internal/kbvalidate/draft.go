@@ -42,7 +42,7 @@ const (
 // before a human noticed, and it is the CI job, four days downstream, that had
 // been RunLore's only reader of its own gate.
 //
-// Then it checks the two recall index keys for a shape the gate does not police
+// Then it checks the recall index keys for a shape the gate does not police
 // at all. That is the half that matters more: `resource: argocd/essentials,
 // monitoring,argocd-app-of-apps` cleared the gate and merged, and could never
 // match anything. providers.EntryResourceRef now repairs that class; this reports
@@ -100,10 +100,12 @@ func WarnDraft(ctx context.Context, log *slog.Logger, m *telemetry.Metrics, e pr
 	}
 	// alert_resource is a SECOND, independent match key (the resource the alert fired
 	// on, when the fault sat deeper), so it is held to the same shape as the first.
-	for _, k := range []struct{ field, value string }{
-		{"resource", e.Resource},
-		{"alert_resource", e.AlertResource},
-	} {
+	type key struct{ field, value string }
+	keys := []key{{"resource", e.Resource}, {"alert_resource", e.AlertResource}}
+	for _, ref := range e.AffectedResources {
+		keys = append(keys, key{"affected_resources", ref})
+	}
+	for _, k := range keys {
 		if _, reason := DraftResource(k.value); reason != "" {
 			unrecallable = true
 			log.Warn("drafted KB entry carries a recall index that recall cannot use; filing it anyway",
@@ -113,8 +115,8 @@ func WarnDraft(ctx context.Context, log *slog.Logger, m *telemetry.Metrics, e pr
 	if m == nil {
 		return
 	}
-	// One increment per defect per DRAFT, not per log line: an entry whose two index
-	// keys are both unusable is one unusable entry, and an entry that trips four gate
+	// One increment per defect per DRAFT, not per log line: an entry whose index
+	// keys are all unusable is one unusable entry, and an entry that trips four gate
 	// rules is one entry that cannot merge. Counting lines would make the number
 	// depend on how wrong a draft happened to be, and it could no longer be read
 	// against the count of entries filed.
