@@ -91,8 +91,10 @@ dockers_v2:
       - "ghcr.io/smana/runlore"
     tags:
       - "{{ .Version }}"
-      - "{{ .Major }}.{{ .Minor }}"
-      - "latest"
+      # A release candidate (v0.21.0-rc.1) gets its own tag only: GoReleaser ignores a tag
+      # that renders empty, so `latest` and `0.21` stay on the last real release.
+      - "{{ if not .Prerelease }}{{ .Major }}.{{ .Minor }}{{ end }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
     platforms:
       - linux/amd64
       - linux/arm64
@@ -119,7 +121,7 @@ dockers_v2:
 # closes the tag-mutation race). Runs under the job's id-token: write, so cosign gets
 # a short-lived Fulcio cert from the OIDC token and records the signature in Rekor —
 # no long-lived keys. `artifacts: images` matches the dockers_v2 image refs (one per
-# tag; all three tags resolve to the same index digest); cosign's recursive
+# tag; all of them resolve to the same index digest); cosign's recursive
 # verification still covers the referenced per-arch images.
 docker_signs:
   - artifacts: images
@@ -141,3 +143,7 @@ release:
   # release-please already created the GitHub release for this tag; only add the
   # binaries/checksums/SBOMs/signatures and keep everything else it set.
   mode: keep-existing
+  # A release candidate has no release-please release: GoReleaser creates it, marked as a
+  # pre-release, and it never becomes the repository's latest release.
+  prerelease: auto
+  make_latest: "{{ if .Prerelease }}false{{ else }}true{{ end }}"
