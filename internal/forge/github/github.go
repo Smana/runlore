@@ -497,13 +497,24 @@ func (c *Client) prBody(e providers.KBEntry) string {
 		body += "\n\n" + m
 	}
 	// Neutralize image markdown in the untrusted description (LLM-authored).
-	return okf.NeutralizeImages(body)
+	return withIdentity(okf.NeutralizeImages(body), e)
 }
 
-// suspectedDuplicateSection renders the dedup decider's possible-duplicate flag
+// withIdentity appends the hidden identity marker of an entry drafted to be compared by
+// cause. It goes after the image neutralization, which would rewrite the cause inside it.
+func withIdentity(body string, e providers.KBEntry) string {
+	if e.Cause == "" {
+		return body
+	}
+	return body + "\n\n" + providers.IdentityMarker(providers.Identity{
+		Resource: e.Resource, AlertResource: e.AlertResource, Cause: e.Cause,
+	})
+}
+
+// suspectedDuplicateSection renders the curator's possible-duplicate flag
 // under its own heading, ahead of Related knowledge — a dedicated heading gives it
 // the prominence an unlabelled row in the neighbour list would not have. Empty
-// when the annotate tier didn't fire (SuspectedDuplicate nil).
+// when nothing is suspected (SuspectedDuplicate nil).
 func (c *Client) suspectedDuplicateSection(e providers.KBEntry) string {
 	if e.SuspectedDuplicate == nil {
 		return ""
@@ -511,11 +522,15 @@ func (c *Client) suspectedDuplicateSection(e providers.KBEntry) string {
 	r := e.SuspectedDuplicate
 	var b strings.Builder
 	b.WriteString(providers.PossibleDuplicateHeading + "\n\n")
-	fmt.Fprintf(&b, "The decision model flagged this finding as a probable duplicate of [%s](%s)", r.Title, c.blobURL(r.Path))
+	ref := fmt.Sprintf("[%s](%s)", r.Title, c.blobURL(r.Path))
+	if r.Number != 0 {
+		ref = fmt.Sprintf("#%d (%s)", r.Number, r.Title)
+	}
+	fmt.Fprintf(&b, "RunLore could not tell whether this is the same cause as %s", ref)
 	if r.Resource != "" {
 		fmt.Fprintf(&b, " · resource %s", r.Resource)
 	}
-	b.WriteString(" — please check before merging.")
+	b.WriteString(". Please check before merging.")
 	return b.String()
 }
 
@@ -588,8 +603,13 @@ func entryPath(e providers.KBEntry, slug string, now int64) string {
 	if len(suffix) > 8 {
 		suffix = suffix[:8]
 	}
-	if suffix == "" {
+	switch {
+	case suffix == "":
 		suffix = fmt.Sprintf("%d", now)
+	case e.Cause != "":
+		// Compared by cause, two causes of one trigger share a title and a fingerprint,
+		// and each needs a file of its own.
+		suffix += fmt.Sprintf("-%d", now)
 	}
 	return fmt.Sprintf("%ss/%s-%s.md", strings.ToLower(e.Type), slug, suffix)
 }

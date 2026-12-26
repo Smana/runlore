@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -73,11 +74,43 @@ const maxChangedPaths = 100
 // distinguished from the rest for the reason the GitHub sibling gives: it is the
 // one failure on which the caller's comment fallback would be lost too.
 func (c *Client) AppendToEntryOnPR(ctx context.Context, number int, body, key string) error {
+	// neutralizeImages for the same reason renderEntry applies it to a first
+	// draft — see github.Client.AppendToEntryOnPR for the full argument; the
+	// appended block is untrusted text landing on a page a reviewer opens.
+	block := okf.WithNoteMarker(neutralizeImages(body), key)
+	_, err := c.editEntryOnPR(ctx, number, false, func(entry string) string { return "runlore: append operator note to " + entry },
+		func(raw []byte) ([]byte, bool, error) {
+			if okf.HasNoteMarker(raw, key) {
+				// Already recorded: a replayed chat delivery, or a retry of a write whose
+				// response was lost. Reporting success is honest — the note is in the entry
+				// — and appending it again would duplicate it permanently.
+				return raw, false, nil
+			}
+			return okf.AppendBlock(raw, block), true, nil
+		})
+	return err
+}
+
+// EditEntryOnPR runs edit over the entry an open merge request RunLore opened carries
+// and, when edit reports a change, commits the result onto its source branch under
+// message. It returns whether it pushed. Same guards as AppendToEntryOnPR, plus the
+// request must be RunLore's (label and runlore/ branch). Unlike GitHub no label comes
+// off first: no RunLore pass puts ready-to-merge on a merge request. An edit must be
+// idempotent: after a failed commit it is run once more over what is on the branch,
+// and "no change" means the write landed.
+func (c *Client) EditEntryOnPR(ctx context.Context, number int, message string, edit func([]byte) ([]byte, bool, error)) (bool, error) {
+	return c.editEntryOnPR(ctx, number, true, func(string) string { return message }, edit)
+}
+
+// editEntryOnPR is the shared read-edit-commit. ownOnly makes it refuse a merge
+// request RunLore did not open.
+func (c *Client) editEntryOnPR(ctx context.Context, number int, ownOnly bool, message func(entry string) string, edit func([]byte) ([]byte, bool, error)) (bool, error) {
 	var mr struct {
-		State           string `json:"state"`
-		SourceBranch    string `json:"source_branch"`
-		SourceProjectID int64  `json:"source_project_id"`
-		TargetProjectID int64  `json:"target_project_id"`
+		State           string   `json:"state"`
+		Labels          []string `json:"labels"`
+		SourceBranch    string   `json:"source_branch"`
+		SourceProjectID int64    `json:"source_project_id"`
+		TargetProjectID int64    `json:"target_project_id"`
 		// Overflow is GitLab's truncation signal, and ChangesCount the count it
 		// computed for itself — both read below, because a listing that was cut is
 		// not a listing to choose a file to rewrite out of.
@@ -89,17 +122,20 @@ func (c *Client) AppendToEntryOnPR(ctx context.Context, number int, body, key st
 	}
 	if err := c.do(ctx, http.MethodGet,
 		fmt.Sprintf("/projects/%s/merge_requests/%d/changes", c.projectSeg(), number), nil, &mr); err != nil {
-		return err
+		return false, err
 	}
 	// Re-checked out of a response this call already makes — see the GitHub
 	// sibling for why the caller's check one round trip ago is not enough. GitLab
 	// spells the open state "opened"; "closed", "merged" and "locked" all mean
 	// finished.
 	if mr.State != "opened" {
-		return fmt.Errorf("gitlab MR %d is %q: %w", number, mr.State, providers.ErrPRNotOpen)
+		return false, fmt.Errorf("gitlab MR %d is %q: %w", number, mr.State, providers.ErrPRNotOpen)
 	}
 	if mr.SourceBranch == "" {
-		return fmt.Errorf("gitlab MR %d: no source branch to commit onto", number)
+		return false, fmt.Errorf("gitlab MR %d: no source branch to commit onto", number)
+	}
+	if ownOnly && (!slices.Contains(mr.Labels, "runlore") || !strings.HasPrefix(mr.SourceBranch, "runlore/")) {
+		return false, fmt.Errorf("gitlab MR %d (branch %q, labels %v): %w", number, mr.SourceBranch, mr.Labels, providers.ErrNotRunLorePR)
 	}
 	// The GitLab spelling of GitHub's fork check. source_branch is a bare branch
 	// name while every write below addresses c.projectPath, so for a merge
@@ -115,11 +151,11 @@ func (c *Client) AppendToEntryOnPR(ctx context.Context, number int, body, key st
 	// absent full_name never equals the configured owner/repo); this comparison
 	// does not, so the absence is refused explicitly.
 	if mr.SourceProjectID == 0 || mr.TargetProjectID == 0 {
-		return fmt.Errorf("gitlab MR %d: response names no source/target project (source %d, target %d); refusing to commit without knowing which project the source branch is in",
+		return false, fmt.Errorf("gitlab MR %d: response names no source/target project (source %d, target %d); refusing to commit without knowing which project the source branch is in",
 			number, mr.SourceProjectID, mr.TargetProjectID)
 	}
 	if mr.SourceProjectID != mr.TargetProjectID {
-		return fmt.Errorf("gitlab MR %d: source branch is in project %d, not the target project %d (fork); refusing to commit",
+		return false, fmt.Errorf("gitlab MR %d: source branch is in project %d, not the target project %d (fork); refusing to commit",
 			number, mr.SourceProjectID, mr.TargetProjectID)
 	}
 	// The GitLab spelling of GitHub's truncated-listing refusal, which is where
@@ -133,7 +169,7 @@ func (c *Client) AppendToEntryOnPR(ctx context.Context, number int, body, key st
 	// fraction with no way to know it did — the outcome its own doc calls strictly
 	// worse than refusing.
 	if mr.Overflow {
-		return fmt.Errorf("gitlab MR %d: the changes listing overflowed GitLab's diff limits and is truncated; refusing to pick an entry from it", number)
+		return false, fmt.Errorf("gitlab MR %d: the changes listing overflowed GitLab's diff limits and is truncated; refusing to pick an entry from it", number)
 	}
 	// The half that does not depend on `overflow` being emitted. changes_count is
 	// the count GitLab computed for ITSELF, so it disagreeing with the array handed
@@ -143,14 +179,14 @@ func (c *Client) AppendToEntryOnPR(ctx context.Context, number int, body, key st
 	// being computed" — not a statement that this listing is complete, so it is
 	// refused rather than read as agreement.
 	if n, err := strconv.Atoi(mr.ChangesCount); err != nil || n != len(mr.Changes) {
-		return fmt.Errorf("gitlab MR %d: changes_count %q does not account for the %d changed paths returned; refusing to pick an entry from a listing that may be cut",
+		return false, fmt.Errorf("gitlab MR %d: changes_count %q does not account for the %d changed paths returned; refusing to pick an entry from a listing that may be cut",
 			number, mr.ChangesCount, len(mr.Changes))
 	}
 	// The other thing GitHub's full page refuses, independently of truncation: a
 	// merge request this large is not a RunLore curation request, so whichever file
 	// okf.EntryFile resolves is a file somebody else is changing.
 	if len(mr.Changes) >= maxChangedPaths {
-		return fmt.Errorf("gitlab MR %d: %d changed paths; not a curation merge request, refusing to pick an entry from it", number, len(mr.Changes))
+		return false, fmt.Errorf("gitlab MR %d: %d changed paths; not a curation merge request, refusing to pick an entry from it", number, len(mr.Changes))
 	}
 	changed := make([]string, 0, len(mr.Changes))
 	for _, ch := range mr.Changes {
@@ -158,39 +194,32 @@ func (c *Client) AppendToEntryOnPR(ctx context.Context, number int, body, key st
 	}
 	entry, err := okf.EntryFile(changed)
 	if err != nil {
-		return fmt.Errorf("gitlab MR %d: %w", number, err)
+		return false, fmt.Errorf("gitlab MR %d: %w", number, err)
 	}
 
 	// Read the entry on the merge request's OWN branch: it does not exist on the
 	// target branch until the request merges.
 	raw, lastCommit, found, err := c.getEntryFile(ctx, entry, mr.SourceBranch)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !found {
-		return fmt.Errorf("gitlab MR %d: entry %s is not on branch %s", number, entry, mr.SourceBranch)
+		return false, fmt.Errorf("gitlab MR %d: entry %s is not on branch %s", number, entry, mr.SourceBranch)
 	}
 	// Never write blind — okf.AppendBlock returns the block ALONE when what it is
 	// appending to is empty, so a read that yields nothing while reporting success
 	// would replace the entry with one note. See okf.HasFrontmatter.
 	if !okf.HasFrontmatter(raw) {
-		return fmt.Errorf("gitlab MR %d: %s on branch %s does not read as a catalog entry; refusing to rewrite it", number, entry, mr.SourceBranch)
+		return false, fmt.Errorf("gitlab MR %d: %s on branch %s does not read as a catalog entry; refusing to rewrite it", number, entry, mr.SourceBranch)
 	}
-	if okf.HasNoteMarker(raw, key) {
-		// Already recorded: a replayed chat delivery, or a retry of a write whose
-		// response was lost. Reporting success is honest — the note is in the entry
-		// — and appending it again would duplicate it permanently.
-		return nil
+	out, edited, err := edit(raw)
+	if err != nil || !edited {
+		return false, err
 	}
-
-	// neutralizeImages for the same reason renderEntry applies it to a first
-	// draft — see github.Client.AppendToEntryOnPR for the full argument; the
-	// appended block is untrusted text landing on a page a reviewer opens.
-	block := okf.WithNoteMarker(neutralizeImages(body), key)
-	if err := c.commitEntry(ctx, entry, mr.SourceBranch, lastCommit, string(okf.AppendBlock(raw, block))); err != nil {
-		return c.appendLanded(ctx, entry, mr.SourceBranch, key, err)
+	if err := c.commitEntry(ctx, entry, mr.SourceBranch, lastCommit, message(entry), string(out)); err != nil {
+		return c.editLanded(ctx, entry, mr.SourceBranch, edit, err)
 	}
-	return nil
+	return true, nil
 }
 
 // getEntryFile reads a file's bytes AND the id of the last commit that touched
@@ -243,7 +272,7 @@ func (c *Client) getEntryFile(ctx context.Context, path, ref string) (data []byt
 // a file that has changed since you started editing it"), which is exactly the
 // outcome wanted: the racing writer keeps their commit, and this note goes down
 // the caller's comment fallback instead of overwriting them.
-func (c *Client) commitEntry(ctx context.Context, path, branch, lastCommit, content string) error {
+func (c *Client) commitEntry(ctx context.Context, path, branch, lastCommit, message, content string) error {
 	// Refused rather than sent without it. An action carrying no last_commit_id is
 	// not a weaker write, it is a different one: GitLab applies it unconditionally,
 	// which turns this read-modify-write into exactly the silent revert the whole
@@ -260,23 +289,22 @@ func (c *Client) commitEntry(ctx context.Context, path, branch, lastCommit, cont
 	}
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/projects/%s/repository/commits", c.projectSeg()), map[string]any{
 		"branch":         branch,
-		"commit_message": "runlore: append operator note to " + path,
+		"commit_message": message,
 		"actions":        []map[string]any{action},
 	}, nil)
 }
 
-// appendLanded turns "the commit reported an error" into "the commit reported an
-// error AND the note is not there", by looking. Same defect and same reasoning
-// as github.Client.appendLanded: a lost RESPONSE to a commit GitLab already
-// applied would otherwise be filed a second time as a comment and reported on
-// the wrong route. A failure to re-read returns the original error.
-func (c *Client) appendLanded(ctx context.Context, entry, branch, key string, commitErr error) error {
-	if key == "" {
-		return commitErr
-	}
+// editLanded turns "the commit reported an error" into "the commit reported an error
+// AND the edit is not there", by looking. Same defect and same reasoning as
+// github.Client.editLanded: a lost RESPONSE to a commit GitLab already applied would
+// otherwise be reported as a failure. A failure to re-read returns the original error.
+func (c *Client) editLanded(ctx context.Context, entry, branch string, edit func([]byte) ([]byte, bool, error), commitErr error) (bool, error) {
 	raw, _, found, err := c.getEntryFile(ctx, entry, branch)
-	if err != nil || !found || !okf.HasNoteMarker(raw, key) {
-		return commitErr
+	if err != nil || !found {
+		return false, commitErr
 	}
-	return nil
+	if _, changed, err := edit(raw); err != nil || changed {
+		return false, commitErr
+	}
+	return true, nil
 }

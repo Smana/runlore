@@ -249,6 +249,15 @@ func ApplyDefaults(c *Config) {
 	if c.Forge.DedupBackend == "" {
 		c.Forge.DedupBackend = "bm25"
 	}
+	// The model backend's bars have starting values; jev's stay required.
+	if c.Forge.DedupBackend == "model" {
+		if c.Forge.DedupSkipAbove == 0 {
+			c.Forge.DedupSkipAbove = 0.9
+		}
+		if c.Forge.DedupAnnotateAbove == 0 {
+			c.Forge.DedupAnnotateAbove = 0.5
+		}
+	}
 	// Curation gates: the file-time dedup threshold and quality bar. Applied
 	// UNCONDITIONALLY — unlike the opt-in blocks above — because the point is that
 	// the resolved value is readable from the config alone, by `lore config show`,

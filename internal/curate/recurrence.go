@@ -270,49 +270,7 @@ func reasonSuffix(reason string) string {
 // deliberately the same value.
 func recurrencePattern(e outcome.Episode) string {
 	if e.Resource != "" {
-		return resourceIdentityRef(e.Resource)
+		return providers.ResourceIdentityRef(e.Resource)
 	}
 	return e.Title
-}
-
-// resourceIdentityRef rewrites a rendered "namespace/name" resource ref to the
-// identity it should be GROUPED by, reusing providers.ParseResourceID — the single
-// source of truth the recall gate (investigate.refsAgree) and the curator keys
-// (curator.IncidentKey, DupFingerprint) already read. It restates none of it: a
-// private fourth copy of resource normalisation is exactly the drift this programme
-// has twice found in the BM25 query builders.
-//
-// Only the NAME half is rewritten, and the ref is cut on the FIRST "/" for the same
-// reason refsAgree is: a Kubernetes namespace never contains one, so a slash-style
-// ARN ("…:instance/i-0abc") survives whole in the name half. A ref with no "/" is a
-// bare namespace and is returned untouched, as refsAgree also treats it.
-//
-// THE ACCOUNT IS APPENDED WHEN THE NAME CARRIED ONE, with "@" and only when present
-// — the same shape DupFingerprint qualifies its ref with, so this is not a third
-// rule. It is what stops two AWS accounts hosting an instance of the same name from
-// grooming as one recurrence, which matters because collapsing an ARN to its bare
-// identifier is precisely what forces the two accounts equal (see
-// providers.NormalizeResourceName). A Kubernetes ref never has an account, so its
-// pattern grows no suffix and its bytes are unchanged.
-//
-// KNOWN RESIDUAL. IncidentKey and DupFingerprint read the account off the Workload
-// FIELD, which ingestion fills under EITHER spelling, so they qualify without
-// re-splitting the spellings. Nothing of the sort is available here: outcome.Episode
-// carries the resource as a rendered ref and Workload.Ref() renders namespace/name
-// only, so the account exists only where the persisted spelling was an ARN. An
-// ARN-spelled episode therefore knows its account and a short-spelled one does not,
-// and the two group apart — the same residual the base change pinned, resolved the
-// same way. Splitting costs a duplicate gap issue; collapsing would groom one
-// account's production incident under another account's.
-func resourceIdentityRef(ref string) string {
-	namespace, name, scoped := strings.Cut(ref, "/")
-	if !scoped {
-		return ref // a bare namespace: no name half to resolve
-	}
-	id := providers.ParseResourceID(name)
-	out := namespace + "/" + id.Name
-	if id.Account != "" {
-		out += "@" + id.Account
-	}
-	return out
 }

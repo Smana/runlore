@@ -538,20 +538,28 @@ Recommended production value is `skip_verdicts: ["no_action"]`, which keeps beni
 synthetic findings out of the review queue while still notifying chat (see
 [reviewing-knowledge.md]({{< relref "reviewing-knowledge.md#expected-triage-volume" >}})).
 
-`dedup_backend` selects the **file-time** dedup gate — the check that runs on every drafted KB
-entry, upstream of the fingerprint check, which still short-circuits first: `bm25` (default, the
-`dup_score` threshold above) or `jev` (a [`decision_model`](#decision_model--a-non-generative-decider)
-answers "same incident pattern?" — off by default, requires `decision_model.enabled`). The decider is
-asked only when the top BM25 hit scores at or above the related-entries floor (`0.2`, the same floor
-below which a hit is not shown to the reviewer as related); below it the `bm25` gate decides, as it
-always did, so a noise-floor hit never costs a paid off-host call. `jev` scores
-into **three tiers** via two required band edges, `dedup_skip_above` and `dedup_annotate_above` (both
-probabilities in `(0,1]`, and `dedup_skip_above` must exceed `dedup_annotate_above`): above
-`dedup_skip_above` the candidate is a confident duplicate — skipped, recorded as a confirmation, no
-PR; between the two edges it still files, but **with the suspect named in the pull request's
-description** (never in the entry itself, which is what gets committed) so the reviewer
-decides; below `dedup_annotate_above` it files as today. No tier can close or skip a
-human-labelled artifact.
+`dedup_backend` selects the **file-time** dedup gate — the check that runs on every finding that
+passed the quality bar, before a KB entry is drafted:
+
+| Value | What decides |
+|---|---|
+| `bm25` (default) | The exact fingerprint of a merged entry, then the `dup_score` threshold above, then an open PR with the same fingerprint. |
+| `model` | `model.verify`, else the main model, compares the finding's **cause** with the merged entries and open PRs that name the same resource. |
+| `jev` | The [`decision_model`](#decision_model--a-non-generative-decider) answers the same question. |
+
+`model` without a configured model, and `jev` without a usable `decision_model`, fall back to `bm25`.
+
+`model` and `jev` answer with a confidence, read against two bars, `dedup_skip_above` and
+`dedup_annotate_above` (both in `(0,1]`, and `dedup_skip_above` must exceed `dedup_annotate_above`).
+`model` defaults them to `0.9` and `0.5`; `jev` requires both.
+
+| Answer | Result |
+|---|---|
+| at or above `dedup_skip_above` | Same cause: no new PR. A merged entry is confirmed; an open PR gets the affected resource and its repeat comment. |
+| between the two bars, or no usable answer | A PR that names the suspect in its description (never in the entry). |
+| below `dedup_annotate_above`, or no match | A new PR. |
+
+While the model is down, one marked PR is opened per incident and later firings comment on it.
 
 ### `notify` — where findings go
 `slack` (`webhook_url_env` or `bot_token_env`, `channel`, `signing_secret_env`, `approver_ids`,

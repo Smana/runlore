@@ -8,7 +8,6 @@
 package curator
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -21,6 +20,7 @@ import (
 	"github.com/Smana/runlore/internal/kbvalidate"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/redact"
+	"github.com/Smana/runlore/internal/samecause"
 	"github.com/Smana/runlore/internal/telemetry"
 )
 
@@ -57,21 +57,15 @@ type Curator struct {
 	// pre-gate behaviour.
 	SkipVerdicts  map[providers.Verdict]bool
 	Confirmations ConfirmationSink // optional; nil-safe — dedup matches are recovery evidence
-	// Decider optionally replaces the BM25 dup_score gate with a calibrated
-	// same-pattern judgement. Nil ⇒ the BM25 path, unchanged. The band edges are
-	// required when it is set (config validates that), because a default nobody
-	// measured would be invented rather than chosen.
-	Decider            providers.Decider
+	// Comparer, when set, replaces the fingerprint and dup_score gates: the finding is
+	// compared by cause with the records on the same resource (see curateByCause).
+	// Nil ⇒ the BM25 path. The two bars below apply to its answer.
+	Comparer           samecause.Comparer
 	DedupSkipAbove     float64
 	DedupAnnotateAbove float64
-	// DedupMinScore is the top-hit BM25 score below which the Decider is not asked
-	// and the BM25 gate decides instead: the decider is a paid off-host call, and a
-	// catalog returns SOME hit for every query. 0 ⇒ relatedFloor, the floor below
-	// which a hit is not shown to the reviewer as related either. A parameter rather
-	// than the constant in place, because BM25 scores are corpus-dependent and a spend
-	// floor and a display floor will want to move apart; not yet wired to config.
-	DedupMinScore float64
-	Log           *slog.Logger
+	// Proposer takes a new affected resource of a merged entry. Nil means log only.
+	Proposer AffectedProposer
+	Log      *slog.Logger
 }
 
 // Curate applies the three-step gate. It returns the created PR ref, or an empty
@@ -104,6 +98,10 @@ func (c *Curator) Curate(ctx context.Context, inv providers.Investigation) (prov
 		return providers.Ref{}, nil
 	}
 
+	if c.Comparer != nil {
+		return c.curateByCause(ctx, inv)
+	}
+
 	// 2. dedup — catalog exact fingerprint first (deterministic identity, no
 	// threshold to tune), then catalog BM25 (observe the top-hit score on every
 	// check), then open PRs
@@ -112,23 +110,13 @@ func (c *Curator) Curate(ctx context.Context, inv providers.Investigation) (prov
 		if e, found := ff.FindFingerprint(fp); found {
 			c.Log.Info("finding matches a catalog entry's fingerprint; not filing", "entry", e.Title, "path", e.Path)
 			// Recovery evidence: a fresh investigation independently re-derived this
-			// entry's conclusion — exactly what a standing 👎 forces. Recalls never
-			// reach here (Curate returns on inv.Recalled above). Best-effort: a sink
-			// error is logged, never blocks the (artifact-free) dedup outcome.
-			if c.Confirmations != nil {
-				if err := c.Confirmations.Confirm(e.Path, inv.TriggerKey, fp, time.Now()); err != nil {
-					c.Log.Warn("confirmation record failed", "entry", e.Path, "err", err)
-				}
-			}
+			// entry's conclusion — exactly what a standing 👎 forces.
+			c.confirm(e.Path, inv)
 			return providers.Ref{}, nil
 		}
 	}
 	nov := Novelty{Catalog: c.Catalog, DupScore: c.DupScore}
 	hits, herr := nov.Hits(ctx, inv, relatedK)
-	// dedupSuspect is the catalog entry the annotate tier flags, threaded onto the
-	// drafted entry's SuspectedDuplicate so the PR description can surface it. Nil
-	// unless the decider lands in the middle band below.
-	var dedupSuspect *providers.RelatedEntry
 	if herr != nil {
 		c.Log.Warn("dedup: catalog search failed", "err", herr)
 	} else if len(hits) > 0 {
@@ -153,59 +141,15 @@ func (c *Curator) Curate(ctx context.Context, inv providers.Investigation) (prov
 		// Info rather than Debug: curation is infrequent (5 decisions in 30 days on that
 		// deployment), so this is a handful of lines, and it is the only way to answer
 		// "what should dup_score be?".
-		//
-		// When a Decider is wired it REPLACES this BM25 comparison (tiered on a
-		// calibrated same-pattern probability, corpus-independent unlike dup_score) —
-		// unless the decider itself is unreachable, in which case sameIncidentPattern
-		// returns ok=false and curation falls back to the BM25 gate below, so a third
-		// party being down never blocks curation.
-		//
-		// Not below DedupMinScore: the decider is a paid off-host call, and below the
-		// floor the BM25 gate decides as it always did (see the field's doc).
-		tiered := false
-		if c.Decider != nil && hits[0].Score >= cmp.Or(c.DedupMinScore, relatedFloor) {
-			if prob, ok := c.sameIncidentPattern(ctx, inv, hits[0]); ok {
-				tiered = true
-				switch {
-				case prob >= c.DedupSkipAbove:
-					c.Log.Info("dedup: decision model confirms a catalog duplicate; not filing",
-						"entry", hits[0].Entry.Title, "path", hits[0].Entry.Path, "probability", prob)
-					// Recovery evidence, but NOT the same guarantee as the exact-fingerprint
-					// match above: that one is deterministic identity with no false-positive
-					// rate, while this fires on a threshold-calibrated but fallible
-					// probability — config only requires dedup_skip_above to sit in (0,1]
-					// above dedup_annotate_above, so an operator could set it to (say) 0.61
-					// and let "confirmation" fire on barely-better-than-a-coinflip confidence.
-					// Confirm is what lets a contested, down-voted entry regain trust, so
-					// tuning dedup_skip_above also tunes how easily that trust is restored.
-					if c.Confirmations != nil {
-						if err := c.Confirmations.Confirm(hits[0].Entry.Path, inv.TriggerKey, DupFingerprint(inv), time.Now()); err != nil {
-							c.Log.Warn("confirmation record failed", "entry", hits[0].Entry.Path, "err", err)
-						}
-					}
-					return providers.Ref{}, nil
-				case prob >= c.DedupAnnotateAbove:
-					c.Log.Info("dedup: decision model flags a possible duplicate; filing with the suspect named",
-						"entry", hits[0].Entry.Title, "path", hits[0].Entry.Path, "probability", prob)
-					re := toRelatedEntry(hits[0])
-					dedupSuspect = &re
-				default:
-					c.Log.Info("dedup: decision model finds no duplicate; filing",
-						"entry", hits[0].Entry.Title, "path", hits[0].Entry.Path, "probability", prob)
-				}
-			}
-		}
-		if !tiered {
-			if hits[0].Score >= c.DupScore {
-				c.Log.Info("dedup: duplicates a catalog entry; not filing",
-					"entry", hits[0].Entry.Title, "path", hits[0].Entry.Path,
-					"score", hits[0].Score, "dup_score", c.DupScore)
-				return providers.Ref{}, nil
-			}
-			c.Log.Info("dedup: top hit below dup_score; filing",
-				"top_entry", hits[0].Entry.Title, "path", hits[0].Entry.Path,
+		if hits[0].Score >= c.DupScore {
+			c.Log.Info("dedup: duplicates a catalog entry; not filing",
+				"entry", hits[0].Entry.Title, "path", hits[0].Entry.Path,
 				"score", hits[0].Score, "dup_score", c.DupScore)
+			return providers.Ref{}, nil
 		}
+		c.Log.Info("dedup: top hit below dup_score; filing",
+			"top_entry", hits[0].Entry.Title, "path", hits[0].Entry.Path,
+			"score", hits[0].Score, "dup_score", c.DupScore)
 	}
 	if n, ok, err := c.duplicateOpenPR(ctx, inv); err != nil {
 		c.Log.Warn("dedup: list open PRs failed", "err", err)
@@ -221,17 +165,26 @@ func (c *Curator) Curate(ctx context.Context, inv providers.Investigation) (prov
 		return providers.Ref{}, nil
 	}
 
+	return c.file(ctx, inv, hits, nil)
+}
+
+// file drafts the entry and opens its PR: the third step of both paths. hits is the
+// reviewer's related-knowledge list; suspect, when set, is the record the PR is marked
+// a possible duplicate of.
+func (c *Curator) file(ctx context.Context, inv providers.Investigation, hits []catalog.ScoredEntry, suspect *providers.RelatedEntry) (providers.Ref, error) {
 	// 3. draft a merge-ready PR (labels: runlore + triggered; the curate agent
 	// later advances solved/resolved/ready-to-merge — Phase 2, not here)
 	entry := draftKBEntry(inv)
 	// Reviewer context: the finding is novel, so its BM25 neighborhood is
 	// precisely what the reviewer needs to double-check that call.
 	entry.Related = relatedEntries(hits)
-	// The annotate tier: the decider suspects a duplicate but isn't confident enough
-	// to skip filing. SuspectedDuplicate is review metadata for the PR description
-	// only — never Body, which is committed into the catalog file, so a merged
-	// entry never carries a stale review note.
-	entry.SuspectedDuplicate = dedupSuspect
+	// SuspectedDuplicate is review metadata for the PR description only — never Body,
+	// which is committed into the catalog file, so a merged entry never carries a
+	// stale review note.
+	entry.SuspectedDuplicate = suspect
+	if c.Comparer != nil && len(inv.RootCauses) > 0 {
+		entry.Cause = redact.Secrets(inv.RootCauses[0].Summary)
+	}
 	// The draft-time report the thread path also runs (kbvalidate.WarnDraft): it
 	// never blocks the PR, so it sits before OpenPR rather than gating it. Metrics
 	// travels with it (nil-safe) because the counter is what makes a defect
@@ -310,54 +263,6 @@ func meetsBar(inv providers.Investigation, minConf float64) bool {
 	// Provenance: actionable knowledge, not a symptom restatement — anchored to a
 	// causing change (ChangeRef) or a fixing action (SuggestedAction).
 	return top.ChangeRef != "" || top.SuggestedAction != ""
-}
-
-// dedupQuestionID names the single question the decider is asked.
-const dedupQuestionID = "same_pattern"
-
-// sameIncidentPattern asks whether a finding and a catalog hit describe the same
-// incident pattern. Returns the probability and whether it could be obtained at all;
-// false means the caller uses the BM25 path, so a decider outage degrades to today's
-// behaviour rather than blocking curation.
-func (c *Curator) sameIncidentPattern(ctx context.Context, inv providers.Investigation, hit catalog.ScoredEntry) (float64, bool) {
-	// Both sides name their resource, spelled the way the drafted entry writes it
-	// (normalizeResource: pod hash folded, ARN collapsed), so the "same resource" half
-	// of the question below can be answered from the state. It could not be before:
-	// the finding's resource reached the decider only as Fingerprint's bare words and
-	// the entry's not at all, so a same-symptom finding on a DIFFERENT workload read
-	// as a confident duplicate, the skip tier dropped it, and a Confirm was recorded
-	// against the wrong entry. The entry's alert-side index goes along when set: it
-	// is the resource an incoming alert would carry, which is what the finding has.
-	state := "PROPOSED FINDING\nresource: " + normalizeResource(inv.Resource) + "\n" + Fingerprint(inv) +
-		"\n\nEXISTING CATALOG ENTRY\nresource: " + hit.Entry.Resource
-	if hit.Entry.AlertResource != "" {
-		state += "\nalert_resource: " + hit.Entry.AlertResource
-	}
-	state += "\n" + hit.Entry.Title + "\n" + hit.Entry.Description
-	started := time.Now()
-	ans, err := c.Decider.Decide(ctx, state, []providers.Question{{
-		ID:   dedupQuestionID,
-		Kind: providers.KindNoul,
-		Instructions: "The proposed finding and the existing catalog entry describe the SAME incident pattern: " +
-			"the same resource failing the same way for the same reason. A different fault on the same workload is NOT the same pattern.",
-	}})
-	a, ok := ans[dedupQuestionID]
-	if err == nil && !ok {
-		// Counted as an error: the fallback is identical, and an ok here would hide it.
-		err = fmt.Errorf("decider returned no %q answer", dedupQuestionID)
-	}
-	// The same series the reranker's decider calls land on, so an outage here is as
-	// visible as one there — it used to be a Warn line and a flat metric.
-	c.Metrics.RecordModelRequest(ctx, "decide", started, err)
-	if err != nil {
-		c.Log.Warn("dedup decider failed; falling back to the BM25 gate", "err", err)
-		return 0, false
-	}
-	if c.Metrics != nil {
-		c.Metrics.DecisionConfidence.Record(ctx, a.Noul,
-			metric.WithAttributes(attribute.String("consumer", "dedup")))
-	}
-	return a.Noul, true
 }
 
 // toRelatedEntry maps one scored catalog hit to the reviewer-context shape shared
