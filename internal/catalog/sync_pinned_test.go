@@ -249,11 +249,10 @@ func TestRunRetriesReindexOnAPinnedRevision(t *testing.T) {
 			return nil
 		})
 	}()
+	// No count is read after this first tick: it also starts the retry, which may
+	// already have fired by then.
 	waitCycle(t, tick) // accepted only once the initial (failing) sync finished
-	if n := calls.Load(); n != 1 {
-		t.Fatalf("initial sync fired onSync %d times, want 1", n)
-	}
-	waitCycle(t, tick) // drains the retry poll started by the send above
+	waitCycle(t, tick) // accepted only once the retry poll finished
 	if n := calls.Load(); n != 2 {
 		t.Fatalf("a failed re-index must be retried on the next tick even though the pin cannot move, fired %d", n)
 	}
