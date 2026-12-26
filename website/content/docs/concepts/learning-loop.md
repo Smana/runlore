@@ -481,6 +481,14 @@ ledger, so they stay source-neutral):
   affected resource) recurs past `recurrence_threshold`. Idempotent by an existing-issue
   check (the forge's open gap issues are the "already-opened" record), so re-running
   never double-opens — no mutable store.
+  - **What counts.** An occurrence counts while its alert has not resolved and its
+    investigation did not end in a `no_action` verdict: GitOps sources never send a
+    resolve, so without the verdict a benign incident would count forever.
+  - **Closing the issue answers it.** Only occurrences after the latest close of that
+    pattern's gap issue count, so a new issue needs `recurrence_threshold` new ones.
+  - **An open KB PR holds it back.** No gap issue opens while an open `runlore` PR
+    carries the `DupFingerprint` of one of the counted occurrences: the knowledge is
+    already waiting for review.
   - **Closed-unmerged escalation.** When a human closes a drafted KB PR *without
     merging*, that is a deliberate "not KB-worthy". RunLore does **not** reopen it (a
     reopen re-litigates a human "no" and resurrects exactly the entries humans reject).

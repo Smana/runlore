@@ -23,6 +23,9 @@ type recordingForge struct {
 	prs     []providers.CuratedIssue
 	issues  []providers.CuratedIssue // returned by ListIssuesByLabel
 	relabel map[int]string           // number -> added label
+
+	closedIssues []providers.CuratedIssue // returned by ListClosedIssuesByLabel
+	closedErr    error
 }
 
 func (f *recordingForge) ListPRsByLabel(context.Context, string) ([]providers.CuratedIssue, error) {
@@ -30,6 +33,9 @@ func (f *recordingForge) ListPRsByLabel(context.Context, string) ([]providers.Cu
 }
 func (f *recordingForge) ListIssuesByLabel(context.Context, string) ([]providers.CuratedIssue, error) {
 	return f.issues, nil
+}
+func (f *recordingForge) ListClosedIssuesByLabel(context.Context, string) ([]providers.CuratedIssue, error) {
+	return f.closedIssues, f.closedErr
 }
 func (f *recordingForge) Comment(context.Context, int, string) error { return nil }
 func (f *recordingForge) ReplaceLabel(_ context.Context, n int, _, add string) error {

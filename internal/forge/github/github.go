@@ -213,6 +213,7 @@ type rawIssue struct {
 	Title     string    `json:"title"`
 	Body      string    `json:"body"`
 	UpdatedAt time.Time `json:"updated_at"`
+	ClosedAt  time.Time `json:"closed_at"`
 	CreatedAt time.Time `json:"created_at"`
 	Labels    []struct {
 		Name string `json:"name"`
@@ -230,7 +231,7 @@ func (ri rawIssue) curated() providers.CuratedIssue {
 	for _, l := range ri.Labels {
 		labels = append(labels, l.Name)
 	}
-	return providers.CuratedIssue{Number: ri.Number, URL: ri.HTMLURL, Title: ri.Title, Body: ri.Body, Labels: labels, UpdatedAt: ri.UpdatedAt, CreatedAt: ri.CreatedAt}
+	return providers.CuratedIssue{Number: ri.Number, URL: ri.HTMLURL, Title: ri.Title, Body: ri.Body, Labels: labels, UpdatedAt: ri.UpdatedAt, CreatedAt: ri.CreatedAt, ClosedAt: ri.ClosedAt}
 }
 
 // listIssues fetches ALL pages of issues+PRs carrying the label in the given state
@@ -283,6 +284,24 @@ func (c *Client) searchIssues(ctx context.Context, query string) ([]rawIssue, er
 // (which the issues API also returns) are filtered out.
 func (c *Client) ListIssuesByLabel(ctx context.Context, label string) ([]providers.CuratedIssue, error) {
 	raw, err := c.listIssues(ctx, "open", label)
+	if err != nil {
+		return nil, err
+	}
+	var out []providers.CuratedIssue
+	for _, ri := range raw {
+		if ri.PullRequest != nil {
+			continue // skip PRs
+		}
+		out = append(out, ri.curated())
+	}
+	return out, nil
+}
+
+// ListClosedIssuesByLabel returns all closed issues carrying the given label, pull
+// requests filtered out. The Recurrence pass reads it to learn when a human last
+// closed a knowledge-gap issue.
+func (c *Client) ListClosedIssuesByLabel(ctx context.Context, label string) ([]providers.CuratedIssue, error) {
+	raw, err := c.listIssues(ctx, "closed", label)
 	if err != nil {
 		return nil, err
 	}
