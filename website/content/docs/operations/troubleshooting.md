@@ -151,7 +151,7 @@ the PR still opens and a human can fix the frontmatter:
 
 | log line | meaning | fix |
 |---|---|---|
-| `msg="drafted KB entry carries a recall index that recall cannot use; filing it anyway"` | `resource` (or `alert_resource`) is not shaped `namespace/name`, or reads as a bare namespace so it matches every workload in it | edit the frontmatter on the PR before merging |
+| `msg="drafted KB entry carries a recall index that recall cannot use; filing it anyway"` | `resource` (or `alert_resource`, or one of `affected_resources`) is not shaped `namespace/name`, or reads as a bare namespace so it matches every workload in it | edit the frontmatter on the PR before merging |
 | `msg="drafted KB entry fails RunLore's own merge gate; filing it anyway, but the frontmatter needs a human fix before it can merge"` | the draft would be rejected by `lore validate-kb` — the same gate the catalog repo runs in CI | fix what `field=`/`issue=` name; otherwise the PR sits unmergeable |
 
 Both carry `field=`, `issue=` and `title=` so you can find the entry. If an already-merged entry

@@ -79,7 +79,8 @@ func TestAsEntryIsWhatTheLoaderWouldProduce(t *testing.T) {
 		Type: "Incident", Title: "Harbor registry unavailable",
 		Description: "the registry pod was OOMKilled after the chart bump",
 		Resource:    "tooling/harbor-registry", AlertResource: "tooling/harbor",
-		Tags: []string{"runlore", "incident"}, Fingerprint: "fp-1",
+		AffectedResources: []string{"apps/web", "apps/api"},
+		Tags:              []string{"runlore", "incident"}, Fingerprint: "fp-1",
 		Confidence: 0.9, Provenance: []string{"crossplane/xplane-harbor"},
 		Body: "## Symptom\n\ns\n\n## Cause\n\nc\n\n## Resolution\n\nr",
 	}

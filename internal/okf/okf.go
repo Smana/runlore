@@ -29,20 +29,22 @@ type Meta struct {
 // formatted) so a newline-bearing title/description from LLM output can't
 // inject extra frontmatter keys. Keys mirror catalog.entryMeta (the loader).
 type frontmatter struct {
-	Type          string        `yaml:"type"`
-	Title         string        `yaml:"title"`
-	Description   string        `yaml:"description"`
-	Resource      string        `yaml:"resource,omitempty"`
-	AlertResource string        `yaml:"alert_resource,omitempty"`
-	Tags          []string      `yaml:"tags,omitempty"`
-	Timestamp     string        `yaml:"timestamp,omitempty"`
-	Status        string        `yaml:"status,omitempty"`
-	LastValidated string        `yaml:"last_validated,omitempty"`
-	Fingerprint   string        `yaml:"fingerprint,omitempty"`
-	Confidence    float64       `yaml:"confidence,omitempty"`
-	Provenance    []string      `yaml:"provenance,omitempty"`
-	Origin        string        `yaml:"origin,omitempty"`
-	Resolution    *resolutionFM `yaml:"resolution,omitempty"`
+	Type          string `yaml:"type"`
+	Title         string `yaml:"title"`
+	Description   string `yaml:"description"`
+	Resource      string `yaml:"resource,omitempty"`
+	AlertResource string `yaml:"alert_resource,omitempty"`
+	// AffectedResources follows alert_resource, as in catalog.entryMeta.
+	AffectedResources []string      `yaml:"affected_resources,omitempty"`
+	Tags              []string      `yaml:"tags,omitempty"`
+	Timestamp         string        `yaml:"timestamp,omitempty"`
+	Status            string        `yaml:"status,omitempty"`
+	LastValidated     string        `yaml:"last_validated,omitempty"`
+	Fingerprint       string        `yaml:"fingerprint,omitempty"`
+	Confidence        float64       `yaml:"confidence,omitempty"`
+	Provenance        []string      `yaml:"provenance,omitempty"`
+	Origin            string        `yaml:"origin,omitempty"`
+	Resolution        *resolutionFM `yaml:"resolution,omitempty"`
 }
 
 // resolutionFM is the verified-fix frontmatter block (KP11).
@@ -64,7 +66,7 @@ func Render(e providers.KBEntry, m Meta) string {
 	}
 	fm, _ := yaml.Marshal(frontmatter{
 		Type: e.Type, Title: e.Title, Description: e.Description, Resource: e.Resource,
-		AlertResource: e.AlertResource, Tags: e.Tags,
+		AlertResource: e.AlertResource, AffectedResources: e.AffectedResources, Tags: e.Tags,
 		Timestamp: m.Timestamp, Status: m.Status, LastValidated: m.LastValidated,
 		Fingerprint: e.Fingerprint, Confidence: e.Confidence, Provenance: e.Provenance,
 		Origin: e.Origin, Resolution: res,
@@ -99,7 +101,8 @@ func AsEntry(e providers.KBEntry, m Meta, path string) catalog.Entry {
 	return catalog.Entry{
 		Type: e.Type, Title: e.Title, Description: e.Description,
 		Resource: e.Resource, AlertResource: e.AlertResource, Tags: e.Tags,
-		Timestamp: m.Timestamp, Status: m.Status, LastValidated: m.LastValidated,
+		AffectedResources: e.AffectedResources,
+		Timestamp:         m.Timestamp, Status: m.Status, LastValidated: m.LastValidated,
 		Fingerprint: e.Fingerprint, Body: e.Body, Path: path,
 	}
 }

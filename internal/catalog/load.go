@@ -117,16 +117,17 @@ func IsEntryFile(base string) bool {
 // can reflect over its tags — see that test for why they, not Entry's Go field
 // names, are the contract worth pinning.
 type entryMeta struct {
-	Type          string   `yaml:"type"`
-	Title         string   `yaml:"title"`
-	Description   string   `yaml:"description"`
-	Resource      string   `yaml:"resource"`
-	AlertResource string   `yaml:"alert_resource"`
-	Tags          []string `yaml:"tags"`
-	Timestamp     string   `yaml:"timestamp"`
-	Fingerprint   string   `yaml:"fingerprint"`
-	Status        string   `yaml:"status"`
-	LastValidated string   `yaml:"last_validated"`
+	Type              string   `yaml:"type"`
+	Title             string   `yaml:"title"`
+	Description       string   `yaml:"description"`
+	Resource          string   `yaml:"resource"`
+	AlertResource     string   `yaml:"alert_resource"`
+	AffectedResources []string `yaml:"affected_resources"`
+	Tags              []string `yaml:"tags"`
+	Timestamp         string   `yaml:"timestamp"`
+	Fingerprint       string   `yaml:"fingerprint"`
+	Status            string   `yaml:"status"`
+	LastValidated     string   `yaml:"last_validated"`
 }
 
 func parseEntry(root *os.Root, rel string, isSymlink bool) (Entry, bool, error) {
@@ -165,8 +166,8 @@ func parseEntry(root *os.Root, rel string, isSymlink bool) (Entry, bool, error) 
 	}
 	return Entry{
 		Type: meta.Type, Title: meta.Title, Description: meta.Description,
-		AlertResource: meta.AlertResource,
-		Resource:      meta.Resource, Tags: meta.Tags,
+		AlertResource: meta.AlertResource, AffectedResources: meta.AffectedResources,
+		Resource: meta.Resource, Tags: meta.Tags,
 		Timestamp: meta.Timestamp, Fingerprint: meta.Fingerprint,
 		Status: meta.Status, LastValidated: meta.LastValidated,
 		Body: string(body), Path: rel,
