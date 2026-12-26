@@ -28,6 +28,12 @@ type DraftEditor interface {
 	EditEntryOnPR(ctx context.Context, number int, message string, edit func([]byte) ([]byte, bool, error)) (bool, error)
 }
 
+// RepeatSink records that a look at a trigger found a cause already on record, which
+// lengthens its next quiet time. *outcome.Ledger satisfies it.
+type RepeatSink interface {
+	Repeat(triggerKey string, at time.Time) error
+}
+
 // band is what a comparison allows the curator to do.
 type band int
 
@@ -145,6 +151,12 @@ func (c *Curator) compare(ctx context.Context, inv providers.Investigation, reco
 // confirmed, an open draft gets the repeat, and either gains the affected resource. A
 // rejected PR gets nothing: the finding stays in chat.
 func (c *Curator) knownCause(ctx context.Context, inv providers.Investigation, r record, confidence float64) error {
+	// A held entry drafted later is not a new look, so it must not lengthen the next quiet time.
+	if c.Repeats != nil && inv.PinnedFingerprint == "" {
+		if err := c.Repeats.Repeat(inv.TriggerKey, time.Now()); err != nil {
+			c.Log.Warn("repeat record failed; the cooldown does not grow", "trigger_key", inv.TriggerKey, "err", err)
+		}
+	}
 	if r.rejected {
 		c.Log.Info("dedup: a human rejected this cause; not filing", "pr", r.related.Number, "confidence", confidence)
 		c.recordCuration(ctx, "pr", "rejected")

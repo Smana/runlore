@@ -4,10 +4,12 @@ package investigate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,5 +221,126 @@ func TestInvestigateSuppressedRecurrenceSkipsModelAndDelivery(t *testing.T) {
 	}
 	if delivered != 0 {
 		t.Fatalf("OnComplete called %d times during a suppressed recurrence, want 0", delivered)
+	}
+}
+
+func TestRecurrenceGateBacksOff(t *testing.T) {
+	g := &RecurrenceGate{Cooldown: 30 * time.Minute, Max: 12 * time.Hour}
+	for _, c := range []struct {
+		streak   int
+		severity string
+		want     time.Duration
+	}{
+		{0, "warning", 30 * time.Minute}, {1, "warning", time.Hour}, {2, "warning", 2 * time.Hour},
+		{4, "warning", 8 * time.Hour}, {5, "warning", 12 * time.Hour}, {500, "warning", 12 * time.Hour},
+		{5, "critical", 30 * time.Minute},
+	} {
+		got := g.window(Request{Severity: c.severity}, outcome.TriggerRecurrence{Streak: c.streak})
+		if got != c.want {
+			t.Errorf("streak %d, %s: %s, want %s", c.streak, c.severity, got, c.want)
+		}
+	}
+	noMax := &RecurrenceGate{Cooldown: time.Hour}
+	if got := noMax.window(Request{}, outcome.TriggerRecurrence{Streak: 3}); got != time.Hour {
+		t.Errorf("without a cap the cooldown is fixed, got %s", got)
+	}
+}
+
+func TestRecurrenceGateBacksOffDecisions(t *testing.T) {
+	now := time.Now()
+	g := &RecurrenceGate{Cooldown: 30 * time.Minute, Max: 12 * time.Hour}
+	prior := concluded(3, now.Add(-3*time.Hour), "action_suggested")
+	prior.Streak = 3 // quiet for 4h
+	req := Request{TriggerKey: "k", Severity: "warning"}
+	if got := g.decide(req, prior, now); got != recurrenceSuppressed {
+		t.Errorf("inside the longer window: %s", got)
+	}
+	if got := g.decide(Request{TriggerKey: "k", Severity: "critical"}, prior, now); got != recurrenceCooldownLapsed {
+		t.Errorf("a critical alert keeps the cooldown: %s", got)
+	}
+	disliked := prior
+	disliked.FeedbackDown = 1
+	if got := g.decide(req, disliked, now); got != recurrenceContested {
+		t.Errorf("a 👎 ends the quiet time: %s", got)
+	}
+	off := &RecurrenceGate{Max: 12 * time.Hour}
+	if got := off.decide(req, prior, now); got != recurrenceOff {
+		t.Errorf("cooldown 0 stays off: %s", got)
+	}
+}
+
+type recordedLines struct {
+	lines []string
+	err   error
+}
+
+func (r *recordedLines) DeliverLine(_ context.Context, text string) error {
+	r.lines = append(r.lines, text)
+	return r.err
+}
+
+func TestInvestigateStillHappeningLine(t *testing.T) {
+	prior := func(streak int, ago time.Duration, url string) outcome.TriggerRecurrence {
+		p := concluded(2, time.Now().Add(-ago), "action_suggested")
+		p.Streak, p.CuratedURL = streak, url
+		return p
+	}
+	lines := &recordedLines{err: errors.New("slack is down")} // a failure changes nothing
+	stats := &fakeRecurrenceStats{prior(2, 10*time.Minute, "https://kb/pr/7")}
+	li := &LoopInvestigator{
+		Model:          &blockingModel{},
+		Log:            slog.New(slog.DiscardHandler),
+		Recurrence:     &RecurrenceGate{Cooldown: 30 * time.Minute, Max: 12 * time.Hour},
+		TriggerHistory: stats,
+		Lines:          lines,
+	}
+	fire := func(key string) {
+		t.Helper()
+		req := Request{Title: "Pod <!channel>\nlooping password=hunter2hunter2", TriggerKey: key}
+		if err := li.Investigate(context.Background(), req); err != nil {
+			t.Fatalf("Investigate: %v", err)
+		}
+	}
+	for range 3 {
+		fire("k")
+	}
+	if len(lines.lines) != 1 {
+		t.Fatalf("three suppressed firings in one quiet period sent %d lines, want 1", len(lines.lines))
+	}
+	got := lines.lines[0]
+	for _, want := range []string{"Still happening: Pod &lt;!channel&gt; looping", "Same cause as before: https://kb/pr/7.", "Next look in 1h50m."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("line %q lacks %q", got, want)
+		}
+	}
+	if strings.Contains(got, "hunter2hunter2") || strings.Contains(got, "\n") {
+		t.Errorf("line is not redacted or not one line: %q", got)
+	}
+
+	fire("other") // another trigger has its own quiet period
+	if len(lines.lines) != 2 {
+		t.Fatalf("a second trigger sent %d lines in all, want 2", len(lines.lines))
+	}
+	stats.r = prior(3, time.Minute, "") // a new look: a new quiet period, and no link on record
+	fire("k")
+	if len(lines.lines) != 3 || !strings.Contains(lines.lines[2], "Same cause as before. Next look in 3h59m.") {
+		t.Fatalf("new quiet period: %q", lines.lines)
+	}
+	stats.r = prior(0, time.Minute, "https://kb/pr/7")
+	fire("k")
+	if len(lines.lines) != 3 {
+		t.Fatalf("a firing with streak 0 sent a line: %q", lines.lines)
+	}
+}
+
+func TestRecurrenceGateForgetsOldAnnouncements(t *testing.T) {
+	g := &RecurrenceGate{Cooldown: time.Hour, Max: 4 * time.Hour}
+	start := time.Now()
+	for i := range 100 {
+		g.announce(fmt.Sprint(i), start, start)
+	}
+	g.announce("late", start.Add(5*time.Hour), start.Add(5*time.Hour))
+	if len(g.announced) != 1 {
+		t.Fatalf("%d announcements kept past the longest quiet time, want 1", len(g.announced))
 	}
 }

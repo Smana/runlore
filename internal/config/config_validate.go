@@ -690,6 +690,12 @@ func (c *Config) Validate() error {
 	} else if d > 0 && c.Outcome.LedgerPath == "" {
 		return fmt.Errorf("investigation.recurrence_cooldown requires outcome.ledger_path (the suppression gate reads the ledger's per-trigger index)")
 	}
+	// 0 is unset: ApplyDefaults fills it.
+	if m := c.Investigation.RecurrenceCooldownMax.Std(); m < 0 {
+		return fmt.Errorf("investigation.recurrence_cooldown_max must be >= 0 (0 = default), got %v", m)
+	} else if d := c.Investigation.RecurrenceCooldown.Std(); m > 0 && m < d {
+		return fmt.Errorf("investigation.recurrence_cooldown_max (%v) must not be below recurrence_cooldown (%v)", m, d)
+	}
 	// Feedback buttons are click-driven: enabling them without the pieces a click
 	// needs would either accept unsigned requests (never) or render buttons whose
 	// clicks silently vanish (a lie to the on-call). Fail loud at startup instead.

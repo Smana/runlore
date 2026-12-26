@@ -722,6 +722,8 @@ func BuildInvestigator(ctx context.Context, cfg *config.Config, deps *Deps, appr
 		// (👎 recovery, N5). A disabled ledger (no outcome.ledger_path) no-ops inside
 		// Confirm, so this wiring is unconditional.
 		cur.Confirmations = ledger
+		// A known cause lengthens the trigger's next quiet time.
+		cur.Repeats = ledger
 		curOrNil = cur
 	}
 	if o.curation != nil {
@@ -741,9 +743,9 @@ func BuildInvestigator(ctx context.Context, cfg *config.Config, deps *Deps, appr
 	var recurrence *investigate.RecurrenceGate
 	if recurrenceGateWanted(cfg) && ledger.Enabled() {
 		d := cfg.Investigation.RecurrenceCooldown.Std()
-		recurrence = &investigate.RecurrenceGate{Cooldown: d}
+		recurrence = &investigate.RecurrenceGate{Cooldown: d, Max: cfg.Investigation.RecurrenceCooldownMax.Std()}
 		if d > 0 {
-			log.Info("recurrence cooldown enabled", "cooldown", d)
+			log.Info("recurrence cooldown enabled", "cooldown", d, "max", recurrence.Max)
 		}
 		if cfg.Notify.SilenceEnabled() {
 			log.Info("investigation silencing enabled", "max_window", cfg.Notify.Silence.MaxWindow.Std())
@@ -794,6 +796,7 @@ func BuildInvestigator(ctx context.Context, cfg *config.Config, deps *Deps, appr
 		Actions:    actions,
 		Recall:     recall,
 		Recurrence: recurrence,
+		Lines:      notifier,
 		// The cluster's own answer for the delivered resource's kind, taken from the
 		// resource_spec tool's reader so the process keeps one memoised discovery
 		// client. nil when no cluster is reachable, which leaves every workload at

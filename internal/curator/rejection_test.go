@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"testing"
 	"time"
@@ -301,5 +302,21 @@ func TestRejectionSecondStep(t *testing.T) {
 				t.Fatalf("suspect = %q, want %q", got, tc.suspect)
 			}
 		})
+	}
+}
+
+// A rejected cause is still a known one: looking again sooner would only pay for the same answer.
+func TestRejectedCauseLengthensTheQuietTime(t *testing.T) {
+	sink := &fakeRepeats{}
+	f := &closedForge{closed: []providers.CuratedIssue{closedPR(12, time.Hour)}}
+	c := &Curator{Forge: f, Comparer: &fakeComparer{match: samecause.Match{ID: "pr-12", Confidence: 0.95}},
+		MinConfidence: 0.5, DedupSkipAbove: 0.9, DedupAnnotateAbove: 0.5, RejectionWindow: 90 * 24 * time.Hour,
+		Repeats: sink, Log: slog.New(slog.DiscardHandler)}
+	ref, err := c.Curate(context.Background(), rotation())
+	if err != nil || ref != (providers.Ref{}) {
+		t.Fatalf("Curate = %v, %v; want nothing filed", ref, err)
+	}
+	if !slices.Equal(sink.keys, []string{"trig-1"}) {
+		t.Fatalf("repeats = %v", sink.keys)
 	}
 }

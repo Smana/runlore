@@ -38,6 +38,12 @@ type Investigation struct {
 	// Requires outcome.ledger_path (the gate reads the ledger's trigger index).
 	RecurrenceCooldown Duration `yaml:"recurrence_cooldown"`
 
+	// RecurrenceCooldownMax caps the back-off: the quiet time doubles from
+	// RecurrenceCooldown for every look in a row that found a cause already on
+	// record, up to this. Unset is 12h, or the cooldown when that is larger. Set it
+	// to the cooldown to switch the back-off off. Critical alerts never back off.
+	RecurrenceCooldownMax Duration `yaml:"recurrence_cooldown_max"`
+
 	// Compaction selects how mid-loop history compaction treats the tool outputs it
 	// elides once the estimate crosses the compaction target. "" / "elide" is the
 	// default: drop their bodies for short markers (lossy). "summarize" first asks a

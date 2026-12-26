@@ -68,6 +68,7 @@ type Curator struct {
 	// RejectionWindow is how long a plain close of a KB PR keeps its cause from being
 	// filed again. A not-kb-worthy or wontfix close has no end. By-cause path only.
 	RejectionWindow time.Duration
+	Repeats         RepeatSink // optional; nil records no repeat, so the cooldown never grows
 	Log             *slog.Logger
 }
 
