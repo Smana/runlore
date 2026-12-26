@@ -261,7 +261,7 @@ excusing the block.
 ## Releasing
 
 Releases are fully automated from the [Conventional Commits](https://www.conventionalcommits.org/) you
-already write — there is nothing to tag by hand.
+already write — there is nothing to tag by hand, except a [release candidate](#release-candidates).
 
 > ### Changing existing behaviour? Say so, or the migration note goes nowhere.
 >
@@ -300,6 +300,22 @@ already write — there is nothing to tag by hand.
 
 The image and the binaries share the same `-X main.version` ldflags, so `lore --version` matches the
 image tag.
+
+### Release candidates
+
+To test `main` on a real cluster before a release, tag a candidate by hand. The tag needs one commit that
+is not on `main`, because the chart workflow refuses a tag that differs from the chart version:
+
+```bash
+V=0.21.0-rc.1
+git fetch origin && git switch -c release/v$V origin/main
+sed -i -E "s/^(version|appVersion): .*/\1: $V/" deploy/helm/runlore/Chart.yaml
+git commit -am "chore(release): v$V"
+git tag v$V && git push origin release/v$V v$V
+```
+
+The candidate gets a signed image, a signed chart and a GitHub **pre-release**. The `latest` and
+`{major}.{minor}` image tags do not move, and release-please ignores it. Do not merge the branch.
 
 ### One-time setup (required): the `RELEASE_PLEASE_TOKEN` PAT
 

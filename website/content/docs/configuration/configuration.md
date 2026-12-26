@@ -552,7 +552,7 @@ passed the quality bar, before a KB entry is drafted:
 
 | Value | What decides |
 |---|---|
-| `model` (default when a model is configured) | `model.verify`, else the main model, compares the finding's **cause** with the merged entries and open PRs that name the same resource, then, when none has it, with the rejected PRs: up to two calls. |
+| `model` (default when a model is configured) | `model.verify`, else the main model, compares the finding's **cause** with the merged entries and open PRs that name the same resource, then, when none has it, with the rejected PRs: up to two calls. A fault that healed by itself can take a third, to compare it with the ones already seen. |
 | `bm25` (default without a model) | The exact fingerprint of a merged entry, then the `dup_score` threshold above, then an open PR with the same fingerprint. |
 | `jev` | The [`decision_model`](#decision_model--a-non-generative-decider) answers the same question as `model`. |
 

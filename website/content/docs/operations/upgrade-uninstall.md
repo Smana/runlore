@@ -5,6 +5,39 @@ weight: 30
 
 How to upgrade RunLore in place, what survives a restart, and how to remove it cleanly.
 
+## Breaking changes in 0.21.0
+
+**RunLore now compares causes, not wording, before it proposes a knowledge base entry.** This applies
+when a model is configured and `forge.dedup_backend` is not set. Your configuration stays valid, but
+RunLore behaves differently:
+
+| | Up to 0.20.0 | From 0.21.0 |
+|---|---|---|
+| A finding is already known when | its wording scores above `forge.dup_score` | the model says its **cause** is the same, with a confidence of at least `forge.dedup_skip_above` (`0.85`) |
+| `forge.dup_score` | used | **not used**; a tuned value logs one warning at startup |
+| A draft you close without a label | never proposed again | proposed again after 90 days (`curate.rejection_window`). Add `not-kb-worthy` to make it permanent |
+| Duplicate drafts | opened, then closed by the curate sweep | not opened |
+| A fault that healed by itself | drafted | drafted only if it comes back within 30 days |
+| A non-critical alert whose cause is known | investigated again after `investigation.recurrence_cooldown` | the wait doubles each time, up to `investigation.recurrence_cooldown_max` (`12h`) |
+
+Each finding costs up to two more small model calls, or three when the fault healed by itself.
+
+**What you have to do**
+
+- **To keep the previous behaviour**, set `forge.dedup_backend: bm25`.
+- **If you set `forge.dedup_skip_above` or `forge.dedup_annotate_above` without a backend**, they were
+  ignored and are now used. Startup fails if the first is not greater than the second.
+- **Drafts opened by an older version** carry no cause to compare with, so they do not stop a new draft
+  for the same cause. Merge or close them after the upgrade.
+
+Whatever the backend, entry pull requests no longer edit `index.md` and `log.md`, so merging one no
+longer conflicts with the others. On GitHub, the shared upkeep pull request rebuilds both files, but
+only between marker lines. Run [`lore kb index --init`]({{< relref "/docs/concepts/reviewing-knowledge.md#indexmd-and-logmd" >}})
+once in your knowledge base to add them.
+
+How it works: [Reviewing knowledge]({{< relref "/docs/concepts/reviewing-knowledge.md" >}}) and
+[`forge`]({{< relref "/docs/configuration/configuration.md#forge--the-git-host-for-curation" >}}).
+
 ## Breaking changes in 0.16.0
 
 **Nothing to do on upgrade.** `notify.silence.windows` may now list more than five presets while
