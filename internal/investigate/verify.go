@@ -234,6 +234,7 @@ func applyVerdicts(li *LoopInvestigator, req Request, inv providers.Investigatio
 		}
 	}
 	inv.RootCauses = kept
+	inv.SelfHealed = transientCause(kept) // the top cause may be the one the review dropped
 	inv.Verified = len(kept) > 0
 	if len(kept) == 0 && inv.Verdict != "" {
 		// Everything the model concluded was refuted by the adversarial pass — an

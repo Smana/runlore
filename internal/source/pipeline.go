@@ -36,6 +36,7 @@ type Pipeline struct {
 	enq      investigate.Enqueuer
 	resolve  ResolveFunc
 	cancel   Canceller // optional; cancels queued investigations on resolve (opt-in via config)
+	firing   func(string)
 	dedup    *trigger.Deduper
 	debounce *incidentDebouncer
 	metrics  *telemetry.Metrics // optional; nil-safe ingress counters
@@ -79,6 +80,14 @@ func (p *Pipeline) WithMetrics(m *telemetry.Metrics) *Pipeline {
 	return p
 }
 
+// WithFiring reports every firing alert's fingerprint, before the policy and the dedup
+// drop any: it is how the ledger learns that a resolved alert fired again. Chains off
+// NewPipeline; a nil f reports nothing.
+func (p *Pipeline) WithFiring(f func(fingerprint string)) *Pipeline {
+	p.firing = f
+	return p
+}
+
 // WithCanceller wires the investigation queue's cancel hook so the resolved path
 // can drop a QUEUED investigation when triggers.incidents.cancel_queued_on_resolve
 // is enabled. Chains off NewPipeline; a nil c leaves cancellation disabled.
@@ -114,6 +123,9 @@ func (p *Pipeline) Ingest(ctx context.Context, adm Admission, res DecodeResult) 
 		}
 	}
 	for _, req := range res.Requests {
+		if p.firing != nil && req.Fingerprint != "" {
+			p.firing(req.Fingerprint)
+		}
 		ok, reason := p.admit(adm, req)
 		// Per-incident trigger decision log (preserves the legacy handleAlertmanager
 		// "incident … investigate=…" line) — alerts only; GitOps failures bypass the pipeline.

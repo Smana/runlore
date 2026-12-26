@@ -471,6 +471,9 @@ func (c *Client) mrBody(e providers.KBEntry) string {
 	if s := c.suspectedDuplicateSection(e); s != "" {
 		body += "\n\n" + stripCommentDelims(s)
 	}
+	if s := returnedSection(e); s != "" {
+		body += "\n\n" + s
+	}
 	if s := c.relatedSection(e); s != "" {
 		body += "\n\n" + stripCommentDelims(s)
 	}
@@ -612,3 +615,17 @@ func entryPath(e providers.KBEntry, slug string, now int64) string {
 }
 
 func slugify(s string) string { return okf.Slugify(s) }
+
+// returnedSection says that a self-healed fault was seen before. It quotes no untrusted
+// text. Empty for any other entry.
+func returnedSection(e providers.KBEntry) string {
+	if e.Returned == nil {
+		return ""
+	}
+	seen := e.Returned.LastSeen.UTC().Format("2006-01-02 15:04 UTC")
+	lead := "This fault came back."
+	if !e.Returned.Sure {
+		lead = "This fault may have come back. RunLore could not tell whether it is the same cause."
+	}
+	return "## Came back\n\n" + lead + " It was last seen on " + seen + ", when it healed by itself and RunLore opened no PR."
+}
