@@ -5,10 +5,12 @@ package investigate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/untrusted"
@@ -76,6 +78,54 @@ func TestTranscriptExcerptSizeCappedAndRedacted(t *testing.T) {
 	}
 	if strings.Contains(got, "AKIAIOSFODNN7EXAMPLEabcdef1234567890ABCD") {
 		t.Fatalf("excerpt leaked a secret-shaped value")
+	}
+}
+
+// The reviewer marks down evidence it cannot trace, so a fact read early in a long
+// investigation must reach it: every result is shown, small ones whole, long ones cut.
+func TestTranscriptExcerptShowsEveryResult(t *testing.T) {
+	calls := []providers.ToolCall{{ID: "first", Name: "resource_spec"}}
+	msgs := []providers.Message{{Role: "tool", ToolCallID: "first", Content: "limits: cpu 250m"}}
+	for i := range 30 {
+		id := fmt.Sprintf("log%d", i)
+		calls = append(calls, providers.ToolCall{ID: id, Name: "query_logs"})
+		msgs = append(msgs, providers.Message{Role: "tool", ToolCallID: id,
+			Content: fmt.Sprintf("head-%d ", i) + strings.Repeat("é", 4000) + fmt.Sprintf(" tail-%d", i)})
+	}
+	got := transcriptExcerpt(append([]providers.Message{{Role: "assistant", ToolCalls: calls}}, msgs...))
+	if !strings.HasPrefix(got, "[resource_spec] limits: cpu 250m\n") {
+		t.Errorf("the first result is missing or cut: %q", got[:min(len(got), 80)])
+	}
+	for i := range 30 {
+		if !strings.Contains(got, fmt.Sprintf("[query_logs] head-%d ", i)) || !strings.Contains(got, fmt.Sprintf(" tail-%d", i)) {
+			t.Errorf("result %d lost its start or its end", i)
+		}
+	}
+	if n := strings.Count(got, excerptCut); n != 30 {
+		t.Errorf("%d results marked as cut, want 30", n)
+	}
+	if len(got) > maxVerifyTranscriptBytes || len(got) < maxVerifyTranscriptBytes*9/10 {
+		t.Errorf("excerpt is %d bytes, want just under %d", len(got), maxVerifyTranscriptBytes)
+	}
+	if !utf8.ValidString(got) {
+		t.Error("a cut split a character")
+	}
+}
+
+func TestExcerptShare(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sizes  []int
+		budget int
+		want   int
+	}{
+		"all fit":                 {sizes: []int{10, 20, 30}, budget: 60, want: 30},
+		"the long one is cut":     {sizes: []int{10, 500, 20}, budget: 100, want: 70},
+		"equal shares":            {sizes: []int{500, 500}, budget: 100, want: 50},
+		"more results than bytes": {sizes: []int{5, 5, 5}, budget: 2, want: 0},
+	} {
+		if got := excerptShare(tc.sizes, tc.budget); got != tc.want {
+			t.Errorf("%s: share = %d, want %d", name, got, tc.want)
+		}
 	}
 }
 
