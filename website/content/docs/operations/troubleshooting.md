@@ -176,10 +176,11 @@ Instant recall requires `catalog.instant_recall.enabled: true` **and** a confide
   candidates were rejected:
   | `reason` | meaning | lever |
   |---|---|---|
-  | `no_resource_match` | no candidate's stored resource agreed with the incident's workload — the reranker was never reached | `instant_recall.require_workload_match` |
+  | `no_resource_match` | no candidate's stored resources agreed with the incident's workload — the reranker was never reached | `instant_recall.require_workload_match` |
   | `rerank_no_signal` | retrieval surfaced nothing plausible, so the paid ranking call was skipped | `instant_recall.rerank_min_score` (default 0.1) |
   | `rerank_low_confidence` | the reranker returned no match, a confidence under the bar, or an error | `instant_recall.rerank_threshold` (default 0.7) |
   | `low_margin` | **legacy gate only** (`rerank: false`) — top hit too close to the runner-up | `instant_recall.margin_gap` (default 1.0) |
+  | `culprit_quiet` | the alert matched an entry through `alert_resource` or `affected_resources`, and nothing showed the blamed `resource` failing (or it could not be read) — the entry is only a lead | the log line `recall: nothing shows the blamed resource failing` carries the cause |
   | `low_outcome` | the entry's real-world resolve-rate decayed below the floor | `instant_recall.outcome_floor` (default 0.5) |
   | `rerank_over_budget` | the investigation's spend ceiling was **already crossed**, so the paid rerank call was declined before it was made — recall falls through to the full loop, which the budget ladder then stops with the same reason | `investigation.max_tokens_per_investigation` / `max_cost_per_investigation` |
 - **`rerank_over_budget` is not a recall problem** — no `instant_recall.*` knob fixes it. It means

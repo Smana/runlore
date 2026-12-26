@@ -548,11 +548,16 @@ func renderRerankCandidates(req Request, cands []catalog.ScoredEntry) string {
 	var b strings.Builder
 	b.WriteString(untrusted.Wrap("incident", inc.String()))
 	b.WriteString("\n\nCandidate runbooks:\n")
+	affected := false
 	for _, c := range cands {
 		var cand strings.Builder
 		fmt.Fprintf(&cand, "- id: %s | title: %s", c.Entry.Path, c.Entry.Title)
 		if c.Entry.Description != "" {
 			fmt.Fprintf(&cand, " | description: %s", c.Entry.Description)
+		}
+		if m := entryAgreement(req.Workload, c.Entry, false); m.strength != matchNone && !m.culprit {
+			affected = true
+			fmt.Fprintf(&cand, " | blames: %s | also seen on: this incident's workload", c.Entry.Resource)
 		}
 		// A short body excerpt gives the model the runbook's SYMPTOM to match against a
 		// generic alert (title+description alone often name only the cause). Bounded so
@@ -562,6 +567,13 @@ func renderRerankCandidates(req Request, cands []catalog.ScoredEntry) string {
 		}
 		b.WriteString(untrusted.Wrap("kb_candidate:"+c.Entry.Path, cand.String()))
 		b.WriteByte('\n')
+	}
+	// Outside the untrusted blocks, and only when it applies: the system prompt says
+	// each candidate's resource is the incident's workload, which is not so for these.
+	if affected {
+		b.WriteString("\nA candidate with a \"blames:\" field names another resource as the fault, and lists this " +
+			"incident's workload among those that cause affects. Count that as covering this workload and judge " +
+			"the symptom; whether the blamed resource is failing is checked after you answer.\n")
 	}
 	return b.String()
 }

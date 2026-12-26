@@ -288,6 +288,12 @@ func BuildModelAndTools(ctx context.Context, cfg *config.Config, gp providers.Gi
 		kubeReader = cr
 		clusterReader = cr
 		tools = append(tools, clusterTools(cr, cfg)...)
+		// Recall answers for a resource an entry's cause only affects once the blamed
+		// one shows the fault. Set from the concrete reader, so a typed nil never
+		// reaches the interface; without a cluster such alerts are investigated.
+		if recall != nil {
+			recall.Culprit = investigate.KubeCulprit{Kube: cr}
+		}
 	}
 	// resource_spec: read an arbitrary object's .spec/.status. Registered separately from
 	// clusterTools because it needs a DYNAMIC client plus discovery (the typed clientset
