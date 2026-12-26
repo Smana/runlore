@@ -14,6 +14,71 @@ Read the ⚠ BREAKING CHANGES section of every release you cross; the migration 
 are spelled out under
 [Upgrade & Uninstall](https://runlore.io/docs/operations/upgrade-uninstall/).
 
+## [0.21.0](https://github.com/Smana/runlore/compare/v0.20.0...v0.21.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **curator:** when a model is configured and forge.dedup_backend is not set, RunLore now asks the model whether a finding's cause is already known, instead of comparing wording. forge.dup_score has no effect in that mode, and a tuned value logs a warning at startup. In that mode a draft you close without a label is proposed again after 90 days (curate.rejection_window), a non-critical alert with a known cause waits longer between two investigations (investigation.recurrence_cooldown_max, 12h) when investigation.recurrence_cooldown is set, and a fault that healed by itself opens a draft only when it returns. Each finding costs up to two more small model calls, or three when the fault healed by itself. To keep the previous behaviour, set forge.dedup_backend to bm25.
+
+### Features
+
+* **actions:** add pure-Go approve-only deterministic git revert_pr action ([#634](https://github.com/Smana/runlore/issues/634)) ([473fc4a](https://github.com/Smana/runlore/commit/473fc4a8d925abbe847eebe3fbac5296c9ea3733))
+* **cli:** add zero-config target/env ergonomics to lore investigate and add lore status ([#631](https://github.com/Smana/runlore/issues/631)) ([cda0b0b](https://github.com/Smana/runlore/commit/cda0b0b4d07a97d0dee8561387bc5b299af8f9c3))
+* **curator:** compare causes by default ([079fa12](https://github.com/Smana/runlore/commit/079fa1264c5a9ca39ed92e7efcbca00e2557f90e))
+* **curator:** file a self-healed incident only when it returns ([#661](https://github.com/Smana/runlore/issues/661)) ([3bfb103](https://github.com/Smana/runlore/commit/3bfb10389a3fc49e99eb8615590e9cb4995a0c61))
+* **curator:** file one entry per blamed resource and cause ([#656](https://github.com/Smana/runlore/issues/656)) ([6013fc6](https://github.com/Smana/runlore/commit/6013fc605ee666b5220957219381e8378122956b))
+* **curator:** let a plain close expire after 90 days ([#658](https://github.com/Smana/runlore/issues/658)) ([1379c42](https://github.com/Smana/runlore/commit/1379c4229f2f1ddd5ba4ca1093a6d90ccf575eed))
+* **eval:** close [#394](https://github.com/Smana/runlore/issues/394), wire hybrid recall into eval, and expand replay corpus to 17 cases ([#633](https://github.com/Smana/runlore/issues/633)) ([02fe5a8](https://github.com/Smana/runlore/commit/02fe5a889d5c6b4d61927181a9215ab260a501af))
+* **factory:** support static bearer and generic OAuth2 auth alongside ZITADEL ([#626](https://github.com/Smana/runlore/issues/626)) ([a188da7](https://github.com/Smana/runlore/commit/a188da7ed4cf77bf023120b5384d51a8030729c9))
+* **forge:** propose affected resources in one shared upkeep PR ([#659](https://github.com/Smana/runlore/issues/659)) ([3baf69f](https://github.com/Smana/runlore/commit/3baf69f1cf5602c1a62820704d1930212aa300f1))
+* **gemini:** support Gemini 3/4 thoughtSignature replay, thinkingLevel, and thoughtsTokenCount ([#627](https://github.com/Smana/runlore/issues/627)) ([03462b2](https://github.com/Smana/runlore/commit/03462b28809916de6a02635269bd2adbb6bbfc57))
+* **investigate:** surface evidence grounding alongside causal confidence ([#630](https://github.com/Smana/runlore/issues/630)) ([df7adf6](https://github.com/Smana/runlore/commit/df7adf69d504e2d00a02fde3c60c8d47d9d49e20))
+* **investigate:** wait longer between looks that find the same cause ([#660](https://github.com/Smana/runlore/issues/660)) ([ca62f3e](https://github.com/Smana/runlore/commit/ca62f3e7b565f02c8e55fabc799b970762b4c495))
+* **kbui,gcp:** add env-gated GCP live capture harness and zero-dep embedded KB HTML explorer ([#629](https://github.com/Smana/runlore/issues/629)) ([8916f46](https://github.com/Smana/runlore/commit/8916f462ca108f3fabbada3350477b8650665edc))
+* **okf:** record every resource an entry's cause affects ([#651](https://github.com/Smana/runlore/issues/651)) ([0b4e7a1](https://github.com/Smana/runlore/commit/0b4e7a14a9860db1a3af9bb4ed377d27e682d4c3))
+* **provenance:** attach server-derived Git and KB permalinks to cards and KB PRs ([#632](https://github.com/Smana/runlore/issues/632)) ([5273f2f](https://github.com/Smana/runlore/commit/5273f2f4ff2dfc4765645cd94dd0dd75fc7d2fc5))
+* **recall:** answer for affected resources once the blamed one shows the fault ([#657](https://github.com/Smana/runlore/issues/657)) ([630fa73](https://github.com/Smana/runlore/commit/630fa73c78dfd7bea78c818504b47471fa9cbc10))
+* **samecause:** compare a finding's cause with known records ([#654](https://github.com/Smana/runlore/issues/654)) ([5c9a860](https://github.com/Smana/runlore/commit/5c9a860fefeaa7ccdfd0b09b6bdf57b6f96981bb))
+* **security:** wrap untrusted LLM inputs in tag-escaped delimiters across all call sites ([#628](https://github.com/Smana/runlore/issues/628)) ([0160104](https://github.com/Smana/runlore/commit/01601047154d5bc5754ecd3489824cad8bd10d9a))
+
+
+### Bug Fixes
+
+* **catalog:** allow root-confined ConfigMap symlinks via os.OpenRoot ([#637](https://github.com/Smana/runlore/issues/637)) ([fb7dbb4](https://github.com/Smana/runlore/commit/fb7dbb4fc43c1b70a092f415bc1ec2d14e62b12d))
+* **catalog:** keep RunLore's own state when a clone fails ([#663](https://github.com/Smana/runlore/issues/663)) ([edeabfd](https://github.com/Smana/runlore/commit/edeabfdf8da98248e1cf320d9e138c377d7e280a))
+* **cli:** list validate-kb in lore's usage, index the CLI, correct the factory docs ([#615](https://github.com/Smana/runlore/issues/615)) ([d8a6787](https://github.com/Smana/runlore/commit/d8a6787649e0d252f96b21e1b8b3c2c4231349ac))
+* **cluster:** do not report server defaults as a manual edit ([#670](https://github.com/Smana/runlore/issues/670)) ([4a0c3ea](https://github.com/Smana/runlore/commit/4a0c3ea43e3e756420e8e34e897bacd667d231f2))
+* **cluster:** read every events page and honour the event series ([#648](https://github.com/Smana/runlore/issues/648)) ([78160da](https://github.com/Smana/runlore/commit/78160da3a2331fbd7cb4ce7d72e24ce66eb49372))
+* **curate:** never read RunLore's own close as a human rejection ([#649](https://github.com/Smana/runlore/issues/649)) ([58eb252](https://github.com/Smana/runlore/commit/58eb252ccdf73bd3322e05a46310b70807cda52b))
+* **curate:** respect closed knowledge-gap issues ([#650](https://github.com/Smana/runlore/issues/650)) ([095bea5](https://github.com/Smana/runlore/commit/095bea5f118c89e7d22b082794b793678340d76e))
+* **curator:** keep one updated comment for repeats ([#655](https://github.com/Smana/runlore/issues/655)) ([7a74430](https://github.com/Smana/runlore/commit/7a74430e708573f35042350bbd723cbcd2f453df))
+* **curator:** name the duplicate gate in force in the start-up log ([#666](https://github.com/Smana/runlore/issues/666)) ([bd1e19c](https://github.com/Smana/runlore/commit/bd1e19c5d8023b83ce90cbc0d6f902b244ec2901))
+* **deps:** bump Go to 1.26.12 and x/net to 0.64.0 ([#652](https://github.com/Smana/runlore/issues/652)) ([b880cd0](https://github.com/Smana/runlore/commit/b880cd052c1930bf51dfde2e8bcb1de700113be2))
+* **forge:** keep index.md and log.md out of entry PRs ([#653](https://github.com/Smana/runlore/issues/653)) ([cc29a1e](https://github.com/Smana/runlore/commit/cc29a1e552b77bab426b8b9d8fb466c5a3a0def7))
+* **investigate:** read the timeline's sources side by side ([#668](https://github.com/Smana/runlore/issues/668)) ([3d62cbf](https://github.com/Smana/runlore/commit/3d62cbfe26757e5f86bab1bf485c22fe05d4e33b))
+* **investigate:** show the reviewer the evidence of the whole investigation ([#667](https://github.com/Smana/runlore/issues/667)) ([680eeab](https://github.com/Smana/runlore/commit/680eeabd69e8f9de56d11d14fd34e7674a6016f2))
+
+
+### Documentation
+
+* 0.21.0 upgrade notes, release candidates and the Hubble port ([#669](https://github.com/Smana/runlore/issues/669)) ([de3d0c7](https://github.com/Smana/runlore/commit/de3d0c773f863b3d574633a34dcc9139768dbd73))
+* **chart:** mount the factory CA beside the config, not under it ([#613](https://github.com/Smana/runlore/issues/613)) ([293b7c7](https://github.com/Smana/runlore/commit/293b7c72c2fa0a24c571c2a3d490e83aac3efddf))
+* refresh README, ROADMAP, and design for v0.20 and guard README integrations ([#625](https://github.com/Smana/runlore/issues/625)) ([4c94b13](https://github.com/Smana/runlore/commit/4c94b1338f879898110e93002263f7918af8d242))
+* **superpowers:** add 10 design specs and implementation plans ([#623](https://github.com/Smana/runlore/issues/623)) ([d5e4653](https://github.com/Smana/runlore/commit/d5e46539f98ac88be20a89655e23c0ae04161cb3))
+* **superpowers:** mark 2026-11-24 specs and plans status after merge ([#638](https://github.com/Smana/runlore/issues/638)) ([47d6ade](https://github.com/Smana/runlore/commit/47d6adeacdf462a703a8f2ca03831f34b6b74873))
+* **superpowers:** specs and plans for KB identity, recall and backlog upkeep ([#647](https://github.com/Smana/runlore/issues/647)) ([29506b4](https://github.com/Smana/runlore/commit/29506b4d35a63a730b5f59c656295015ee624def))
+
+
+### Code Refactoring
+
+* split config.go and providers.go into same-package domain files ([#624](https://github.com/Smana/runlore/issues/624)) ([21d91a7](https://github.com/Smana/runlore/commit/21d91a77ca7f5c4c363eecacc17e304133d772b6))
+
+
+### Continuous Integration
+
+* **release:** let a release candidate build without moving latest ([#665](https://github.com/Smana/runlore/issues/665)) ([799893c](https://github.com/Smana/runlore/commit/799893c8bed19abcc07c226232f2a5aef77f9097))
+
 ## [0.20.0](https://github.com/Smana/runlore/compare/v0.19.1...v0.20.0) (2026-11-04)
 
 
