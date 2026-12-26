@@ -3,6 +3,7 @@
 package investigate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -320,28 +321,30 @@ func renderForReview(req Request, inv providers.Investigation, transcript []prov
 	b.WriteString(untrusted.Wrap("proposed_findings", strings.TrimSuffix(causes.String(), "\n")))
 	b.WriteByte('\n')
 	if ex := transcriptExcerpt(transcript); ex != "" {
-		fmt.Fprintf(&b, "\nTool transcript excerpt (most recent tool results, may be truncated — "+
+		fmt.Fprintf(&b, "\nTool transcript excerpt (every tool result in order, long ones cut in the middle — "+
 			"check each cited evidence against it):\n%s", untrusted.Wrap("tool_transcript", ex))
 	}
 	return b.String()
 }
 
-// maxVerifyTranscriptBytes hard-caps the tool-transcript excerpt fed into the
-// verify pass (and the eval judge). Feeding transcripts grows the prompt, so the
-// budget is kept deliberately small and conservative: enough to check the handful
-// of decision-relevant tool results without materially shifting verify verdicts or
-// cost. Purely additive context — the excerpt never replaces the findings.
-const maxVerifyTranscriptBytes = 4000
+// maxVerifyTranscriptBytes hard-caps the tool-transcript excerpt fed into the verify pass.
+// The reviewer lists each cited item it cannot trace and marks the cause down for it, so this
+// must hold the evidence of a whole investigation: at 4000 it held the last two or three
+// results, and correct findings came back with most of their evidence untraced. About 16k
+// tokens, well under what the loop itself sends in one request.
+const maxVerifyTranscriptBytes = 64_000
+
+// excerptCut marks where the middle of a long tool result was left out.
+const excerptCut = "\n… [cut] …\n"
 
 // transcriptExcerpt builds a bounded excerpt of the tool results in a loop's message
-// history, for grounding the verify/judge pass. Tool output is ALREADY redacted when
-// it enters history (loop.go's egress boundary); redact.Secrets is re-applied here as
-// idempotent defense in depth so a caller passing an unredacted transcript still can't
-// leak. The MOST RECENT tool results are preferred (they are the ones the model saw
-// just before concluding, so the most decision-relevant) and the excerpt is assembled
-// oldest-first up to maxVerifyTranscriptBytes. Returns "" when there are no tool
-// results — a loop that concluded without calling a tool, or a recall whose confirm
-// step gathered nothing (a confirmed recall DOES carry results; see confirmRecall).
+// history, for grounding the verify pass. Every result is in it, in order, behind the name of
+// its tool: short ones whole, long ones cut in the middle to an equal share of
+// maxVerifyTranscriptBytes. Tool output is ALREADY redacted when it enters history (loop.go's
+// egress boundary); redact.Secrets is re-applied here, before the cut can split a secret, as
+// idempotent defense in depth. Returns "" when there are no tool results — a loop that
+// concluded without calling a tool, or a recall whose confirm step gathered nothing (a
+// confirmed recall DOES carry results; see confirmRecall).
 func transcriptExcerpt(transcript []providers.Message) string {
 	// Collect tool-result contents with a short call-name label (from the assistant
 	// turn that requested them) so the reviewer can tell which tool produced what.
@@ -351,8 +354,8 @@ func transcriptExcerpt(transcript []providers.Message) string {
 			names[tc.ID] = tc.Name
 		}
 	}
-	type entry struct{ label, content string }
-	var entries []entry
+	var blocks []string
+	var sizes []int
 	for _, m := range transcript {
 		if m.Role != "tool" {
 			continue
@@ -361,31 +364,40 @@ func transcriptExcerpt(transcript []providers.Message) string {
 		if strings.TrimSpace(raw) == "" {
 			continue
 		}
-		label := names[m.ToolCallID]
-		if label == "" {
-			label = "tool"
+		block := fmt.Sprintf("[%s] %s", cmp.Or(names[m.ToolCallID], "tool"), redact.Secrets(raw))
+		blocks, sizes = append(blocks, block), append(sizes, len(block)+1) // +1 for the join newline
+	}
+	share := excerptShare(sizes, maxVerifyTranscriptBytes) - 1
+	for i, b := range blocks {
+		if len(b) > share {
+			blocks[i] = cutMiddle(b, share)
 		}
-		entries = append(entries, entry{label: label, content: raw})
 	}
-	if len(entries) == 0 {
-		return ""
-	}
-	// Walk newest→oldest, prepending each entry while it fits the byte budget, so the
-	// excerpt keeps the most decision-relevant (latest) results and stays capped.
-	var kept []string
-	total := 0
-	for i := len(entries) - 1; i >= 0; i-- {
-		block := fmt.Sprintf("[%s] %s", entries[i].label, entries[i].content)
-		if total+len(block) > maxVerifyTranscriptBytes {
-			// Include a final truncated fragment of this block so the budget is used
-			// fully and the cap is a hard ceiling (never exceeded).
-			if remaining := maxVerifyTranscriptBytes - total; remaining > 0 {
-				kept = append([]string{block[:remaining]}, kept...)
-			}
-			break
+	return strings.Join(blocks, "\n")
+}
+
+// excerptShare returns the most bytes one result may take for all of them to fit the budget:
+// what short results leave unused goes to the long ones.
+func excerptShare(sizes []int, budget int) int {
+	sizes = slices.Sorted(slices.Values(sizes))
+	for i, n := range sizes {
+		if left := len(sizes) - i; n*left > budget {
+			return budget / left
 		}
-		kept = append([]string{block}, kept...)
-		total += len(block) + 1 // +1 for the join newline
+		budget -= n
 	}
-	return redact.Secrets(strings.Join(kept, "\n"))
+	if len(sizes) == 0 {
+		return 0
+	}
+	return sizes[len(sizes)-1]
+}
+
+// cutMiddle shortens s to at most n bytes, keeping its start and its end: a listing leads with
+// what matters, a log ends with it.
+func cutMiddle(s string, n int) string {
+	keep := n - len(excerptCut)
+	if keep <= 0 {
+		return strings.ToValidUTF8(s[:max(n, 0)], "")
+	}
+	return strings.ToValidUTF8(s[:keep-keep/2], "") + excerptCut + strings.ToValidUTF8(s[len(s)-keep/2:], "")
 }
