@@ -73,7 +73,8 @@ package's `// Package …` doc comment for its contract before changing it.
   `internal/{metrics,logs/{loki,victorialogs,elasticsearch},network,gcplog}`.
 - **Knowledge.** `internal/okf` (OKF markdown serialisation) · `internal/catalog` (load and
   search) · `internal/embed` · `internal/kbvalidate` · `internal/kbimport` · `internal/kbmcp`
-  · `internal/curator` (file-time learning gate) · `internal/curate` (backlog grooming) ·
+  · `internal/curator` (file-time learning gate) · `internal/samecause` (does a finding's cause match a
+  known record) · `internal/curate` (backlog grooming) ·
   `internal/threatcheck` (deterministic injection screen on an entry's text) ·
   `internal/forge/{github,gitlab}` · `internal/outcome` (append-only JSONL ledger).
 - **Delivery & chat.** `internal/notify` (Slack, Matrix, `webhook/`, `templated/`) ·
