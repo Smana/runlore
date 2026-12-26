@@ -74,11 +74,8 @@ func (d Dedup) Run(ctx context.Context) error {
 		}
 	}
 	for dup, canon := range canonicalOf {
-		if err := d.Forge.Comment(ctx, dup, fmt.Sprintf("Duplicate of #%d — closed by RunLore curate. Reopen if these are genuinely distinct.", canon)); err != nil {
-			d.Log.Warn("dedup: comment failed", "pr", dup, "err", err)
-			continue
-		}
-		if err := d.Forge.Close(ctx, dup); err != nil {
+		comment := fmt.Sprintf("Duplicate of #%d — closed by RunLore curate. Reopen if these are genuinely distinct.", canon)
+		if err := closeAsRunLore(ctx, d.Forge, dup, comment); err != nil {
 			d.Log.Warn("dedup: close failed", "pr", dup, "err", err)
 			continue
 		}

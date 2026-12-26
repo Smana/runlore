@@ -120,15 +120,14 @@ type Lifecycle struct {
 	Log        *slog.Logger
 }
 
-// Run closes stale, unprotected artifacts with a comment. Entry-edit
+// Run closes stale, unprotected artifacts with a comment. It first removes autoClosedLabel
+// from any open PR, which someone reopened: its next close may be a human's. That happens
+// even with the sweep disabled, since Dedup and Suppress close PRs too. Entry-edit
 // proposals (isEntryEditProposal) are exempt — see isAutoCloseExempt's doc
 // comment for why. Operator notes are NOT exempt here, unlike from Dedup:
 // an untouched note past StaleAfter is closed too, with its own comment
 // (staleOperatorNoteComment) that says so plainly and invites reopening.
 func (l Lifecycle) Run(ctx context.Context) error {
-	if l.StaleAfter <= 0 {
-		return nil
-	}
 	now := time.Now
 	if l.Now != nil {
 		now = l.Now
@@ -138,6 +137,15 @@ func (l Lifecycle) Run(ctx context.Context) error {
 		return err
 	}
 	for _, pr := range prs {
+		if slices.Contains(pr.Labels, autoClosedLabel) {
+			if err := l.Forge.ReplaceLabel(ctx, pr.Number, autoClosedLabel, ""); err != nil {
+				l.Log.Warn("reopened PR: removing the auto-closed label failed", "pr", pr.Number, "err", err)
+			}
+			continue // not closed in the run that finds it reopened
+		}
+		if l.StaleAfter <= 0 {
+			continue
+		}
 		if isEntryEditProposal(pr.Labels) {
 			continue // only a human may close one of these — see entryEditLabels
 		}
@@ -148,13 +156,7 @@ func (l Lifecycle) Run(ctx context.Context) error {
 		if isOperatorNote(pr.Labels) {
 			comment = staleOperatorNoteComment
 		}
-		// Comment first; if the back-ref comment fails, do NOT close (preserve the
-		// "why" for whoever reopens it) — mirrors Dedup.
-		if err := l.Forge.Comment(ctx, pr.Number, comment); err != nil {
-			l.Log.Warn("stale: comment failed; not closing", "pr", pr.Number, "err", err)
-			continue
-		}
-		if err := l.Forge.Close(ctx, pr.Number); err != nil {
+		if err := closeAsRunLore(ctx, l.Forge, pr.Number, comment); err != nil {
 			l.Log.Warn("stale close failed", "pr", pr.Number, "err", err)
 			continue
 		}
