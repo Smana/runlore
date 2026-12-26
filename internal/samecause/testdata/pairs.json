@@ -1,0 +1,1026 @@
+[
+ {
+  "a": {
+   "pr": 178,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "karpenter/karpenter",
+   "cause": "A Karpenter-managed spot instance in nodepool 'default' was terminated by AWS at 14:03:16Z (BidEvictedEvent / Server.SpotInstanceTermination). The source-controller pod was running on that node with a ReadWriteOnce gp3 EBS-backed PVC (volumeHandle vol-<id>, PV pvc-e4485222-724e-4456-8d08-81e8855476ad). After the node was drained and the pod evicted (ExceededGracePeriod at 14:05:31Z), the new source-controller pod source-controller-c6b548467-6qk5w was rescheduled to ip-<node> at 14:07:07Z but cannot start because the EBS volume is still exclusively attached to the terminated node — FailedAtt"
+  },
+  "b": {
+   "pr": 207,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "flux-system/flux-notifications",
+   "cause": "EKS managed-nodegroup rotation (CompleteLifecycleAction by EKS at 2026-12-02T09:08:48Z) terminated node i-<id>, which was hosting the source-controller pod. Its RWO EBS PVC (pvc-f3f5ff94-fb89-4271-9ec2-4a909ff99422) remained attached to the terminating pod (source-controller-6bdbbd975-hvxqg) on the dead node, causing a ~1min window (09:09:34→09:10:33) where the source-controller could not start and serve artifacts. The flux-notifications Kustomization — whose sourceRef is ExternalArtifact/flux-artifact served by source-controller — reported ArtifactFailed ('Source is not ready, artifact not fo"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 179,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "crossplane-system/crossplane",
+   "cause": "A Karpenter spot node was terminated (Server.SpotInstanceTermination) in the 'default' nodepool, evicting the source-controller pod. Its RWO EBS PVC (pvc-e4485222-724e-4456-8d08-81e8855476ad / vol-<id>, gp3 5Gi) was exclusively attached to the terminating node, so when the pod rescheduled to ip-<node> at 14:07:07Z it hit 'FailedAttachVolume: Volume is already exclusively attached to one node, waiting on detach'. The source-controller pod stayed ContainerCreating/Pending for ~6 minutes (14:07:07Z→14:13:12Z), during which the source-controller.flux-system.svc.cluster.local Service (clusterIP "
+  },
+  "b": {
+   "pr": 209,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "flux-system/apps",
+   "cause": "EKS managed-nodegroup node rotation (CompleteLifecycleAction by EKS → TerminateInstances by AutoScaling at 09:12:37-38 on nodegroup eks-main-e37b667ecb5802eaaa7cd81dd3) evicted the source-controller pod (source-controller-6bdbbd975-hvxqg killed at 09:09:34Z, 'Stopping container manager'). Its RWO EBS PVC pvc-f3f5ff94-fb89-4271-9ec2-4a909ff99422 was stuck: first with a Multi-Attach error ('Volume is already used by pod source-controller-6bdbbd975-hvxqg' at 09:09:34Z), then the replacement node ip-<node> did not have the EBS CSI driver registered ('CSINode does not contain driver ebs.csi.aw"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 180,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "flux-system/agent-platform",
+   "cause": "Karpenter spot node terminations (cloud_resource_health: nodepool default terminated=1 with spot-term-reasons=[Server.SpotInstanceTermination], nodepool io terminated=1) at ~14:02-14:05Z evicted the source-controller pod (source-controller-c6b548467-nrcld, force-killed via ExceededGracePeriod at 14:05:31Z). Its replacement pod (source-controller-c6b548467-6qk5w) could not start for ~6 minutes because its RWO EBS PVC (pvc-e4485222-724e-4456-8d08-81e8855476ad) was stuck in a Multi-Attach state — kube_events at 14:07:07Z: 'Waiting for detach for volume pvc-e4485222... Volume is already exclusivel"
+  },
+  "b": {
+   "pr": 202,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "agent-system/agent-factory",
+   "cause": "A Karpenter spot instance in the 'default' nodepool was reclaimed (Server.SpotInstanceTermination), evicting the source-controller pod (h5zfz) from its node at 09:45:24Z. The source-controller's chart-artifact EBS volume (PVC flux-system/source-controller, pvc-e33564c4, RWO gp3) could not detach from the terminating node, so the replacement pod (2psqx, scheduled 09:47:08Z) was stuck in FailedAttachVolume ('Volume is already exclusively attached to one node, waiting on detach') for ~6 minutes until 09:53:13Z. During this window source-controller was unavailable and its HTTP artifact endpoint wa"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 181,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "flux-system/agent-runtime",
+   "cause": "A Karpenter/EKS node rotation evicted the source-controller pod (source-controller-c6b548467-6qk5w) from its node. Its RWO EBS PVC (pvc-e4485222-724e-4456-8d08-81e8855476ad) was stuck in Multi-Attach — 'Volume is already exclusively attached to one node, waiting on detach before it can be attached to another node' (FailedAttachVolume at 14:07:07Z) — causing ~6 min of source-controller downtime (14:07→14:13). With source-controller unavailable, kustomize-controller could not download the OCIRepository artifact from the source-controller service (ClusterIP <ip>:80), resulting in ArtifactFailed f"
+  },
+  "b": {
+   "pr": 210,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "flux-system/tooling",
+   "cause": "Node rotation/termination at ~09:05Z evicted Flux controller pods including source-controller (pod source-controller-6bdbbd975-nbqdj). The source-controller's RWO EBS PVC (pvc-f3f5ff94-fb89-4271-9ec2-4a909ff99422 / PV vol-<id>) has nodeAffinity to zone eu-west-3c and is ReadWriteOnce, so when the old pod (source-controller-6bdbbd975-hvxqg) on the terminated node still held the volume, the new pod hit a Multi-Attach error: 'Waiting for detach for volume pvc-f3f5ff94... Volume is already used by pod(s) source-controller-6bdbbd975-hvxqg' (09:09:34Z). This blocked artifact serving for ~9 minutes u"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 201,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "security/cert-manager",
+   "cause": "A Karpenter spot node was terminated (Server.SpotInstanceTermination), forcing the source-controller pod (flux-system/source-controller-c6b548467-2psqx) to reschedule to a new node. The source-controller uses a ReadWriteOnce PVC (pvc-e33564c4-dd5b-4c65-be51-0e3a3bbc5b13) for chart artifact storage, which can only be attached to one node at a time. The previous pod (h5zfz) did not terminate cleanly (ExceededGracePeriod at 09:45:39Z), so the PVC remained attached to the dying node. The new pod, scheduled at 09:47:08Z, hit FailedAttachVolume: 'Volume is already exclusively attached to one node, w"
+  },
+  "b": {
+   "pr": 209,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "flux-system/apps",
+   "cause": "EKS managed-nodegroup node rotation (CompleteLifecycleAction by EKS → TerminateInstances by AutoScaling at 09:12:37-38 on nodegroup eks-main-e37b667ecb5802eaaa7cd81dd3) evicted the source-controller pod (source-controller-6bdbbd975-hvxqg killed at 09:09:34Z, 'Stopping container manager'). Its RWO EBS PVC pvc-f3f5ff94-fb89-4271-9ec2-4a909ff99422 was stuck: first with a Multi-Attach error ('Volume is already used by pod source-controller-6bdbbd975-hvxqg' at 09:09:34Z), then the replacement node ip-<node> did not have the EBS CSI driver registered ('CSINode does not contain driver ebs.csi.aw"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 202,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "agent-system/agent-factory",
+   "cause": "A Karpenter spot instance in the 'default' nodepool was reclaimed (Server.SpotInstanceTermination), evicting the source-controller pod (h5zfz) from its node at 09:45:24Z. The source-controller's chart-artifact EBS volume (PVC flux-system/source-controller, pvc-e33564c4, RWO gp3) could not detach from the terminating node, so the replacement pod (2psqx, scheduled 09:47:08Z) was stuck in FailedAttachVolume ('Volume is already exclusively attached to one node, waiting on detach') for ~6 minutes until 09:53:13Z. During this window source-controller was unavailable and its HTTP artifact endpoint wa"
+  },
+  "b": {
+   "pr": 211,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "tooling/harbor",
+   "cause": "The source-controller pod (source-controller-6bdbbd975-rdn5d) is stuck Pending in flux-system because its EBS-backed PVC (pvc-f3f5ff94-fb89-4271-9ec2-4a909ff99422) cannot be attached to the new node ip-<node>. This is a two-phase race triggered by an ASG node replacement (old node i-<id> terminated at 16:50:54): first the old pod source-controller-6bdbbd975-gk29g still held the volume (16:49:53 FailedAttachVolume: 'Volume is already used by pod'), then after detach the new node had not yet registered the EBS CSI driver (16:52:18 FailedAttachVolume x9: 'CSINode ip-<node> does not cont"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 207,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "flux-system/flux-notifications",
+   "cause": "EKS managed-nodegroup rotation (CompleteLifecycleAction by EKS at 2026-12-02T09:08:48Z) terminated node i-<id>, which was hosting the source-controller pod. Its RWO EBS PVC (pvc-f3f5ff94-fb89-4271-9ec2-4a909ff99422) remained attached to the terminating pod (source-controller-6bdbbd975-hvxqg) on the dead node, causing a ~1min window (09:09:34→09:10:33) where the source-controller could not start and serve artifacts. The flux-notifications Kustomization — whose sourceRef is ExternalArtifact/flux-artifact served by source-controller — reported ArtifactFailed ('Source is not ready, artifact not fo"
+  },
+  "b": {
+   "pr": 211,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "tooling/harbor",
+   "cause": "The source-controller pod (source-controller-6bdbbd975-rdn5d) is stuck Pending in flux-system because its EBS-backed PVC (pvc-f3f5ff94-fb89-4271-9ec2-4a909ff99422) cannot be attached to the new node ip-<node>. This is a two-phase race triggered by an ASG node replacement (old node i-<id> terminated at 16:50:54): first the old pod source-controller-6bdbbd975-gk29g still held the volume (16:49:53 FailedAttachVolume: 'Volume is already used by pod'), then after detach the new node had not yet registered the EBS CSI driver (16:52:18 FailedAttachVolume x9: 'CSINode ip-<node> does not cont"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 179,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "crossplane-system/crossplane",
+   "cause": "A Karpenter spot node was terminated (Server.SpotInstanceTermination) in the 'default' nodepool, evicting the source-controller pod. Its RWO EBS PVC (pvc-e4485222-724e-4456-8d08-81e8855476ad / vol-<id>, gp3 5Gi) was exclusively attached to the terminating node, so when the pod rescheduled to ip-<node> at 14:07:07Z it hit 'FailedAttachVolume: Volume is already exclusively attached to one node, waiting on detach'. The source-controller pod stayed ContainerCreating/Pending for ~6 minutes (14:07:07Z→14:13:12Z), during which the source-controller.flux-system.svc.cluster.local Service (clusterIP "
+  },
+  "b": {
+   "pr": 180,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "flux-system/agent-platform",
+   "cause": "Karpenter spot node terminations (cloud_resource_health: nodepool default terminated=1 with spot-term-reasons=[Server.SpotInstanceTermination], nodepool io terminated=1) at ~14:02-14:05Z evicted the source-controller pod (source-controller-c6b548467-nrcld, force-killed via ExceededGracePeriod at 14:05:31Z). Its replacement pod (source-controller-c6b548467-6qk5w) could not start for ~6 minutes because its RWO EBS PVC (pvc-e4485222-724e-4456-8d08-81e8855476ad) was stuck in a Multi-Attach state — kube_events at 14:07:07Z: 'Waiting for detach for volume pvc-e4485222... Volume is already exclusivel"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 202,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "agent-system/agent-factory",
+   "cause": "A Karpenter spot instance in the 'default' nodepool was reclaimed (Server.SpotInstanceTermination), evicting the source-controller pod (h5zfz) from its node at 09:45:24Z. The source-controller's chart-artifact EBS volume (PVC flux-system/source-controller, pvc-e33564c4, RWO gp3) could not detach from the terminating node, so the replacement pod (2psqx, scheduled 09:47:08Z) was stuck in FailedAttachVolume ('Volume is already exclusively attached to one node, waiting on detach') for ~6 minutes until 09:53:13Z. During this window source-controller was unavailable and its HTTP artifact endpoint wa"
+  },
+  "b": {
+   "pr": 210,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "flux-system/tooling",
+   "cause": "Node rotation/termination at ~09:05Z evicted Flux controller pods including source-controller (pod source-controller-6bdbbd975-nbqdj). The source-controller's RWO EBS PVC (pvc-f3f5ff94-fb89-4271-9ec2-4a909ff99422 / PV vol-<id>) has nodeAffinity to zone eu-west-3c and is ReadWriteOnce, so when the old pod (source-controller-6bdbbd975-hvxqg) on the terminated node still held the volume, the new pod hit a Multi-Attach error: 'Waiting for detach for volume pvc-f3f5ff94... Volume is already used by pod(s) source-controller-6bdbbd975-hvxqg' (09:09:34Z). This blocked artifact serving for ~9 minutes u"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 173,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/llm-gateway",
+   "cause": "Karpenter spot-instance termination (nodepool 'default': terminated=1, spot-term-reasons=[Server.SpotInstanceTermination]; nodepool 'agents-gvisor': terminated=2) evicted the single replica of Deployment/security/external-secrets-webhook (spec.replicas=1, no PodDisruptionBudget). With no webhook pods running, Service/security/external-secrets-webhook had no endpoints, so the 'validate.externalsecret.external-secrets.io' ValidatingWebhookConfiguration rejected all ExternalSecret create/update operations — including the dry-run Flux performs when reconciling Kustomization/flux-system/llm-gateway"
+  },
+  "b": {
+   "pr": 199,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/merge-gate-secrets",
+   "cause": "The external-secrets-webhook Deployment (security/external-secrets-webhook) runs a single replica (replicas=1) with no pod anti-affinity or topology spread constraints. When Karpenter terminated spot node ip-<node> at ~08:28:42Z (node went NotReady at 08:29:52Z, Karpenter reports terminated=1 in both default and agents-gvisor nodepools), the webhook pod external-secrets-webhook-6b467fd6cd-v6h5p was force-evicted. The replacement pod external-secrets-webhook-6b467fd6cd-fbg9t was scheduled onto ip-<node> but could not get a pod IP because that node had exhausted its Cilium per-node IPAM "
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 175,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/observability",
+   "cause": "The external-secrets-webhook Deployment (security/external-secrets-webhook) runs with replicas: 1. During Karpenter spot node termination (cloud_resource_health: terminated=2, spot-term-reasons=[Server.SpotInstanceTermination]), the single webhook pod was evicted, leaving the external-secrets-webhook Service with zero endpoints. The validating webhook 'validate.externalsecret.external-secrets.io' has failurePolicy: Fail (the external-secrets Helm default), so any ExternalSecret server-side dry-run during the endpoint gap returns InternalError instead of degrading gracefully. This blocked Flux "
+  },
+  "b": {
+   "pr": 189,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/flux-operator",
+   "cause": "AWS Spot Instance termination wave (Server.SpotInstanceTermination) evicted Karpenter nodepool 'default' spot nodes starting ~16:18, taking down the external-secrets-webhook pod (Deployment/security/external-secrets-webhook) and leaving Service/security/external-secrets-webhook with no endpoints. With the validating webhook unavailable, Flux kustomize-controller's server-side dry-run of ExternalSecret/flux-system/flux-ui-oidc was rejected with 'failed calling webhook validate.externalsecret.external-secrets.io: no endpoints available for service external-secrets-webhook', causing Kustomization"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 189,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/flux-operator",
+   "cause": "AWS Spot Instance termination wave (Server.SpotInstanceTermination) evicted Karpenter nodepool 'default' spot nodes starting ~16:18, taking down the external-secrets-webhook pod (Deployment/security/external-secrets-webhook) and leaving Service/security/external-secrets-webhook with no endpoints. With the validating webhook unavailable, Flux kustomize-controller's server-side dry-run of ExternalSecret/flux-system/flux-ui-oidc was rejected with 'failed calling webhook validate.externalsecret.external-secrets.io: no endpoints available for service external-secrets-webhook', causing Kustomization"
+  },
+  "b": {
+   "pr": 240,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/flux-notifications",
+   "cause": "Karpenter spot node terminations (2 spot instances terminated in the 'default' nodepool per cloud_resource_health) evicted the external-secrets-webhook pod (original pod external-secrets-webhook-65b58cdd57-6jx8j on instance <ip>). Because Deployment/security/external-secrets-webhook is configured with replicas: 1, the eviction left Service/external-secrets-webhook with zero backing endpoints. The ExternalSecret/flux-system/flux-slack-app dry-run validation at 08:03:02Z failed with 'no endpoints available for service external-secrets-webhook', causing Kustomization/flux-system/flux-notification"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 190,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The external-secrets-webhook Deployment (security/external-secrets-webhook) runs with replicas: 1 (single replica, no HA). During a period of widespread Karpenter spot instance terminations (at least 3 nodes terminated in the 'default' nodepool, 1 in 'agents-gvisor'), the node hosting the webhook pod ip-<node> went NotReady at ~16:22. The webhook pod q68qn was stuck on the terminating node for ~70 minutes before being force-evicted at 17:31:59. With only 1 replica and no healthy endpoints, the webhook Service 'external-secrets-webhook' returned 'no endpoints available', causing the Kustomiz"
+  },
+  "b": {
+   "pr": 193,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/security-openbao",
+   "cause": "The Deployment security/external-secrets-webhook runs with replicas: 1 on Karpenter spot nodes, so when the spot node hosting pod d5lv5 (node ip-<node>, which went NotReady at 20:52:30Z) was reclaimed, the pod was Evicted with 'Forceful Termination' at 20:50:25Z. With no other replicas, the external-secrets-webhook Service had zero endpoints. When Kustomization/security-openbao tried to reconcile at 20:50:38Z and applied ClusterSecretStore/clustersecretstore, the validating webhook 'validate.clustersecretstore.external-secrets.io' call failed with 'no endpoints available for service external"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 192,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/envoy-gateway",
+   "cause": "Karpenter spot node ip-<node> was terminated (BidEvictedEvent at 20:52:26Z, Karpenter nodepool default shows terminated=1), causing the kubelet to forcefully evict the external-secrets-webhook pod external-secrets-webhook-6b467fd6cd-d5lv5 at 20:50:25Z ('Evicted pod: Forceful Termination' + 'Killing: Stopping container webhook'). The replacement pod 6tkj7 was scheduled at 20:50:25Z on new node ip-<node> but did not become ready until 20:51:46Z (webhook server started at 20:51:07Z). During the ~42-second gap with zero ready webhook pods, Flux's Kustomization env"
+  },
+  "b": {
+   "pr": 199,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/merge-gate-secrets",
+   "cause": "The external-secrets-webhook Deployment (security/external-secrets-webhook) runs a single replica (replicas=1) with no pod anti-affinity or topology spread constraints. When Karpenter terminated spot node ip-<node> at ~08:28:42Z (node went NotReady at 08:29:52Z, Karpenter reports terminated=1 in both default and agents-gvisor nodepools), the webhook pod external-secrets-webhook-6b467fd6cd-v6h5p was force-evicted. The replacement pod external-secrets-webhook-6b467fd6cd-fbg9t was scheduled onto ip-<node> but could not get a pod IP because that node had exhausted its Cilium per-node IPAM "
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 173,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/llm-gateway",
+   "cause": "Karpenter spot-instance termination (nodepool 'default': terminated=1, spot-term-reasons=[Server.SpotInstanceTermination]; nodepool 'agents-gvisor': terminated=2) evicted the single replica of Deployment/security/external-secrets-webhook (spec.replicas=1, no PodDisruptionBudget). With no webhook pods running, Service/security/external-secrets-webhook had no endpoints, so the 'validate.externalsecret.external-secrets.io' ValidatingWebhookConfiguration rejected all ExternalSecret create/update operations — including the dry-run Flux performs when reconciling Kustomization/flux-system/llm-gateway"
+  },
+  "b": {
+   "pr": 240,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/flux-notifications",
+   "cause": "Karpenter spot node terminations (2 spot instances terminated in the 'default' nodepool per cloud_resource_health) evicted the external-secrets-webhook pod (original pod external-secrets-webhook-65b58cdd57-6jx8j on instance <ip>). Because Deployment/security/external-secrets-webhook is configured with replicas: 1, the eviction left Service/external-secrets-webhook with zero backing endpoints. The ExternalSecret/flux-system/flux-slack-app dry-run validation at 08:03:02Z failed with 'no endpoints available for service external-secrets-webhook', causing Kustomization/flux-system/flux-notification"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 175,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/observability",
+   "cause": "The external-secrets-webhook Deployment (security/external-secrets-webhook) runs with replicas: 1. During Karpenter spot node termination (cloud_resource_health: terminated=2, spot-term-reasons=[Server.SpotInstanceTermination]), the single webhook pod was evicted, leaving the external-secrets-webhook Service with zero endpoints. The validating webhook 'validate.externalsecret.external-secrets.io' has failurePolicy: Fail (the external-secrets Helm default), so any ExternalSecret server-side dry-run during the endpoint gap returns InternalError instead of degrading gracefully. This blocked Flux "
+  },
+  "b": {
+   "pr": 193,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/security-openbao",
+   "cause": "The Deployment security/external-secrets-webhook runs with replicas: 1 on Karpenter spot nodes, so when the spot node hosting pod d5lv5 (node ip-<node>, which went NotReady at 20:52:30Z) was reclaimed, the pod was Evicted with 'Forceful Termination' at 20:50:25Z. With no other replicas, the external-secrets-webhook Service had zero endpoints. When Kustomization/security-openbao tried to reconcile at 20:50:38Z and applied ClusterSecretStore/clustersecretstore, the validating webhook 'validate.clustersecretstore.external-secrets.io' call failed with 'no endpoints available for service external"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 190,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The external-secrets-webhook Deployment (security/external-secrets-webhook) runs with replicas: 1 (single replica, no HA). During a period of widespread Karpenter spot instance terminations (at least 3 nodes terminated in the 'default' nodepool, 1 in 'agents-gvisor'), the node hosting the webhook pod ip-<node> went NotReady at ~16:22. The webhook pod q68qn was stuck on the terminating node for ~70 minutes before being force-evicted at 17:31:59. With only 1 replica and no healthy endpoints, the webhook Service 'external-secrets-webhook' returned 'no endpoints available', causing the Kustomiz"
+  },
+  "b": {
+   "pr": 240,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/flux-notifications",
+   "cause": "Karpenter spot node terminations (2 spot instances terminated in the 'default' nodepool per cloud_resource_health) evicted the external-secrets-webhook pod (original pod external-secrets-webhook-65b58cdd57-6jx8j on instance <ip>). Because Deployment/security/external-secrets-webhook is configured with replicas: 1, the eviction left Service/external-secrets-webhook with zero backing endpoints. The ExternalSecret/flux-system/flux-slack-app dry-run validation at 08:03:02Z failed with 'no endpoints available for service external-secrets-webhook', causing Kustomization/flux-system/flux-notification"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 200,
+   "resource": "security/cert-manager-webhook",
+   "alert_resource": "infrastructure/cloudnative-pg-barman-plugin",
+   "cause": "The cert-manager-webhook Deployment in namespace security runs with replicas=1 (single replica) and has no PodDisruptionBudget. When Karpenter's default nodepool lost 2 spot instances to Server.SpotInstanceTermination (BidEvictedEvent at 09:43:24Z), the node hosting the sole cert-manager-webhook pod was terminated. With no other replica to serve the webhook, the service cert-manager-webhook.security.svc had no endpoints. The Flux kustomize-controller's server-side dry-run of Certificate/infrastructure/barman-cloud-client was rejected by the admission webhook at 09:41:22Z: 'no endpoints availab"
+  },
+  "b": {
+   "pr": 204,
+   "resource": "security/cert-manager-webhook",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The Deployment security/cert-manager-webhook runs as a single replica (replicas=1) with no PodDisruptionBudget. During a Karpenter spot node termination storm at ~18:48Z (agents-gvisor: 4/5 spot terminated, default: 2/7 terminated with spot-term-reasons=[Server.SpotInstanceTermination], node count dropped 10→7), the webhook pod (cert-manager-webhook-57f565cf59-xft5x) was evicted and went NotReady at 18:47Z. With zero webhook endpoints, the cert-manager validating webhook returned 'no endpoints available for service cert-manager-webhook', causing Kustomization/zitadel's dry-run of Certificate/s"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 200,
+   "resource": "security/cert-manager-webhook",
+   "alert_resource": "infrastructure/cloudnative-pg-barman-plugin",
+   "cause": "The cert-manager-webhook Deployment in namespace security runs with replicas=1 (single replica) and has no PodDisruptionBudget. When Karpenter's default nodepool lost 2 spot instances to Server.SpotInstanceTermination (BidEvictedEvent at 09:43:24Z), the node hosting the sole cert-manager-webhook pod was terminated. With no other replica to serve the webhook, the service cert-manager-webhook.security.svc had no endpoints. The Flux kustomize-controller's server-side dry-run of Certificate/infrastructure/barman-cloud-client was rejected by the admission webhook at 09:41:22Z: 'no endpoints availab"
+  },
+  "b": {
+   "pr": 235,
+   "resource": "security/cert-manager-webhook",
+   "alert_resource": "flux-system/room-broker",
+   "cause": "The cert-manager-webhook Deployment (security/cert-manager-webhook) runs with spec.replicas=1 and no PodDisruptionBudget, so when its pod cert-manager-webhook-57f565cf59-qx2f6 was Evicted at 2026-12-20T14:13:37Z (reason: 'Evicted pod: Underutilized' — a node consolidation/rotation decision consistent with Karpenter node churn of default terminated=3 / agents-gvisor terminated=3), the cert-manager-webhook Service immediately had zero endpoints. When Flux's kustomize-controller reconciled Kustomization flux-system/room-broker at 14:15:52Z, the server-side dry-run of Certificate/agent-system/room"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 204,
+   "resource": "security/cert-manager-webhook",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The Deployment security/cert-manager-webhook runs as a single replica (replicas=1) with no PodDisruptionBudget. During a Karpenter spot node termination storm at ~18:48Z (agents-gvisor: 4/5 spot terminated, default: 2/7 terminated with spot-term-reasons=[Server.SpotInstanceTermination], node count dropped 10→7), the webhook pod (cert-manager-webhook-57f565cf59-xft5x) was evicted and went NotReady at 18:47Z. With zero webhook endpoints, the cert-manager validating webhook returned 'no endpoints available for service cert-manager-webhook', causing Kustomization/zitadel's dry-run of Certificate/s"
+  },
+  "b": {
+   "pr": 235,
+   "resource": "security/cert-manager-webhook",
+   "alert_resource": "flux-system/room-broker",
+   "cause": "The cert-manager-webhook Deployment (security/cert-manager-webhook) runs with spec.replicas=1 and no PodDisruptionBudget, so when its pod cert-manager-webhook-57f565cf59-qx2f6 was Evicted at 2026-12-20T14:13:37Z (reason: 'Evicted pod: Underutilized' — a node consolidation/rotation decision consistent with Karpenter node churn of default terminated=3 / agents-gvisor terminated=3), the cert-manager-webhook Service immediately had zero endpoints. When Flux's kustomize-controller reconciled Kustomization flux-system/room-broker at 14:15:52Z, the server-side dry-run of Certificate/agent-system/room"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 229,
+   "resource": "security/kyverno-admission-controller",
+   "alert_resource": "llm/vllm-semantic-router",
+   "cause": "GKE replaced node gke-gcp-0-static-9008958c-d5nf (~18:18-18:19), which was hosting the Kyverno admission-controller pods (kyverno-admission-controller-5cccc5cd44-2884r, -pf7xb). During the ~5 minute window before the replacement pods (2lhhg, 66t6w) on node gke-gcp-0-static-9008958c-h52g became Ready, the kyverno-svc service had no endpoints, so the validating webhook vpol.validate.kyverno.svc-fail-64224f84 rejected ALL pod creation calls with 'no endpoints available for service kyverno-svc'. This blocked the HelmRelease/vllm-semantic-router dry-run (which the helm-controller uses to determine "
+  },
+  "b": {
+   "pr": 230,
+   "resource": "security/kyverno-admission-controller",
+   "alert_resource": "flux-system/agent-policies",
+   "cause": "GKE replaced node gke-gcp-0-static-9008958c-d5nf at ~18:18-18:19Z (node went NotReady at 18:18:00Z, then a NEW node with the same name was created at 18:19:19Z per Cloud Audit Logs: io.k8s.core.v1.nodes.create by system:node, kube-proxy pod deleted-then-recreated). Both Kyverno admission-controller replicas (pods 2884r and pf7xb) were co-located on this single node because the Deployment's podAntiAffinity is only preferredDuringSchedulingIgnoredDuringExecution with weight 1 (soft), NOT requiredDuringScheduling (hard). When the node was replaced, both pods were lost simultaneously, leaving the "
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 229,
+   "resource": "security/kyverno-admission-controller",
+   "alert_resource": "llm/vllm-semantic-router",
+   "cause": "GKE replaced node gke-gcp-0-static-9008958c-d5nf (~18:18-18:19), which was hosting the Kyverno admission-controller pods (kyverno-admission-controller-5cccc5cd44-2884r, -pf7xb). During the ~5 minute window before the replacement pods (2lhhg, 66t6w) on node gke-gcp-0-static-9008958c-h52g became Ready, the kyverno-svc service had no endpoints, so the validating webhook vpol.validate.kyverno.svc-fail-64224f84 rejected ALL pod creation calls with 'no endpoints available for service kyverno-svc'. This blocked the HelmRelease/vllm-semantic-router dry-run (which the helm-controller uses to determine "
+  },
+  "b": {
+   "pr": 231,
+   "resource": "security/kyverno-admission-controller",
+   "alert_resource": "flux-system/apps",
+   "cause": "GKE node gke-gcp-0-static-9008958c-d5nf was replaced at ~18:18Z (node Ready condition went false at 18:18:00Z; new node created via io.k8s.core.v1.nodes.create at 18:19:19Z, new CSINode/CiliumNode/kube-proxy created at 18:19:19-49Z, disks attached at 18:19:53-18:20:01Z). Both kyverno-admission-controller replicas (pods 2884r and pf7xb) were co-located on this node (host_ip=<ip>) and terminated simultaneously at 18:17:51Z ('stopping registered resources sync' / 'terminated' in logs). New replacement pods (2lhhg, 66t6w) on node gke-gcp-0-static-9008958c-h52g did not become Ready until 18:20:00Z."
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 230,
+   "resource": "security/kyverno-admission-controller",
+   "alert_resource": "flux-system/agent-policies",
+   "cause": "GKE replaced node gke-gcp-0-static-9008958c-d5nf at ~18:18-18:19Z (node went NotReady at 18:18:00Z, then a NEW node with the same name was created at 18:19:19Z per Cloud Audit Logs: io.k8s.core.v1.nodes.create by system:node, kube-proxy pod deleted-then-recreated). Both Kyverno admission-controller replicas (pods 2884r and pf7xb) were co-located on this single node because the Deployment's podAntiAffinity is only preferredDuringSchedulingIgnoredDuringExecution with weight 1 (soft), NOT requiredDuringScheduling (hard). When the node was replaced, both pods were lost simultaneously, leaving the "
+  },
+  "b": {
+   "pr": 231,
+   "resource": "security/kyverno-admission-controller",
+   "alert_resource": "flux-system/apps",
+   "cause": "GKE node gke-gcp-0-static-9008958c-d5nf was replaced at ~18:18Z (node Ready condition went false at 18:18:00Z; new node created via io.k8s.core.v1.nodes.create at 18:19:19Z, new CSINode/CiliumNode/kube-proxy created at 18:19:19-49Z, disks attached at 18:19:53-18:20:01Z). Both kyverno-admission-controller replicas (pods 2884r and pf7xb) were co-located on this node (host_ip=<ip>) and terminated simultaneously at 18:17:51Z ('stopping registered resources sync' / 'terminated' in logs). New replacement pods (2lhhg, 66t6w) on node gke-gcp-0-static-9008958c-h52g did not become Ready until 18:20:00Z."
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 170,
+   "resource": "observability/victoria-metrics-k8s-stack",
+   "alert_resource": "",
+   "cause": "Grafana pod victoria-metrics-k8s-stack-grafana-7c444d778c-hn24h is in CrashLoopBackOff (18 restarts, exit 1) because the background plugin installer fails to download plugin <user> — version v0.34.0 is not found in the Grafana.com catalog ([plugin.versionNotFound] 'victoriametrics-logs-datasource v0.34.0 was not returned by the Grafana.com catalog'). The plugin version is pinned in the HelmRelease's values (sourced from ConfigMap observability/vm-common-helm-values, referenced via spec.valuesFrom). When the background installer module fails, all dependent Grafana modules fail cascadingly, caus"
+  },
+  "b": {
+   "pr": 171,
+   "resource": "observability/victoria-metrics-k8s-stack-grafana",
+   "alert_resource": "observability/victoria-metrics-k8s-stack",
+   "cause": "The HelmRelease observability/victoria-metrics-k8s-stack (chart <user>) configures Grafana with GF_PLUGINS_PREINSTALL_SYNC=<user>,<user>,marcusolsson-dynamictext-panel. Version 0.34.0 of the victoriametrics-logs-datasource plugin does not exist in the Grafana.com catalog ([plugin.versionNotFound] error). Grafana's plugin.backgroundinstaller module fails on startup, which cascades to all dependent modules (provisioning, api.HTTPServer, sqlstore, etc.) failing, causing Grafana to exit with code 1 and enter CrashLoopBackOff. The Helm upgrade then fails because the Deployment is in 'Failed' status"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 169,
+   "resource": "observability/victoria-metrics-k8s-stack-grafana",
+   "alert_resource": "flux-system/observability-victoria-metrics-k8s-stack",
+   "cause": "A GitOps change to the victoria-metrics-k8s-stack HelmRelease (revision 35b0d86b synced at 2026-11-08T11:23:02Z) changed Grafana's GF_PLUGINS_PREINSTALL_SYNC config to pin <user>, a version that does not exist in the Grafana.com catalog ([plugin.versionNotFound]). Grafana 13.1.4 treats plugin preinstall failure as a fatal startup error (the plugin.backgroundinstaller module fails, cascading to all dependent modules), so the new grafana container exits with code 1 and enters CrashLoopBackOff. The old healthy pod (689d7d8b8d-b2qvd) ran version 0.33.1 successfully. The Deployment never reaches Re"
+  },
+  "b": {
+   "pr": 171,
+   "resource": "observability/victoria-metrics-k8s-stack-grafana",
+   "alert_resource": "observability/victoria-metrics-k8s-stack",
+   "cause": "The HelmRelease observability/victoria-metrics-k8s-stack (chart <user>) configures Grafana with GF_PLUGINS_PREINSTALL_SYNC=<user>,<user>,marcusolsson-dynamictext-panel. Version 0.34.0 of the victoriametrics-logs-datasource plugin does not exist in the Grafana.com catalog ([plugin.versionNotFound] error). Grafana's plugin.backgroundinstaller module fails on startup, which cascades to all dependent modules (provisioning, api.HTTPServer, sqlstore, etc.) failing, causing Grafana to exit with code 1 and enter CrashLoopBackOff. The Helm upgrade then fails because the Deployment is in 'Failed' status"
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 129,
+   "resource": "crossplane-system/crossplane-configuration-aws",
+   "alert_resource": "flux-system/crossplane-configuration",
+   "cause": "Crossplane Configuration package version mismatch: crossplane-configuration-aws was bumped to v0.6.2 (which declares a dependency on crossplane-configuration-core >=v0.6.1), but the core Configuration package smana-crossplane-configuration-core was NOT bumped and remains at v0.6.0. Crossplane cannot resolve the AWS package's dependencies, marking its package revision Healthy=False (UnhealthyPackageRevision). The Flux Kustomization crossplane-configuration health-checks this Configuration object and therefore reports HealthCheckFailed."
+  },
+  "b": {
+   "pr": 156,
+   "resource": "flux-system/crossplane-configuration-aws",
+   "alert_resource": "flux-system/crossplane-configuration",
+   "cause": "Crossplane Configuration package version skew: crossplane-configuration-aws was bumped to v0.9.2, which declares a dependency on crossplane-configuration-core >= v0.9.1, but the installed core package (smana-crossplane-configuration-core) is still at v0.7.2-pr35.0069ea6 — the version constraint cannot be satisfied, so Crossplane marks the AWS Configuration as Failed, which fails the Flux Kustomization's health check."
+  },
+  "label": "same",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 185,
+   "resource": "agent-system/agent-factory",
+   "alert_resource": "",
+   "cause": "A Git change synced via Flux Kustomization flux-system/agent-factory at revision 79d80a7270af (11:47:49Z on 2026-11-17) modified the Helm values in ConfigMap agent-system/agent-factory-helm-values (or agent-factory-helm-values-sponsored) to set image.tag to a digest-pinned value in the format <version>@sha256:<digest>. The maku-factory chart's deployment.yaml template explicitly rejects this format via a fail function at line 36:20, producing 'execution error at (maku-factory/templates/deployment.yaml:36:20): image.tag is <version>@sha256:<digest>' on every upgrade attempt. The chart version ("
+  },
+  "b": {
+   "pr": 187,
+   "resource": "agent-system/agent-factory",
+   "alert_resource": "",
+   "cause": "The agent-factory pods (ReplicaSet 6f98c995cc, image ghcr.io/smana/maku-factory:v0.53.2-pr618.9d0bdb48@sha256:8cd74cd52b0b) could not start because they were 'waiting for a servable config: apply the factory's Factory, Repository and MergePolicy resources' (×67 log entries across 9 pods) and got 'generation refused' (×45). The readiness probe returned HTTP 503 continuously (kube_events Unhealthy ×25 per pod), so the Deployment never reached Ready during any of the three 5-minute Helm install windows (14:02, 14:22, 14:42), causing all three installs to time out with 'timeout waiting for: [Deplo"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 185,
+   "resource": "agent-system/agent-factory",
+   "alert_resource": "",
+   "cause": "A Git change synced via Flux Kustomization flux-system/agent-factory at revision 79d80a7270af (11:47:49Z on 2026-11-17) modified the Helm values in ConfigMap agent-system/agent-factory-helm-values (or agent-factory-helm-values-sponsored) to set image.tag to a digest-pinned value in the format <version>@sha256:<digest>. The maku-factory chart's deployment.yaml template explicitly rejects this format via a fail function at line 36:20, producing 'execution error at (maku-factory/templates/deployment.yaml:36:20): image.tag is <version>@sha256:<digest>' on every upgrade attempt. The chart version ("
+  },
+  "b": {
+   "pr": 188,
+   "resource": "agent-system/agent-factory",
+   "alert_resource": "flux-system/agent-factory",
+   "cause": "The HelmRelease agent-system/agent-factory remains in a terminal Stalled=True (MissingRollbackTarget) state from the same failed upgrade first identified in occurrence #2. The upgrade to chart <user>+312dd4d13e15 failed with 'context canceled' at 15:00:01Z (version 2, status: failed), and the remediation rollback failed because there is no prior successful release to roll back to ('missing target release for rollback: cannot remediate failed release'). The Stalled condition (lastTransitionTime 2026-11-17T15:00:12Z) blocks the helm-controller from attempting any new reconciliation — it has not "
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 185,
+   "resource": "agent-system/agent-factory",
+   "alert_resource": "",
+   "cause": "A Git change synced via Flux Kustomization flux-system/agent-factory at revision 79d80a7270af (11:47:49Z on 2026-11-17) modified the Helm values in ConfigMap agent-system/agent-factory-helm-values (or agent-factory-helm-values-sponsored) to set image.tag to a digest-pinned value in the format <version>@sha256:<digest>. The maku-factory chart's deployment.yaml template explicitly rejects this format via a fail function at line 36:20, producing 'execution error at (maku-factory/templates/deployment.yaml:36:20): image.tag is <version>@sha256:<digest>' on every upgrade attempt. The chart version ("
+  },
+  "b": {
+   "pr": 242,
+   "resource": "agent-system/agent-factory",
+   "alert_resource": "flux-system/agent-factory",
+   "cause": "The agent-factory container (image ghcr.io/smana/maku-factory:v0.66.0) crash-loops with exit code 1 on startup because its preflight check (env MAKU_PREFLIGHT=true) fails before the process can bind its health/readiness ports. Both pods (agent-factory-68ff7d796f-42jfq, -ndj4m) are in CrashLoopBackOff with 5 restarts each, last exit Error (exit 1). The only log line captured is 'maku-factory exiting' (x32 across 8 pods, 10:18:45Z→10:38:12Z). Readiness probes return HTTP 503 and liveness probes get connection-refused (port 9090 never binds before the process exits). This prevents the Deployment "
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 187,
+   "resource": "agent-system/agent-factory",
+   "alert_resource": "",
+   "cause": "The agent-factory pods (ReplicaSet 6f98c995cc, image ghcr.io/smana/maku-factory:v0.53.2-pr618.9d0bdb48@sha256:8cd74cd52b0b) could not start because they were 'waiting for a servable config: apply the factory's Factory, Repository and MergePolicy resources' (×67 log entries across 9 pods) and got 'generation refused' (×45). The readiness probe returned HTTP 503 continuously (kube_events Unhealthy ×25 per pod), so the Deployment never reached Ready during any of the three 5-minute Helm install windows (14:02, 14:22, 14:42), causing all three installs to time out with 'timeout waiting for: [Deplo"
+  },
+  "b": {
+   "pr": 242,
+   "resource": "agent-system/agent-factory",
+   "alert_resource": "flux-system/agent-factory",
+   "cause": "The agent-factory container (image ghcr.io/smana/maku-factory:v0.66.0) crash-loops with exit code 1 on startup because its preflight check (env MAKU_PREFLIGHT=true) fails before the process can bind its health/readiness ports. Both pods (agent-factory-68ff7d796f-42jfq, -ndj4m) are in CrashLoopBackOff with 5 restarts each, last exit Error (exit 1). The only log line captured is 'maku-factory exiting' (x32 across 8 pods, 10:18:45Z→10:38:12Z). Readiness probes return HTTP 503 and liveness probes get connection-refused (port 9090 never binds before the process exits). This prevents the Deployment "
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 188,
+   "resource": "agent-system/agent-factory",
+   "alert_resource": "flux-system/agent-factory",
+   "cause": "The HelmRelease agent-system/agent-factory remains in a terminal Stalled=True (MissingRollbackTarget) state from the same failed upgrade first identified in occurrence #2. The upgrade to chart <user>+312dd4d13e15 failed with 'context canceled' at 15:00:01Z (version 2, status: failed), and the remediation rollback failed because there is no prior successful release to roll back to ('missing target release for rollback: cannot remediate failed release'). The Stalled condition (lastTransitionTime 2026-11-17T15:00:12Z) blocks the helm-controller from attempting any new reconciliation — it has not "
+  },
+  "b": {
+   "pr": 242,
+   "resource": "agent-system/agent-factory",
+   "alert_resource": "flux-system/agent-factory",
+   "cause": "The agent-factory container (image ghcr.io/smana/maku-factory:v0.66.0) crash-loops with exit code 1 on startup because its preflight check (env MAKU_PREFLIGHT=true) fails before the process can bind its health/readiness ports. Both pods (agent-factory-68ff7d796f-42jfq, -ndj4m) are in CrashLoopBackOff with 5 restarts each, last exit Error (exit 1). The only log line captured is 'maku-factory exiting' (x32 across 8 pods, 10:18:45Z→10:38:12Z). Readiness probes return HTTP 503 and liveness probes get connection-refused (port 9090 never binds before the process exits). This prevents the Deployment "
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 116,
+   "resource": "tooling/harbor",
+   "alert_resource": "",
+   "cause": "Cilium per-node IPAM exhaustion on node ip-<node> (42/42 IPs used, 0 available for 2+ hours) prevents 3 Harbor Deployments (harbor-core, harbor-exporter, harbor-nginx) from obtaining pod IPs. Their pods are stuck Pending with FailedCreatePodSandBox, the Deployments never reach Ready (status InProgress), and Helm's --wait times out → HelmRelease InstallFailed. This matches the KB runbook 'HelmRelease InstallFailed: a node at Cilium ENI IPAM capacity blocks a pod' (100% confidence, verified 2026-08-02)."
+  },
+  "b": {
+   "pr": 121,
+   "resource": "tooling/harbor",
+   "alert_resource": "",
+   "cause": "The ExternalSecret 'harbor-oidc-config' cannot sync because GCP Secret Manager denies 'secretmanager.versions.access' on the 'harbor-oidc' secret. Since the ExternalSecret never creates the Kubernetes Secret 'harbor-oidc-config', the harbor HelmRelease's valuesFrom reference (key 'config-overwrite-json', targetPath 'core.configureUserSettings') cannot be resolved at chart-render time, producing the ValuesError."
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 119,
+   "resource": "tooling/headlamp-oauth2-proxy",
+   "alert_resource": "",
+   "cause": "The GCP Secret Manager secret 'headlamp-oauth2-proxy' does not exist (or the External Secrets service account lacks IAM access to it) in project <project>. The ExternalSecret tooling/headlamp-oauth2-proxy repeatedly fails with 'PermissionDenied: Permission secretmanager.versions.access denied on resource (or it may not exist)', so the Kubernetes Secret 'headlamp-oauth2-proxy' is never created. The oauth2-proxy pod then fails with CreateContainerConfigError: secret 'headlamp-oauth2-proxy' not found, the Deployment never becomes Ready, and the HelmRelease install is stuck (Ready=Unknown, Progres"
+  },
+  "b": {
+   "pr": 123,
+   "resource": "tooling/headlamp-oauth2-proxy",
+   "alert_resource": "",
+   "cause": "The headlamp-oauth2-proxy HelmRelease is terminal-failed (Stalled=True, reason=RetriesExceeded, installFailures=4) after exhausting its 3 install retries during a window when its OIDC provider (ZITADEL) was not yet running. Flux will not retry on its own. The original root cause — ZITADEL not being available — is now fixed (ZITADEL HelmRelease Ready=True/InstallSucceeded at 08:28:42Z; headlamp-oauth2-proxy pod is Running ready=1/1 and serving traffic). What remains is the terminal-failed HelmRelease that needs `flux reconcile helmrelease --reset` to clear the exhausted failure counters and per"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 136,
+   "resource": "flux-system/flux-operator",
+   "alert_resource": "",
+   "cause": "GKE node gke-gcp-0-static-17bc7341-fvm4 was deleted by GKE's container-engine-robot during a cluster maintenance/upgrade (cluster status=RECONCILING), causing the external-secrets-webhook pod running on it to be evicted. The replacement pod could not schedule due to insufficient CPU (0/3 nodes available), leaving the external-secrets-webhook Service with no endpoints for ~1.5 minutes. During this window, the Flux Kustomization flux-operator's dry-run of ExternalSecret/flux-system/flux-ui-oidc called the validating webhook and received 'no endpoints available for service external-secrets-webhoo"
+  },
+  "b": {
+   "pr": 223,
+   "resource": "flux-system/flux-operator",
+   "alert_resource": "",
+   "cause": "HelmRelease flux-system/flux-operator is Stalled (RetriesExceeded, 'Failed to upgrade after 1 attempt(s)') because the spec has NO spec.upgrade.remediation block, so upgrade remediation defaults to 0 retries. At 15:14:43Z the OCIRepository detected a new chart version (0.64.1 → 0.65.0) and triggered a HelmRelease reconciliation. The upgrade started at 15:14:44Z but was canceled 2 seconds later (15:14:46Z) when the OCIRepository re-triggered (helm-controller log: 'New reconciliation triggered, canceling health checks' trigger=OCIRepository/flux-system/flux-operator), producing 'Helm upgrade fai"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 150,
+   "resource": "agent-system/rooms-oauth2-proxy",
+   "alert_resource": "",
+   "cause": "The rooms-oauth2-proxy Deployment pod cannot start because Secret `rooms-proxy` is missing, causing a CreateContainerConfigError that blocks the Deployment from becoming Ready. Helm's --wait times out on the InProgress Deployment, so the HelmRelease install fails (InstallFailed) and is retried/uninstalled in a loop. The alert's 'SourceNotReady' label is a misnomer for this state: the HelmChart source itself is actually Ready (ChartPullSucceeded at 06:04:18), and the 'latest generation not reconciled' was a brief transient at the very first reconcile (06:04:17, cleared by 06:04:19); the real fa"
+  },
+  "b": {
+   "pr": 183,
+   "resource": "agent-system/rooms-oauth2-proxy",
+   "alert_resource": "",
+   "cause": "The rooms-oauth2-proxy pod (agent-system/rooms-oauth2-proxy-5fb699bbb5-bzdsh) crash-loops with exit 1 because oauth2-proxy cannot resolve its configured OIDC issuer `auth.cloud.ogenki.io` — CoreDNS at <ip>:53 returns NXDOMAIN ('no such host'). The pod starts, attempts OIDC discovery by fetching https://auth.cloud.ogenki.io/.well-known/openid-configuration, the DNS lookup fails, and the process exits. This CrashLoopBackOff (3 restarts, back-off 40s) prevents the Deployment from becoming Ready, so Helm's --wait (5m0s timeout) expires and the HelmRelease goes InstallFailed. The OIDC issuer URL is"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 158,
+   "resource": "observability/victoria-metrics-k8s-stack",
+   "alert_resource": "flux-system/observability-victoria-metrics-k8s-stack",
+   "cause": "HelmRelease observability/victoria-metrics-k8s-stack is in a terminal Stalled state (RetriesExceeded) after an interrupted upgrade. At 15:14:17Z, a ConfigMap change (vm-common-helm-values) triggered a new reconciliation while a Helm upgrade to chart version 0.97.0 (release revision 5) was in progress, causing 'context canceled'. The interrupted upgrade was counted as 1 failure (status.failures=1). Because the HelmRelease spec has no upgrade.remediation.retries configured (Flux defaults to 0), a single upgrade failure immediately exhausted the retry budget — status condition Stalled=True with r"
+  },
+  "b": {
+   "pr": 170,
+   "resource": "observability/victoria-metrics-k8s-stack",
+   "alert_resource": "",
+   "cause": "Grafana pod victoria-metrics-k8s-stack-grafana-7c444d778c-hn24h is in CrashLoopBackOff (18 restarts, exit 1) because the background plugin installer fails to download plugin <user> — version v0.34.0 is not found in the Grafana.com catalog ([plugin.versionNotFound] 'victoriametrics-logs-datasource v0.34.0 was not returned by the Grafana.com catalog'). The plugin version is pinned in the HelmRelease's values (sourced from ConfigMap observability/vm-common-helm-values, referenced via spec.valuesFrom). When the background installer module fails, all dependent Grafana modules fail cascadingly, caus"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 163,
+   "resource": "apps/app-wizard",
+   "alert_resource": "",
+   "cause": "The alert rule AppWizardUnavailable (in /etc/vmalert/rules-out/rules-src-0/rules.yaml) references a non-existent Deployment name due to a typo: the expression queries kube_deployment_status_replicas_available{namespace=\"apps\", deployment=\"app-wizzard\"} (double-z), while the actual Deployment is named app-wizard (single-z). Because no Deployment named app-wizzard exists, the time series is always empty, so the absent() wrapper always evaluates to 1 (true), making the alert fire permanently regardless of the real app-wizard Deployment's health. The actual app-wizard Deployment is fully healthy: "
+  },
+  "b": {
+   "pr": 220,
+   "resource": "apps/app-wizard",
+   "alert_resource": "",
+   "cause": "A Git commit (sha 197a19b200606c042e81ce3f7935fa99de94cf41b1a3732815b0de30e2d609b8, message 'chore(app-wizard): drill broken image tag for RunL...') set spec.image.tag to 'v0.99.99-does-not-exist' on the Crossplane App composite apps/app-wizard. Flux synced this through ExternalArtifact flux-system/apps-artifact → Kustomization flux-system/apps at 15:18:38Z, and Crossplane reconciled it at 15:18:49Z, producing Deployment apps/app-wizard whose pod spec requests ghcr.io/smana/app-wizard:v0.99.99-does-not-exist. That image tag does not exist on ghcr.io (NotFound), so the pod app-wizard-7c99b5c558"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 225,
+   "resource": "tooling/headlamp",
+   "alert_resource": "",
+   "cause": "The initContainer image `ghcr.io/smana/headlamp-crossplane-trace:v0.1.0` specified in the HelmRelease tooling/headlamp (generation 2) returns 401 Unauthorized from ghcr.io — it is either private or does not exist. The new pod headlamp-5cc44cdfb6-vwcls is stuck in ImagePullBackOff because kubelet cannot pull this image (anonymous token fetch returns 401). This image was introduced in the HelmRelease values change that bumped configDigest from sha256:0c02b66d (v1 deployed) to sha256:dafa7ae6 (v2 failed) at 2026-12-11T14:58:25Z. Even without the 'context canceled' interruption, the Helm --wait he"
+  },
+  "b": {
+   "pr": 226,
+   "resource": "tooling/headlamp",
+   "alert_resource": "",
+   "cause": "HelmRelease tooling/headlamp is Stalled (RetriesExceeded, 'Failed to upgrade after 1 attempt(s)') because its Helm upgrade failed with 'context canceled' at 17:27:23Z — a new reconciliation interrupted the in-progress upgrade (~3.1s duration). The HelmRelease spec has NO spec.upgrade.remediation.retries block, so upgrade remediation defaults to 0 retries; a single canceled upgrade was enough to exhaust the retry budget and stall. Flux will not retry on its own. This is the same terminal-stalled state as the previous two occurrences — the pods are now healthy (ready=6/6) but Flux still needs `f"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 115,
+   "resource": "security/zitadel",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The CNPG cluster `xplane-zitadel-cnpg-cluster-1` cannot start because its backup recovery fails: the `barman-cloud-check-wal-archive` tool checks the S3 WAL archive destination and finds it is NOT empty (it contains pre-existing WAL files, likely from a previous cluster instance with the same name), producing the error `WAL archive check failed for server xplane-zitadel-cnpg-cluster: Expected empty archive`. This aborts the recovery job (6 failed pods, all exit 1), the CNPG cluster never reaches Ready, and Crossplane's SQLInstance/xplane-zitadel keeps reporting 'Composed resource xplane-zitade"
+  },
+  "b": {
+   "pr": 190,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The external-secrets-webhook Deployment (security/external-secrets-webhook) runs with replicas: 1 (single replica, no HA). During a period of widespread Karpenter spot instance terminations (at least 3 nodes terminated in the 'default' nodepool, 1 in 'agents-gvisor'), the node hosting the webhook pod ip-<node> went NotReady at ~16:22. The webhook pod q68qn was stuck on the terminating node for ~70 minutes before being force-evicted at 17:31:59. With only 1 replica and no healthy endpoints, the webhook Service 'external-secrets-webhook' returned 'no endpoints available', causing the Kustomiz"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 115,
+   "resource": "security/zitadel",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The CNPG cluster `xplane-zitadel-cnpg-cluster-1` cannot start because its backup recovery fails: the `barman-cloud-check-wal-archive` tool checks the S3 WAL archive destination and finds it is NOT empty (it contains pre-existing WAL files, likely from a previous cluster instance with the same name), producing the error `WAL archive check failed for server xplane-zitadel-cnpg-cluster: Expected empty archive`. This aborts the recovery job (6 failed pods, all exit 1), the CNPG cluster never reaches Ready, and Crossplane's SQLInstance/xplane-zitadel keeps reporting 'Composed resource xplane-zitade"
+  },
+  "b": {
+   "pr": 204,
+   "resource": "security/cert-manager-webhook",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The Deployment security/cert-manager-webhook runs as a single replica (replicas=1) with no PodDisruptionBudget. During a Karpenter spot node termination storm at ~18:48Z (agents-gvisor: 4/5 spot terminated, default: 2/7 terminated with spot-term-reasons=[Server.SpotInstanceTermination], node count dropped 10→7), the webhook pod (cert-manager-webhook-57f565cf59-xft5x) was evicted and went NotReady at 18:47Z. With zero webhook endpoints, the cert-manager validating webhook returned 'no endpoints available for service cert-manager-webhook', causing Kustomization/zitadel's dry-run of Certificate/s"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 122,
+   "resource": "security/xplane-zitadel-cnpg-cluster",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The CNPG PostgreSQL cluster xplane-zitadel-cnpg-cluster is bootstrapping from a barman-cloud backup recovery (bootstrap.recovery.source: zitadel-20260829-2, ObjectStore xplane-zitadel-cnpg-objectstore-recovery → s3://eu-west-3-ogenki-cnpg-backups), but WAL recovery consistently fails: PostgreSQL FATAL 'could not locate required checkpoint record at 2/42001828' (invalid checkpoint record). The required WAL segment at checkpoint LSN 2/42001828 is missing/corrupt in the S3 archive. The full-recovery Job has failed 6+ times since 08:09:23Z (pods: xprzz, xzsbs, kthkb, p8tsq, wp9bs, 8s72t, 6j9mg, al"
+  },
+  "b": {
+   "pr": 190,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The external-secrets-webhook Deployment (security/external-secrets-webhook) runs with replicas: 1 (single replica, no HA). During a period of widespread Karpenter spot instance terminations (at least 3 nodes terminated in the 'default' nodepool, 1 in 'agents-gvisor'), the node hosting the webhook pod ip-<node> went NotReady at ~16:22. The webhook pod q68qn was stuck on the terminating node for ~70 minutes before being force-evicted at 17:31:59. With only 1 replica and no healthy endpoints, the webhook Service 'external-secrets-webhook' returned 'no endpoints available', causing the Kustomiz"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 190,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The external-secrets-webhook Deployment (security/external-secrets-webhook) runs with replicas: 1 (single replica, no HA). During a period of widespread Karpenter spot instance terminations (at least 3 nodes terminated in the 'default' nodepool, 1 in 'agents-gvisor'), the node hosting the webhook pod ip-<node> went NotReady at ~16:22. The webhook pod q68qn was stuck on the terminating node for ~70 minutes before being force-evicted at 17:31:59. With only 1 replica and no healthy endpoints, the webhook Service 'external-secrets-webhook' returned 'no endpoints available', causing the Kustomiz"
+  },
+  "b": {
+   "pr": 204,
+   "resource": "security/cert-manager-webhook",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The Deployment security/cert-manager-webhook runs as a single replica (replicas=1) with no PodDisruptionBudget. During a Karpenter spot node termination storm at ~18:48Z (agents-gvisor: 4/5 spot terminated, default: 2/7 terminated with spot-term-reasons=[Server.SpotInstanceTermination], node count dropped 10→7), the webhook pod (cert-manager-webhook-57f565cf59-xft5x) was evicted and went NotReady at 18:47Z. With zero webhook endpoints, the cert-manager validating webhook returned 'no endpoints available for service cert-manager-webhook', causing Kustomization/zitadel's dry-run of Certificate/s"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 204,
+   "resource": "security/cert-manager-webhook",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The Deployment security/cert-manager-webhook runs as a single replica (replicas=1) with no PodDisruptionBudget. During a Karpenter spot node termination storm at ~18:48Z (agents-gvisor: 4/5 spot terminated, default: 2/7 terminated with spot-term-reasons=[Server.SpotInstanceTermination], node count dropped 10→7), the webhook pod (cert-manager-webhook-57f565cf59-xft5x) was evicted and went NotReady at 18:47Z. With zero webhook endpoints, the cert-manager validating webhook returned 'no endpoints available for service cert-manager-webhook', causing Kustomization/zitadel's dry-run of Certificate/s"
+  },
+  "b": {
+   "pr": 239,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The Deployment/external-secrets-webhook (namespace=security) runs with replicas=1 and no effective PodDisruptionBudget protection. The PDB 'external-secrets-pdb' has selector app.kubernetes.io/name=external-secrets, but the webhook pods carry the label app.kubernetes.io/name=external-secrets-webhook — so the PDB does not match the webhook pods and provides zero eviction protection. When a Karpenter spot instance was terminated (cloud_resource_health: Karpenter nodepool default terminated=2 spot-term-reasons=[Server.SpotInstanceTermination]), the single webhook pod external-secrets-webhook-65b5"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 126,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/flux-operator",
+   "cause": "ASG node rotation terminated a node hosting the external-secrets-webhook pod. The pod was rescheduled onto a newly-joined node (ip-<node>) whose Cilium IPAM pool had not yet been allocated (cilium_ipam_capacity=0). CNI ADD returned 502 'all CIDR ranges are exhausted' for ~90 seconds, during which the validating webhook had no endpoints. This caused ExternalSecret dry-run validation to fail, cascading to Kustomization reconciliation failures for flux-operator, zitadel, flux-notifications, observability, and observability-victoria-metrics-k8s-stack. The system self-healed once Cilium allocat"
+  },
+  "b": {
+   "pr": 222,
+   "resource": "flux-system/flux-ui-oidc",
+   "alert_resource": "flux-system/flux-operator",
+   "cause": "On initial cluster bootstrap, the Kustomization flux-system/flux-operator created the ExternalSecret/flux-system/flux-ui-oidc at 13:13:27Z. That ExternalSecret's target.template.metadata carries the label reconcile.fluxcd.io/watch: Enabled, so Flux watches the generated Secret. The ExternalSecret synced immediately (13:13:27Z, 'secret created'), producing the Secret/flux-system/flux-ui-oidc that the HelmRelease references via two valuesFrom entries (clientID, clientSecret). One second later at 13:13:28Z the HelmRelease started an upgrade (chart <user>). While that upgrade was in progress (4.4s"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 189,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/flux-operator",
+   "cause": "AWS Spot Instance termination wave (Server.SpotInstanceTermination) evicted Karpenter nodepool 'default' spot nodes starting ~16:18, taking down the external-secrets-webhook pod (Deployment/security/external-secrets-webhook) and leaving Service/security/external-secrets-webhook with no endpoints. With the validating webhook unavailable, Flux kustomize-controller's server-side dry-run of ExternalSecret/flux-system/flux-ui-oidc was rejected with 'failed calling webhook validate.externalsecret.external-secrets.io: no endpoints available for service external-secrets-webhook', causing Kustomization"
+  },
+  "b": {
+   "pr": 222,
+   "resource": "flux-system/flux-ui-oidc",
+   "alert_resource": "flux-system/flux-operator",
+   "cause": "On initial cluster bootstrap, the Kustomization flux-system/flux-operator created the ExternalSecret/flux-system/flux-ui-oidc at 13:13:27Z. That ExternalSecret's target.template.metadata carries the label reconcile.fluxcd.io/watch: Enabled, so Flux watches the generated Secret. The ExternalSecret synced immediately (13:13:27Z, 'secret created'), producing the Secret/flux-system/flux-ui-oidc that the HelmRelease references via two valuesFrom entries (clientID, clientSecret). One second later at 13:13:28Z the HelmRelease started an upgrade (chart <user>). While that upgrade was in progress (4.4s"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 207,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "flux-system/flux-notifications",
+   "cause": "EKS managed-nodegroup rotation (CompleteLifecycleAction by EKS at 2026-12-02T09:08:48Z) terminated node i-<id>, which was hosting the source-controller pod. Its RWO EBS PVC (pvc-f3f5ff94-fb89-4271-9ec2-4a909ff99422) remained attached to the terminating pod (source-controller-6bdbbd975-hvxqg) on the dead node, causing a ~1min window (09:09:34→09:10:33) where the source-controller could not start and serve artifacts. The flux-notifications Kustomization — whose sourceRef is ExternalArtifact/flux-artifact served by source-controller — reported ArtifactFailed ('Source is not ready, artifact not fo"
+  },
+  "b": {
+   "pr": 240,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/flux-notifications",
+   "cause": "Karpenter spot node terminations (2 spot instances terminated in the 'default' nodepool per cloud_resource_health) evicted the external-secrets-webhook pod (original pod external-secrets-webhook-65b58cdd57-6jx8j on instance <ip>). Because Deployment/security/external-secrets-webhook is configured with replicas: 1, the eviction left Service/external-secrets-webhook with zero backing endpoints. The ExternalSecret/flux-system/flux-slack-app dry-run validation at 08:03:02Z failed with 'no endpoints available for service external-secrets-webhook', causing Kustomization/flux-system/flux-notification"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 209,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "flux-system/apps",
+   "cause": "EKS managed-nodegroup node rotation (CompleteLifecycleAction by EKS → TerminateInstances by AutoScaling at 09:12:37-38 on nodegroup eks-main-e37b667ecb5802eaaa7cd81dd3) evicted the source-controller pod (source-controller-6bdbbd975-hvxqg killed at 09:09:34Z, 'Stopping container manager'). Its RWO EBS PVC pvc-f3f5ff94-fb89-4271-9ec2-4a909ff99422 was stuck: first with a Multi-Attach error ('Volume is already used by pod source-controller-6bdbbd975-hvxqg' at 09:09:34Z), then the replacement node ip-<node> did not have the EBS CSI driver registered ('CSINode does not contain driver ebs.csi.aw"
+  },
+  "b": {
+   "pr": 231,
+   "resource": "security/kyverno-admission-controller",
+   "alert_resource": "flux-system/apps",
+   "cause": "GKE node gke-gcp-0-static-9008958c-d5nf was replaced at ~18:18Z (node Ready condition went false at 18:18:00Z; new node created via io.k8s.core.v1.nodes.create at 18:19:19Z, new CSINode/CiliumNode/kube-proxy created at 18:19:19-49Z, disks attached at 18:19:53-18:20:01Z). Both kyverno-admission-controller replicas (pods 2884r and pf7xb) were co-located on this node (host_ip=<ip>) and terminated simultaneously at 18:17:51Z ('stopping registered resources sync' / 'terminated' in logs). New replacement pods (2lhhg, 66t6w) on node gke-gcp-0-static-9008958c-h52g did not become Ready until 18:20:00Z."
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 211,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "tooling/harbor",
+   "cause": "The source-controller pod (source-controller-6bdbbd975-rdn5d) is stuck Pending in flux-system because its EBS-backed PVC (pvc-f3f5ff94-fb89-4271-9ec2-4a909ff99422) cannot be attached to the new node ip-<node>. This is a two-phase race triggered by an ASG node replacement (old node i-<id> terminated at 16:50:54): first the old pod source-controller-6bdbbd975-gk29g still held the volume (16:49:53 FailedAttachVolume: 'Volume is already used by pod'), then after detach the new node had not yet registered the EBS CSI driver (16:52:18 FailedAttachVolume x9: 'CSINode ip-<node> does not cont"
+  },
+  "b": {
+   "pr": 234,
+   "resource": "tooling/xplane-harbor-cnpg-cluster",
+   "alert_resource": "tooling/harbor",
+   "cause": "The CNPG PostgreSQL cluster `xplane-harbor-cnpg-cluster` (the Harbor database) cannot bootstrap because its barman-cloud plugin sidecar cannot authenticate to S3 to restore from the WAL archive backup. The `plugin-barman-cloud` container on pod `xplane-harbor-cnpg-cluster-1` repeatedly reports `Barman cloud WAL archive check exception: Unable to locate credentials` (x8, from 12:21:36 through 12:32:42+). The cluster is configured to bootstrap from recovery via barman-cloud from S3 bucket `eu-west-3-ogenki-cnpg-backups` path `harbor-pre-destroy`, but with no AWS credentials the restore fails (`E"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 221,
+   "resource": "apps/xplane-image-gallery-cnpg-cluster",
+   "alert_resource": "apps/image-gallery",
+   "cause": "GKE cluster 'gcp-0' was recreated from scratch by <user> (CreateCluster at 2026-12-10T13:02:22Z, followed by DeleteNodePool default-pool at 13:05:37Z and progressive CreateNodePool operations through 13:14:46Z). The cluster recreation triggered a full re-provisioning of all Crossplane-managed resources: at 13:14:15Z the Crossplane App composite 'apps/image-gallery' selected its composition and began composing all resources from zero, including the CloudNativePG cluster 'xplane-image-gallery-cnpg-cluster' (CreatingPodDisruptionBudget/CreatingServiceAccount/CreatingRole/CreatingInstance events s"
+  },
+  "b": {
+   "pr": 233,
+   "resource": "apps/xplane-image-gallery-s3-pod-identity-pod-identity-association",
+   "alert_resource": "apps/image-gallery",
+   "cause": "The image-gallery pods crash-loop because the EKS Pod Identity association 'xplane-image-gallery-s3-pod-identity-pod-identity-association' (a Crossplane composed resource of the App composite apps/image-gallery) had not yet reconciled when the pods started. Both containers exit 1 with: 'error: object storage (s3): s3 bucket eu-west-3-ogenki-image-gallery: Get \"http://169.254.169.254/latest/meta-data/iam/security-credentials/\": dial tcp 169.254.169.254:80: i/o timeout'. Without the Pod Identity association injecting AWS credentials, the Go S3 SDK falls back to the EC2 IMDS endpoint (169.254.169"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 235,
+   "resource": "security/cert-manager-webhook",
+   "alert_resource": "flux-system/room-broker",
+   "cause": "The cert-manager-webhook Deployment (security/cert-manager-webhook) runs with spec.replicas=1 and no PodDisruptionBudget, so when its pod cert-manager-webhook-57f565cf59-qx2f6 was Evicted at 2026-12-20T14:13:37Z (reason: 'Evicted pod: Underutilized' — a node consolidation/rotation decision consistent with Karpenter node churn of default terminated=3 / agents-gvisor terminated=3), the cert-manager-webhook Service immediately had zero endpoints. When Flux's kustomize-controller reconciled Kustomization flux-system/room-broker at 14:15:52Z, the server-side dry-run of Certificate/agent-system/room"
+  },
+  "b": {
+   "pr": 236,
+   "resource": "agent-system/room-broker",
+   "alert_resource": "flux-system/room-broker",
+   "cause": "The `migrate` init container in the new room-broker pod (room-broker-7b87df46b5-qv4r9, ReplicaSet from the Helm upgrade) is in CrashLoopBackOff (exit 1, 6+ restarts since 14:39:11Z). The migrate container runs `maku-broker migrate` connecting to the CNPG cluster via the `xplane-rooms-cnpg-rooms` Secret (rooms_owner role). Its log output is only 'maku-broker stopped' with no error detail captured. Because the init container never completes, the main `room-broker` container never starts, the pod stays 0/2 Pending, and the Deployment's RollingUpdate cannot complete. Helm's --wait times out after "
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 235,
+   "resource": "security/cert-manager-webhook",
+   "alert_resource": "flux-system/room-broker",
+   "cause": "The cert-manager-webhook Deployment (security/cert-manager-webhook) runs with spec.replicas=1 and no PodDisruptionBudget, so when its pod cert-manager-webhook-57f565cf59-qx2f6 was Evicted at 2026-12-20T14:13:37Z (reason: 'Evicted pod: Underutilized' — a node consolidation/rotation decision consistent with Karpenter node churn of default terminated=3 / agents-gvisor terminated=3), the cert-manager-webhook Service immediately had zero endpoints. When Flux's kustomize-controller reconciled Kustomization flux-system/room-broker at 14:15:52Z, the server-side dry-run of Certificate/agent-system/room"
+  },
+  "b": {
+   "pr": 238,
+   "resource": "agent-system/xplane-rooms-cnpg-cluster",
+   "alert_resource": "flux-system/room-broker",
+   "cause": "The CNPG cluster `agent-system/xplane-rooms-cnpg-cluster` cannot start because its barman-cloud backup recovery fails: the `barman-cloud-check-wal-archive` tool checks the S3 WAL archive destination (barmanObjectName `xplane-rooms-cnpg-objectstore-recovery`, source `rooms-pre-destroy`) and finds it is NOT empty (it contains pre-existing WAL files, likely from a previous cluster instance with the same name), aborting recovery with 'Error invoking barman-cloud-check-wal-archive' (×11) and 'Error while restoring a backup' / 'restore error' (×8). The cluster status reports phase 'Cluster is unreco"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 236,
+   "resource": "agent-system/room-broker",
+   "alert_resource": "flux-system/room-broker",
+   "cause": "The `migrate` init container in the new room-broker pod (room-broker-7b87df46b5-qv4r9, ReplicaSet from the Helm upgrade) is in CrashLoopBackOff (exit 1, 6+ restarts since 14:39:11Z). The migrate container runs `maku-broker migrate` connecting to the CNPG cluster via the `xplane-rooms-cnpg-rooms` Secret (rooms_owner role). Its log output is only 'maku-broker stopped' with no error detail captured. Because the init container never completes, the main `room-broker` container never starts, the pod stays 0/2 Pending, and the Deployment's RollingUpdate cannot complete. Helm's --wait times out after "
+  },
+  "b": {
+   "pr": 238,
+   "resource": "agent-system/xplane-rooms-cnpg-cluster",
+   "alert_resource": "flux-system/room-broker",
+   "cause": "The CNPG cluster `agent-system/xplane-rooms-cnpg-cluster` cannot start because its barman-cloud backup recovery fails: the `barman-cloud-check-wal-archive` tool checks the S3 WAL archive destination (barmanObjectName `xplane-rooms-cnpg-objectstore-recovery`, source `rooms-pre-destroy`) and finds it is NOT empty (it contains pre-existing WAL files, likely from a previous cluster instance with the same name), aborting recovery with 'Error invoking barman-cloud-check-wal-archive' (×11) and 'Error while restoring a backup' / 'restore error' (×8). The cluster status reports phase 'Cluster is unreco"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 158,
+   "resource": "observability/victoria-metrics-k8s-stack",
+   "alert_resource": "flux-system/observability-victoria-metrics-k8s-stack",
+   "cause": "HelmRelease observability/victoria-metrics-k8s-stack is in a terminal Stalled state (RetriesExceeded) after an interrupted upgrade. At 15:14:17Z, a ConfigMap change (vm-common-helm-values) triggered a new reconciliation while a Helm upgrade to chart version 0.97.0 (release revision 5) was in progress, causing 'context canceled'. The interrupted upgrade was counted as 1 failure (status.failures=1). Because the HelmRelease spec has no upgrade.remediation.retries configured (Flux defaults to 0), a single upgrade failure immediately exhausted the retry budget — status condition Stalled=True with r"
+  },
+  "b": {
+   "pr": 169,
+   "resource": "observability/victoria-metrics-k8s-stack-grafana",
+   "alert_resource": "flux-system/observability-victoria-metrics-k8s-stack",
+   "cause": "A GitOps change to the victoria-metrics-k8s-stack HelmRelease (revision 35b0d86b synced at 2026-11-08T11:23:02Z) changed Grafana's GF_PLUGINS_PREINSTALL_SYNC config to pin <user>, a version that does not exist in the Grafana.com catalog ([plugin.versionNotFound]). Grafana 13.1.4 treats plugin preinstall failure as a fatal startup error (the plugin.backgroundinstaller module fails, cascading to all dependent modules), so the new grafana container exits with code 1 and enters CrashLoopBackOff. The old healthy pod (689d7d8b8d-b2qvd) ran version 0.33.1 successfully. The Deployment never reaches Re"
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 117,
+   "resource": "flux-system/security-openbao-snapshot",
+   "alert_resource": "security/openbao-snapshot",
+   "cause": "The Flux Kustomization flux-system/security-openbao-snapshot — which manages the openbao-snapshot CronJob — is explicitly suspended (spec.suspend: true) and has never reconciled (status.observedGeneration: -1). Flux's kustomize-controller logs confirm on every trigger: 'Reconciliation is suspended for this object'. Because the Kustomization never ran, the CronJob manifest at ./security/gcp-0/openbao-snapshot was never applied; resource_spec confirms CronJob security/openbao-snapshot is ABSENT from the API server. With no CronJob in the cluster, kube_cronjob_status_last_successful_time has no s"
+  },
+  "b": {
+   "pr": 135,
+   "resource": "security/xplane-openbao-snapshot-storage-objectcreator-ogenki-<project>-ogenki-openbao-snapshot",
+   "alert_resource": "security/openbao-snapshot",
+   "cause": "The Crossplane BucketIAMMember granting roles/storage.objectCreator on the GCS bucket '<project>-ogenki-openbao-snapshot' to the openbao-snapshot workload identity cannot be applied — GCP returns Error 403 Access Denied on storage.setIamPermissions. This is the SAME fault identified 14h47m ago in occurrence #1; it was never fixed. The Crossplane provider continues to retry and continues to be denied as recently as 04:25:38Z today."
+  },
+  "label": "different",
+  "labelled_by": "draft"
+ },
+ {
+  "a": {
+   "pr": 187,
+   "resource": "agent-system/agent-factory",
+   "alert_resource": "",
+   "cause": "The agent-factory pods (ReplicaSet 6f98c995cc, image ghcr.io/smana/maku-factory:v0.53.2-pr618.9d0bdb48@sha256:8cd74cd52b0b) could not start because they were 'waiting for a servable config: apply the factory's Factory, Repository and MergePolicy resources' (×67 log entries across 9 pods) and got 'generation refused' (×45). The readiness probe returned HTTP 503 continuously (kube_events Unhealthy ×25 per pod), so the Deployment never reached Ready during any of the three 5-minute Helm install windows (14:02, 14:22, 14:42), causing all three installs to time out with 'timeout waiting for: [Deplo"
+  },
+  "b": {
+   "pr": 188,
+   "resource": "agent-system/agent-factory",
+   "alert_resource": "flux-system/agent-factory",
+   "cause": "The HelmRelease agent-system/agent-factory remains in a terminal Stalled=True (MissingRollbackTarget) state from the same failed upgrade first identified in occurrence #2. The upgrade to chart <user>+312dd4d13e15 failed with 'context canceled' at 15:00:01Z (version 2, status: failed), and the remediation rollback failed because there is no prior successful release to roll back to ('missing target release for rollback: cannot remediate failed release'). The Stalled condition (lastTransitionTime 2026-11-17T15:00:12Z) blocks the helm-controller from attempting any new reconciliation — it has not "
+  },
+  "label": "different",
+  "labelled_by": "owner"
+ },
+ {
+  "a": {
+   "pr": 114,
+   "resource": "security/zitadel",
+   "alert_resource": "",
+   "cause": "The zitadel-init pre-install Job timed out with DeadlineExceeded (18:41:47Z) because it could not resolve the DNS name of its database (xplane-zitadel-cnpg-cluster-rw) — the pod log shows 583 retries of 'lookup xplane-zitadel-cnpg-cluster-rw on <ip>:53: no such host' from 18:31:21Z to 18:41:45Z. The CNPG cluster's Service/DNS never came into existence because the cluster itself never initialized. Helm's pre-install hook waits for the Job, which waits for the database; with no database, both stall and the Helm install fails."
+  },
+  "b": {
+   "pr": 115,
+   "resource": "security/zitadel",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The CNPG cluster `xplane-zitadel-cnpg-cluster-1` cannot start because its backup recovery fails: the `barman-cloud-check-wal-archive` tool checks the S3 WAL archive destination and finds it is NOT empty (it contains pre-existing WAL files, likely from a previous cluster instance with the same name), producing the error `WAL archive check failed for server xplane-zitadel-cnpg-cluster: Expected empty archive`. This aborts the recovery job (6 failed pods, all exit 1), the CNPG cluster never reaches Ready, and Crossplane's SQLInstance/xplane-zitadel keeps reporting 'Composed resource xplane-zitade"
+  },
+  "label": "same",
+  "labelled_by": "owner"
+ },
+ {
+  "a": {
+   "pr": 115,
+   "resource": "security/zitadel",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The CNPG cluster `xplane-zitadel-cnpg-cluster-1` cannot start because its backup recovery fails: the `barman-cloud-check-wal-archive` tool checks the S3 WAL archive destination and finds it is NOT empty (it contains pre-existing WAL files, likely from a previous cluster instance with the same name), producing the error `WAL archive check failed for server xplane-zitadel-cnpg-cluster: Expected empty archive`. This aborts the recovery job (6 failed pods, all exit 1), the CNPG cluster never reaches Ready, and Crossplane's SQLInstance/xplane-zitadel keeps reporting 'Composed resource xplane-zitade"
+  },
+  "b": {
+   "pr": 122,
+   "resource": "security/xplane-zitadel-cnpg-cluster",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The CNPG PostgreSQL cluster xplane-zitadel-cnpg-cluster is bootstrapping from a barman-cloud backup recovery (bootstrap.recovery.source: zitadel-20260829-2, ObjectStore xplane-zitadel-cnpg-objectstore-recovery → s3://eu-west-3-ogenki-cnpg-backups), but WAL recovery consistently fails: PostgreSQL FATAL 'could not locate required checkpoint record at 2/42001828' (invalid checkpoint record). The required WAL segment at checkpoint LSN 2/42001828 is missing/corrupt in the S3 archive. The full-recovery Job has failed 6+ times since 08:09:23Z (pods: xprzz, xzsbs, kthkb, p8tsq, wp9bs, 8s72t, 6j9mg, al"
+  },
+  "label": "different",
+  "labelled_by": "owner"
+ },
+ {
+  "a": {
+   "pr": 125,
+   "resource": "flux-system/security-openbao",
+   "alert_resource": "",
+   "cause": "Recurring (occurrence #2) source-controller PVC Multi-Attach failure during Karpenter spot node termination — source-controller uses a PersistentVolume (pvc-2fef3d77-4e9a-415b-966a-0812547e7d06) with node affinity that cannot be multi-attached to a replacement node. When the spot node hosting source-controller is terminated, the pod fails scheduling (PV node affinity mismatch + Multi-Attach error), causing transient ArtifactFailed/DependencyNotReady that cascades to dependent Kustomizations like security-openbao. Each episode self-resolves once the PVC detaches from the dead node and source-co"
+  },
+  "b": {
+   "pr": 143,
+   "resource": "flux-system/security-openbao",
+   "alert_resource": "",
+   "cause": "Spot instance terminations removed cluster nodes, causing the cert-manager-webhook pod (and other critical pods) to become unschedulable due to Insufficient cpu/memory and untolerated taints on the remaining nodes. With cert-manager-webhook down, its validating webhook service had no endpoints, causing the security-openbao Kustomization's ClusterIssuer dry-run to fail with 'no endpoints available for service cert-manager-webhook'. The incident self-healed once Karpenter provisioned replacement nodes and the webhook pod became Ready."
+  },
+  "label": "different",
+  "labelled_by": "owner"
+ },
+ {
+  "a": {
+   "pr": 137,
+   "resource": "apps/image-gallery",
+   "alert_resource": "",
+   "cause": "Fresh namespace bootstrap with dependency ordering failure: image-gallery pods were created before the S3 EKS PodIdentityAssociation was ready, so the AWS SDK fell back to EC2 instance metadata (169.254.169.254) for S3 credentials, which times out. Pod gc2vw is stuck in a CrashLoopBackOff (8 restarts) because container restarts do not re-inject EPI env vars — only new pod creation does. Pod ft8lz recovered (ready=2/2) because its restart happened after the EPI agent was ready."
+  },
+  "b": {
+   "pr": 228,
+   "resource": "apps/image-gallery",
+   "alert_resource": "",
+   "cause": "The image-gallery Deployment was freshly provisioned (~10:46Z) by the Crossplane App composite apps/image-gallery (observedGeneration 4, Synced=True, Ready=True since 10:53:07Z) — all dependent resources (CNPG cluster, Valkey, ServiceAccount, ExternalSecret, Atlas migration) were recreated simultaneously. The Deployment desired 2 replicas but the ServiceAccount 'image-gallery' was not yet created when the ReplicaSet first tried to schedule at 10:46:07Z (event: 'Error creating: pods \"image-gallery-75d966dbd9-\" is forbidden: error looking up service account apps/image-gallery: serviceaccount \"im"
+  },
+  "label": "different",
+  "labelled_by": "owner"
+ },
+ {
+  "a": {
+   "pr": 137,
+   "resource": "apps/image-gallery",
+   "alert_resource": "",
+   "cause": "Fresh namespace bootstrap with dependency ordering failure: image-gallery pods were created before the S3 EKS PodIdentityAssociation was ready, so the AWS SDK fell back to EC2 instance metadata (169.254.169.254) for S3 credentials, which times out. Pod gc2vw is stuck in a CrashLoopBackOff (8 restarts) because container restarts do not re-inject EPI env vars — only new pod creation does. Pod ft8lz recovered (ready=2/2) because its restart happened after the EPI agent was ready."
+  },
+  "b": {
+   "pr": 233,
+   "resource": "apps/xplane-image-gallery-s3-pod-identity-pod-identity-association",
+   "alert_resource": "apps/image-gallery",
+   "cause": "The image-gallery pods crash-loop because the EKS Pod Identity association 'xplane-image-gallery-s3-pod-identity-pod-identity-association' (a Crossplane composed resource of the App composite apps/image-gallery) had not yet reconciled when the pods started. Both containers exit 1 with: 'error: object storage (s3): s3 bucket eu-west-3-ogenki-image-gallery: Get \"http://169.254.169.254/latest/meta-data/iam/security-credentials/\": dial tcp 169.254.169.254:80: i/o timeout'. Without the Pod Identity association injecting AWS credentials, the Go S3 SDK falls back to the EC2 IMDS endpoint (169.254.169"
+  },
+  "label": "same",
+  "labelled_by": "owner"
+ },
+ {
+  "a": {
+   "pr": 142,
+   "resource": "flux-system/zitadel",
+   "alert_resource": "",
+   "cause": "Spot node terminations triggered a cluster-wide capacity shortage: 3 of 8 Karpenter default-nodepool spot instances were terminated (Server.SpotInstanceTermination), reducing schedulable capacity so that critical control-plane pods (cert-manager-webhook, cert-manager, kyverno-cleanup-controller, cloudnative-pg operator) hit FailedScheduling ('0/7 nodes available: 1 Insufficient memory, 2-3 Insufficient cpu, 4 node(s) had untolerated taints'). With the cert-manager-webhook pod unable to schedule, the cert-manager-webhook Kubernetes Service had no endpoints, so the Certificate/security/zitadel d"
+  },
+  "b": {
+   "pr": 176,
+   "resource": "flux-system/zitadel",
+   "alert_resource": "",
+   "cause": "Karpenter spot node termination(s) around 09:45-09:47 evicted admission webhook pods (cert-manager-webhook, external-secrets-webhook, cnpg-webhook-service) from the security and infrastructure namespaces. With cert-manager-webhook having no available endpoints, the Kustomization/zitadel dry-run apply of Certificate/security/zitadel at 09:45:51Z failed with 'no endpoints available for service cert-manager-webhook'. The cluster was already capacity-constrained — node ip-<node> had been NotReady since 08:37 — so the evicted webhook pods could not immediately reschedule (FailedScheduling at 09:"
+  },
+  "label": "same",
+  "labelled_by": "owner"
+ },
+ {
+  "a": {
+   "pr": 126,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/flux-operator",
+   "cause": "ASG node rotation terminated a node hosting the external-secrets-webhook pod. The pod was rescheduled onto a newly-joined node (ip-<node>) whose Cilium IPAM pool had not yet been allocated (cilium_ipam_capacity=0). CNI ADD returned 502 'all CIDR ranges are exhausted' for ~90 seconds, during which the validating webhook had no endpoints. This caused ExternalSecret dry-run validation to fail, cascading to Kustomization reconciliation failures for flux-operator, zitadel, flux-notifications, observability, and observability-victoria-metrics-k8s-stack. The system self-healed once Cilium allocat"
+  },
+  "b": {
+   "pr": 173,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/llm-gateway",
+   "cause": "Karpenter spot-instance termination (nodepool 'default': terminated=1, spot-term-reasons=[Server.SpotInstanceTermination]; nodepool 'agents-gvisor': terminated=2) evicted the single replica of Deployment/security/external-secrets-webhook (spec.replicas=1, no PodDisruptionBudget). With no webhook pods running, Service/security/external-secrets-webhook had no endpoints, so the 'validate.externalsecret.external-secrets.io' ValidatingWebhookConfiguration rejected all ExternalSecret create/update operations — including the dry-run Flux performs when reconciling Kustomization/flux-system/llm-gateway"
+  },
+  "label": "different",
+  "labelled_by": "owner"
+ },
+ {
+  "a": {
+   "pr": 191,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "flux-system/tooling-factory-slack-app",
+   "cause": "Node ip-<node> went NotReady at 2026-11-18T16:20:00Z, evicting the source-controller pod (source-controller-c6b548467-vpnsz) that was scheduled on it. The source-controller serves OCIRepository artifacts to Kustomizations via its ClusterIP Service (<ip>:80). With the pod down, the kustomize-controller could not download the ai-native-ref artifact (sha256:db5bb6bebb25...), resulting in the ArtifactFailed 'dial tcp <ip>:80: i/o timeout' after 10 retries. This is a recurrence of the documented pattern: source-controller's RWO EBS PVC (pvc-e33564c4-dd5b-4c65-be51-0e3a"
+  },
+  "b": {
+   "pr": 201,
+   "resource": "flux-system/source-controller",
+   "alert_resource": "security/cert-manager",
+   "cause": "A Karpenter spot node was terminated (Server.SpotInstanceTermination), forcing the source-controller pod (flux-system/source-controller-c6b548467-2psqx) to reschedule to a new node. The source-controller uses a ReadWriteOnce PVC (pvc-e33564c4-dd5b-4c65-be51-0e3a3bbc5b13) for chart artifact storage, which can only be attached to one node at a time. The previous pod (h5zfz) did not terminate cleanly (ExceededGracePeriod at 09:45:39Z), so the PVC remained attached to the dying node. The new pod, scheduled at 09:47:08Z, hit FailedAttachVolume: 'Volume is already exclusively attached to one node, w"
+  },
+  "label": "same",
+  "labelled_by": "owner"
+ },
+ {
+  "a": {
+   "pr": 239,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/zitadel",
+   "cause": "The Deployment/external-secrets-webhook (namespace=security) runs with replicas=1 and no effective PodDisruptionBudget protection. The PDB 'external-secrets-pdb' has selector app.kubernetes.io/name=external-secrets, but the webhook pods carry the label app.kubernetes.io/name=external-secrets-webhook — so the PDB does not match the webhook pods and provides zero eviction protection. When a Karpenter spot instance was terminated (cloud_resource_health: Karpenter nodepool default terminated=2 spot-term-reasons=[Server.SpotInstanceTermination]), the single webhook pod external-secrets-webhook-65b5"
+  },
+  "b": {
+   "pr": 240,
+   "resource": "security/external-secrets-webhook",
+   "alert_resource": "flux-system/flux-notifications",
+   "cause": "Karpenter spot node terminations (2 spot instances terminated in the 'default' nodepool per cloud_resource_health) evicted the external-secrets-webhook pod (original pod external-secrets-webhook-65b58cdd57-6jx8j on instance <ip>). Because Deployment/security/external-secrets-webhook is configured with replicas: 1, the eviction left Service/external-secrets-webhook with zero backing endpoints. The ExternalSecret/flux-system/flux-slack-app dry-run validation at 08:03:02Z failed with 'no endpoints available for service external-secrets-webhook', causing Kustomization/flux-system/flux-notification"
+  },
+  "label": "same",
+  "labelled_by": "owner"
+ }
+]
