@@ -4,12 +4,16 @@ package cluster
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // TestEventsWarnOnlyOrdersByOwnTimestamp guards against a filtered-slice /
@@ -115,5 +119,108 @@ func TestEventsSinceZeroWindowEqualsEvents(t *testing.T) {
 	}
 	if since[0].Reason != plain[0].Reason || since[1].Reason != plain[1].Reason {
 		t.Fatalf("zero window ordering diverged from Events: %+v vs %+v", since, plain)
+	}
+}
+
+// Without a window, a Warning on the second page used to be invisible.
+func TestEventsReadsEveryPageWithoutAWindow(t *testing.T) {
+	cs := fake.NewSimpleClientset()
+	calls := 0
+	cs.PrependReactor("list", "events", func(k8stesting.Action) (bool, runtime.Object, error) {
+		calls++
+		l := &corev1.EventList{Items: []corev1.Event{{
+			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("e%d", calls), Namespace: "apps"},
+			Type:       corev1.EventTypeWarning, Reason: fmt.Sprintf("Page%d", calls),
+			LastTimestamp: metav1.NewTime(time.Now()),
+		}}}
+		if calls == 1 {
+			l.Continue = "next"
+		}
+		return true, l, nil
+	})
+
+	out, err := New(cs).EventsSince(context.Background(), "apps", "", true, 0)
+	if err != nil {
+		t.Fatalf("EventsSince: %v", err)
+	}
+	if len(out) != 2 {
+		t.Fatalf("want both pages, got %d events: %+v", len(out), out)
+	}
+}
+
+// A server that never stops paging must not unbound the fetch.
+func TestEventsStopsAtThePageCap(t *testing.T) {
+	cs := fake.NewSimpleClientset()
+	calls := 0
+	cs.PrependReactor("list", "events", func(k8stesting.Action) (bool, runtime.Object, error) {
+		calls++
+		return true, &corev1.EventList{ListMeta: metav1.ListMeta{Continue: "more"}}, nil
+	})
+
+	if _, err := New(cs).Events(context.Background(), "apps", "", true); err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	if calls != eventMaxPages {
+		t.Fatalf("list calls = %d, want the cap %d", calls, eventMaxPages)
+	}
+}
+
+// Normal events must be filtered out by the API server, or they fill the pages
+// and push the Warnings past the page cap.
+func TestEventsSelectsOnTheAPIServer(t *testing.T) {
+	tests := []struct {
+		name     string
+		object   string
+		warnOnly bool
+		want     string
+	}{
+		{name: "everything", want: ""},
+		{name: "one object", object: "p1", want: "involvedObject.name=p1"},
+		{name: "warnings", warnOnly: true, want: "type=Warning"},
+		{name: "warnings of one object", object: "p1", warnOnly: true, want: "involvedObject.name=p1,type=Warning"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cs := fake.NewSimpleClientset()
+			var got []string
+			cs.PrependReactor("list", "events", func(a k8stesting.Action) (bool, runtime.Object, error) {
+				got = append(got, a.(k8stesting.ListAction).GetListRestrictions().Fields.String())
+				return true, &corev1.EventList{}, nil
+			})
+
+			if _, err := New(cs).Events(context.Background(), "apps", tc.object, tc.warnOnly); err != nil {
+				t.Fatalf("Events: %v", err)
+			}
+			if strings.Join(got, ";") != tc.want {
+				t.Fatalf("field selector = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// events.k8s.io reports a repeating event through its series: LastTimestamp stays
+// empty and EventTime is the FIRST sighting, so a live fault read as old and a
+// window dropped it.
+func TestEventsSinceUsesTheSeries(t *testing.T) {
+	first, last := time.Now().Add(-3*time.Hour), time.Now().Add(-time.Minute).Truncate(time.Second)
+	r := New(fake.NewSimpleClientset(&corev1.Event{
+		ObjectMeta: metav1.ObjectMeta{Name: "e", Namespace: "apps"},
+		Type:       corev1.EventTypeWarning,
+		EventTime:  metav1.NewMicroTime(first),
+		Series:     &corev1.EventSeries{Count: 9, LastObservedTime: metav1.NewMicroTime(last)},
+	}))
+
+	out, err := r.EventsSince(context.Background(), "apps", "", true, 30)
+	if err != nil {
+		t.Fatalf("EventsSince: %v", err)
+	}
+	if len(out) != 1 {
+		t.Fatalf("an event still repeating is inside the window, got %d events", len(out))
+	}
+	if !out[0].LastSeen.Equal(last) {
+		t.Errorf("LastSeen = %s, want the series' last observation %s", out[0].LastSeen, last)
+	}
+	if out[0].Count != 9 {
+		t.Errorf("Count = %d, want the series' 9", out[0].Count)
 	}
 }
