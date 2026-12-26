@@ -757,6 +757,12 @@ investigation immediately. So feedback does two jobs: it weighs *recalled knowle
 (the decay above) and it governs *when the agent may repeat itself* — both steered
 by the same single human 👍/👎 signal.
 
+**Repeats of a known cause wait longer.** When the cause comparison (`forge.dedup_backend: model` or
+`jev`) says that a look found a cause already on record, the ledger records a `repeat`, and the
+trigger's next quiet time doubles: 30m, 1h, 2h, up to `investigation.recurrence_cooldown_max`. Any
+other look resets it, a critical alert never backs off, and Slack gets one "Still happening" line per
+quiet period.
+
 **A standing 🔕 silence is checked first, before the cooldown itself.** The same
 `RecurrenceGate` that enforces the cooldown also enforces a human 🔕 (§4 above): whenever
 `SilencedUntil` on the trigger's snapshot is still in the future, the firing is suppressed

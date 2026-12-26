@@ -62,7 +62,7 @@ func Derived(fp string) bool {
 
 // Event is one ledger line: an investigation opened, or an incident resolved.
 type Event struct {
-	Event          string `json:"event"`                     // "open" | "resolve" | "feedback" | "silence" | "checkpoint" | "confirm" | "verify" | "link"
+	Event          string `json:"event"`                     // "open" | "resolve" | "feedback" | "silence" | "checkpoint" | "confirm" | "verify" | "link" | "repeat"
 	Fingerprint    string `json:"fingerprint"`               // Alertmanager fingerprint (stable firing↔resolved)
 	DupFingerprint string `json:"dup_fingerprint,omitempty"` // curator dedup fingerprint (resource+cause); the curated-PR resolution join key
 
@@ -332,6 +332,9 @@ type triggerAggJSON struct {
 	Conclusive ConclusivePrior `json:"conclusive,omitzero"`
 	// LinkedURL mirrors triggerAgg.linkedURL.
 	LinkedURL string `json:"linked_url,omitempty"`
+	// Streak and RepeatPending mirror triggerAgg.
+	Streak        int  `json:"streak,omitempty"`
+	RepeatPending bool `json:"repeat_pending,omitempty"`
 }
 
 type verifyJSON struct {
@@ -379,6 +382,10 @@ type triggerAgg struct {
 	// open with an empty CuratedURL falls back to it, so the next detection cannot
 	// erase the link and hide a contested PR.
 	linkedURL string
+	// streak is how many looks in a row found a known cause; repeatPending holds a
+	// "repeat" until the open of that same look consumes it.
+	streak        int
+	repeatPending bool
 }
 
 // feedbackVote is the fold state of one (TriggerKey, user) feedback: the rating
@@ -578,6 +585,8 @@ func (l *Ledger) foldLocked(e Event) {
 		l.applyVerifyLocked(e)
 	case "link":
 		l.applyLinkLocked(e)
+	case "repeat":
+		l.applyRepeatLocked(e)
 	case "checkpoint":
 		l.seedCheckpointLocked(e.Checkpoint)
 	}
@@ -606,7 +615,7 @@ func (l *Ledger) seedCheckpointLocked(cd *checkpointData) {
 	for k, v := range cd.ByTrigger {
 		l.byTrigger[k] = triggerAgg{count: v.Count, last: v.Last, curatedURL: v.CuratedURL,
 			entry: v.Entry, verdict: v.Verdict, conclusive: v.Conclusive, fingerprint: v.Fingerprint,
-			linkedURL: v.LinkedURL}
+			linkedURL: v.LinkedURL, streak: v.Streak, repeatPending: v.RepeatPending}
 	}
 	for room, v := range cd.Verifies {
 		l.verifies[room] = verifyState{entry: v.Entry, dupFP: v.DupFingerprint, held: v.Held, at: v.At}
@@ -715,7 +724,7 @@ func (l *Ledger) snapshotCheckpointLocked() *checkpointData {
 		for k, v := range l.byTrigger {
 			cd.ByTrigger[k] = triggerAggJSON{Count: v.count, Last: v.last, CuratedURL: v.curatedURL,
 				Entry: v.entry, Verdict: v.verdict, Conclusive: v.conclusive, Fingerprint: v.fingerprint,
-				LinkedURL: v.linkedURL}
+				LinkedURL: v.linkedURL, Streak: v.streak, RepeatPending: v.repeatPending}
 		}
 	}
 	if len(l.verifies) > 0 {
@@ -1113,9 +1122,20 @@ func (l *Ledger) applyTriggerLocked(e Event) {
 	}
 	a := l.byTrigger[e.TriggerKey]
 	a.count++
+	url := cmp.Or(e.CuratedURL, a.linkedURL)
+	if a.repeatPending {
+		url = cmp.Or(url, a.curatedURL) // a repeat files nothing, so the link stands
+	}
 	if !e.At.Before(a.last) {
+		switch {
+		case !a.repeatPending, !a.last.IsZero() && e.At.Sub(a.last) > streakGap:
+			a.streak = 0
+		default:
+			a.streak++
+		}
+		a.repeatPending = false
 		a.last = e.At
-		a.curatedURL = cmp.Or(e.CuratedURL, a.linkedURL)
+		a.curatedURL = url
 		// Feedback attribution follows the newest open: a fresh open (Entry "")
 		// deliberately CLEARS it — a vote on a fresh investigation must not credit
 		// an older recall's entry. The verdict tracks the newest open the same way.
@@ -1129,7 +1149,7 @@ func (l *Ledger) applyTriggerLocked(e Event) {
 	// completing out of order (opens are stamped at completion) cannot rewind it to an
 	// older answer.
 	if providers.Verdict(e.Verdict).Conclusive() && !e.At.Before(a.conclusive.At) {
-		a.conclusive = ConclusivePrior{At: e.At, Verdict: e.Verdict, Title: e.Title, CuratedURL: cmp.Or(e.CuratedURL, a.linkedURL)}
+		a.conclusive = ConclusivePrior{At: e.At, Verdict: e.Verdict, Title: e.Title, CuratedURL: url}
 	}
 	l.byTrigger[e.TriggerKey] = a
 }
@@ -1170,6 +1190,37 @@ type TriggerRecurrence struct {
 	// hour ago and a 1h one clicked yesterday say different things about who spoke
 	// last while both being live. See SilenceOutranksFeedback.
 	SilencedAt time.Time
+	// Streak is how many looks in a row found a cause already on record.
+	Streak int
+}
+
+// streakGap is the longest break between two looks that still counts as "in a row".
+const streakGap = 24 * time.Hour
+
+// Repeat records that the look about to be opened for triggerKey found a cause already
+// on record. The trigger's next Open consumes it and lengthens its streak; a binary that
+// predates the event ignores it. An empty key records nothing.
+func (l *Ledger) Repeat(triggerKey string, at time.Time) error {
+	if triggerKey == "" || !l.enabled() {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := Event{Event: "repeat", TriggerKey: triggerKey, At: at}
+	if err := l.appendLocked(e); err != nil {
+		return err
+	}
+	l.applyRepeatLocked(e)
+	return nil
+}
+
+func (l *Ledger) applyRepeatLocked(e Event) {
+	if e.TriggerKey == "" {
+		return
+	}
+	a := l.byTrigger[e.TriggerKey]
+	a.repeatPending = true
+	l.byTrigger[e.TriggerKey] = a
 }
 
 // ConclusivePrior is the newest investigation of a trigger whose verdict was an
@@ -1250,7 +1301,7 @@ func (l *Ledger) Recurrence(triggerKey string) TriggerRecurrence {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	a := l.byTrigger[triggerKey]
-	tr := TriggerRecurrence{Count: a.count, Last: a.last, Verdict: a.verdict, CuratedURL: a.curatedURL, Conclusive: a.conclusive}
+	tr := TriggerRecurrence{Count: a.count, Last: a.last, Verdict: a.verdict, CuratedURL: a.curatedURL, Conclusive: a.conclusive, Streak: a.streak}
 	s := l.silences[triggerKey]
 	tr.SilencedUntil, tr.SilencedAt = s.until, s.at
 	prefix := triggerKey + "\x00"

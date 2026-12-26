@@ -246,6 +246,10 @@ func ApplyDefaults(c *Config) {
 	if c.Catalog.InstantRecall.RerankBackend == "" {
 		c.Catalog.InstantRecall.RerankBackend = "llm"
 	}
+	// The back-off cap is at least the cooldown: a lower one would mean nothing.
+	if c.Investigation.RecurrenceCooldownMax == 0 {
+		c.Investigation.RecurrenceCooldownMax = max(Duration(12*time.Hour), c.Investigation.RecurrenceCooldown)
+	}
 	if c.Forge.DedupBackend == "" {
 		c.Forge.DedupBackend = "bm25"
 	}

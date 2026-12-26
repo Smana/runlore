@@ -149,6 +149,15 @@ incident webhook. Known keys: `alertmanager`, `gitops`, `pagerduty`, `custom`.
   as `runlore_investigations_completed_total{result="recurrence_suppressed"}`; the one bypass worth
   watching — fired again inside its cooldown, but nothing conclusive to stand on — logs an INFO line
   naming the trigger.
+- `recurrence_cooldown_max` — **default 12h**, or `recurrence_cooldown` when that is larger. The quiet
+  time **doubles** for every look in a row that found a cause already on record (`30m`, `1h`, `2h`, …)
+  up to this value. It applies only when `recurrence_cooldown` is set and
+  [`forge.dedup_backend`](#forge--the-git-host-for-curation) compares causes (`model` or `jev`): with
+  `bm25` the cooldown stays fixed. Only a confident "same cause" lengthens it; any other look resets
+  it, as does a gap of more than 24h between two looks, so keep the value below 24h. A **critical**
+  alert never backs off, and a 👎 still ends the quiet time at once. Set it to `recurrence_cooldown`
+  to switch the back-off off; a smaller or negative value fails at startup. While a trigger is backed
+  off, Slack gets one "Still happening" line per quiet period (other transports get none).
 - `timeout` — per-investigation deadline, **default 10m** (bounds a hung tool/clone so it can't starve
   the single-worker queue).
 - `tool_timeout` — per-**tool**-call timeout, **default 60s** (0 = use the default). Bounds a single

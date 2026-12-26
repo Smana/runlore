@@ -3,9 +3,15 @@
 package investigate
 
 import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/Smana/runlore/internal/outcome"
+	"github.com/Smana/runlore/internal/redact"
+	"github.com/Smana/runlore/internal/slackcard"
 )
 
 // RecurrenceStats reads the per-TriggerKey ledger snapshot behind
@@ -36,7 +42,7 @@ type RecurrenceStats interface {
 // them; conflating this pair is what broke the cooldown once already (#471):
 //
 //   - WHEN did we last look? The newest open of any kind, conclusive or not. The
-//     cooldown lapses from there, because a full investigation was paid for at that
+//     quiet time (window) runs from there, because a full investigation was paid for at that
 //     moment whatever it concluded.
 //   - Is there an ANSWER worth not repeating? The newest CONCLUSIVE prior (verdict
 //     no_action / action_suggested / action_required), which is not necessarily the
@@ -65,8 +71,9 @@ type RecurrenceStats interface {
 // the open is load-bearing — an open would slide the byTrigger newest-open
 // timestamp and the cooldown would never lapse while the incident keeps
 // firing. Anchored on the last REAL investigation, a persistent failure is
-// re-investigated once per cooldown (with its recurrence count intact) instead
-// of once per resync. The flip side: the ledger keeps no durable record of
+// re-investigated once per quiet time (with its recurrence count intact) instead
+// of once per resync. The quiet time doubles while looks keep finding a known
+// cause; see window. The flip side: the ledger keeps no durable record of
 // suppressed firings (only the recurrence_suppressed metric and a log line see
 // them) — a future consumer needing raw firing frequency is the moment to
 // promote suppression to a first-class event kind, not before.
@@ -76,6 +83,10 @@ type RecurrenceStats interface {
 // decision and the seed's known-recurrence block are made from the same facts.
 type RecurrenceGate struct {
 	Cooldown time.Duration // 0 disables the COOLDOWN only; a human silence still applies
+	Max      time.Duration // caps the back-off; at or below Cooldown the quiet time is fixed
+
+	mu        sync.Mutex
+	announced map[string]time.Time
 }
 
 // priorForTrigger reads the trigger's recurrence snapshot: what earlier
@@ -173,7 +184,7 @@ func (g *RecurrenceGate) decide(req Request, prior outcome.TriggerRecurrence, no
 	switch {
 	case prior.Count == 0:
 		return recurrenceFirstLook
-	case now.Sub(prior.Last) >= g.Cooldown:
+	case now.Sub(prior.Last) >= g.window(req, prior):
 		return recurrenceCooldownLapsed
 	case !prior.Concluded():
 		return recurrenceNoAnswer // we still owe a real answer: retry
@@ -181,4 +192,75 @@ func (g *RecurrenceGate) decide(req Request, prior outcome.TriggerRecurrence, no
 		return recurrenceContested
 	}
 	return recurrenceSuppressed
+}
+
+// window is how long this trigger stays quiet: the cooldown, doubled for every look in a
+// row that found a cause already on record. A critical alert never backs off, because a new
+// cause behind it must be seen quickly.
+func (g *RecurrenceGate) window(req Request, prior outcome.TriggerRecurrence) time.Duration {
+	w := g.Cooldown
+	if w <= 0 || req.IsCritical() || g.Max <= w {
+		return w
+	}
+	for i := 0; i < prior.Streak && w < g.Max; i++ {
+		w *= 2
+	}
+	return min(w, g.Max)
+}
+
+// announce reports whether the quiet period that began with lastLook still has to be
+// announced for this trigger, and marks it announced. Entries older than the longest
+// quiet time can never match again and are dropped, so the map stays bounded.
+func (g *RecurrenceGate) announce(triggerKey string, lastLook, now time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if at, ok := g.announced[triggerKey]; ok && at.Equal(lastLook) {
+		return false
+	}
+	longest := max(g.Cooldown, g.Max)
+	for k, at := range g.announced {
+		if now.Sub(at) >= longest {
+			delete(g.announced, k)
+		}
+	}
+	if g.announced == nil {
+		g.announced = map[string]time.Time{}
+	}
+	g.announced[triggerKey] = lastLook
+	return true
+}
+
+// maxLineTitle bounds the alert title quoted in the "Still happening" line, in runes.
+const maxLineTitle = 200
+
+// announceStillHappening posts one line per quiet period for a suppressed trigger whose
+// last looks kept finding a known cause, so a longer silence is not read as a recovery.
+// A failed post is logged and not retried.
+func (li *LoopInvestigator) announceStillHappening(ctx context.Context, req Request, prior outcome.TriggerRecurrence) {
+	now := time.Now()
+	if li.Lines == nil || prior.Streak == 0 || !li.Recurrence.announce(req.TriggerKey, prior.Last, now) {
+		return
+	}
+	// The title is alert text: redacted, kept to one line, and escaped so that it cannot
+	// mention a channel or forge a link.
+	title := []rune(strings.Join(strings.Fields(redact.Secrets(req.Title)), " "))
+	cause := "Same cause as before."
+	if prior.CuratedURL != "" {
+		cause = fmt.Sprintf("Same cause as before: %s.", slackcard.EscapeMrkdwn(prior.CuratedURL))
+	}
+	line := fmt.Sprintf("Still happening: %s. %s Next look in %s.",
+		slackcard.EscapeMrkdwn(string(title[:min(len(title), maxLineTitle)])), cause,
+		shortWait(prior.Last.Add(li.Recurrence.window(req, prior)).Sub(now)))
+	if err := li.Lines.DeliverLine(ctx, line); err != nil {
+		li.Log.Warn("recurrence cooldown: still-happening line failed", "trigger_key", req.TriggerKey, "err", redact.Secrets(err.Error()))
+	}
+}
+
+// shortWait renders a wait to the minute: "30m", "2h", "1h50m".
+func shortWait(d time.Duration) string {
+	s := strings.TrimSuffix(max(d.Round(time.Minute), time.Minute).String(), "0s")
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }

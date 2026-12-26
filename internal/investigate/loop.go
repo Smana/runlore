@@ -232,6 +232,9 @@ type LoopInvestigator struct {
 	// prompt at every construction site, which is what keeps a 👎-recovery confirmation
 	// from being a rubber stamp.
 	TriggerHistory RecurrenceStats
+	// Lines, when set, is told once per quiet period that a trigger the Recurrence gate
+	// keeps suppressing is still happening. nil sends nothing.
+	Lines providers.LineNotifier
 
 	// OnRecall, when set, receives one RecallDecision per investigation whenever a
 	// Recall is configured and consulted — reporting whether instant recall fired,
@@ -499,7 +502,9 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 				"occurrences", prior.Count, "last_investigated", prior.Last,
 				"verdict", prior.Verdict, "prev_url", prior.CuratedURL,
 				"standing_answer", prior.Conclusive.Title, "standing_verdict", prior.Conclusive.Verdict,
-				"answered_at", prior.Conclusive.At, "standing_url", prior.Conclusive.CuratedURL)
+				"answered_at", prior.Conclusive.At, "standing_url", prior.Conclusive.CuratedURL,
+				"streak", prior.Streak, "quiet_for", li.Recurrence.window(req, prior))
+			li.announceStillHappening(ctx, req, prior)
 		}
 		return nil
 	}
