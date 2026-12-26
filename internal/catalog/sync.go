@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	git "github.com/go-git/go-git/v5"
@@ -204,6 +206,35 @@ func (s *Syncer) diffPaths(repo *git.Repository, from, to plumbing.Hash) *SyncDe
 	return d
 }
 
+// dropMirror removes the git mirror from dir so the next sync clones again: .git, and
+// every Markdown file, because one that upstream has since deleted would stay indexed.
+// Everything else stays. RunLore keeps its own state here (the outcome ledger and the
+// files beside it), and the next clone overwrites any other file it tracks.
+//
+// It works through os.Root, so a symlink in a cloned tree cannot lead it outside dir.
+func dropMirror(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // nothing was cloned yet
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.RemoveAll(".git"); err != nil {
+		return err
+	}
+	return fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
+		}
+		if d.IsDir() || !strings.EqualFold(filepath.Ext(path), ".md") {
+			return nil
+		}
+		return root.Remove(path)
+	})
+}
+
 // Sync clones the repo if the mirror is absent, otherwise brings it to the wanted
 // revision, and reports whether HEAD moved since the previous sync (true on the
 // first sync). The returned *SyncDelta names the changed/removed paths between the
@@ -253,7 +284,7 @@ func (s *Syncer) Sync(ctx context.Context) (bool, *SyncDelta, error) {
 		if cerr != nil {
 			// Drop the partial checkout so an interrupted/failed clone can't leave a
 			// half-written .git that wedges every future sync — the next tick re-clones.
-			_ = os.RemoveAll(s.Dir)
+			_ = dropMirror(s.Dir)
 			return nil, cerr
 		}
 		return repo, nil
@@ -267,7 +298,7 @@ func (s *Syncer) Sync(ctx context.Context) (bool, *SyncDelta, error) {
 		// A present-but-unreadable mirror (e.g. an earlier clone killed mid-write)
 		// would otherwise error on every Pull forever — discard it and re-clone.
 		s.Log.Warn("catalog mirror unreadable; re-cloning", "dir", s.Dir, "err", err)
-		if rmErr := os.RemoveAll(s.Dir); rmErr != nil {
+		if rmErr := dropMirror(s.Dir); rmErr != nil {
 			return false, nil, fmt.Errorf("remove corrupt mirror: %w", rmErr)
 		}
 		if repo, err = clone(); err != nil {
