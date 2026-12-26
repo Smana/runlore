@@ -233,7 +233,7 @@ func podStatus(p *corev1.Pod) providers.PodStatus {
 }
 
 // eventPageLimit is the per-page fetch size; eventMaxPages bounds the total pages
-// walked when a time window is set, so a busy namespace can't unbound the fetch.
+// walked, so a busy namespace can't unbound the fetch.
 const (
 	eventPageLimit = 200
 	eventMaxPages  = 10
@@ -251,10 +251,9 @@ func (r *Reader) Events(ctx context.Context, namespace, objectName string, warnO
 // EventsSince returns recent Events in a namespace, dropping any older than
 // sinceMinutes (0 = no lower bound), most-recent first.
 //
-// K2: the old code fetched a single Limit:200 page and only sorted newest-first
-// AFTER fetching — so in a busy namespace the newest events could sit on a page
-// never fetched. When a window is set we walk pages (bounded by eventMaxPages) and
-// keep every in-window event, so the newest in-window events are actually returned.
+// K2: the API server does not list events by time, and they are only sorted
+// newest-first AFTER fetching — so in a busy namespace the newest events can sit
+// on any page. Every page is walked (bounded by eventMaxPages), window or not.
 func (r *Reader) EventsSince(ctx context.Context, namespace, objectName string, warnOnly bool, sinceMinutes int) ([]providers.KubeEvent, error) {
 	var cutoff time.Time
 	if sinceMinutes > 0 {
@@ -270,17 +269,16 @@ func (r *Reader) EventsSince(ctx context.Context, namespace, objectName string, 
 	}
 	var kept []timedEvent
 
-	opts := metav1.ListOptions{Limit: eventPageLimit}
+	var selectors []string
 	if objectName != "" {
-		opts.FieldSelector = "involvedObject.name=" + objectName
+		selectors = append(selectors, "involvedObject.name="+objectName)
 	}
-	// Windowing walks pages until the window is fully covered; without a window we
-	// keep today's behavior exactly (a single Limit:200 page, no paging).
-	maxPages := 1
-	if !cutoff.IsZero() {
-		maxPages = eventMaxPages
+	if warnOnly {
+		// Selected by the API server, so Normal events cannot fill the pages.
+		selectors = append(selectors, "type="+corev1.EventTypeWarning)
 	}
-	for page := 0; page < maxPages; page++ {
+	opts := metav1.ListOptions{Limit: eventPageLimit, FieldSelector: strings.Join(selectors, ",")}
+	for page := 0; page < eventMaxPages; page++ {
 		list, err := r.client.CoreV1().Events(namespace).List(ctx, opts)
 		if err != nil {
 			return nil, fmt.Errorf("list events (%s): %w", namespace, err)
@@ -294,13 +292,17 @@ func (r *Reader) EventsSince(ctx context.Context, namespace, objectName string, 
 			if !cutoff.IsZero() && at.Before(cutoff) {
 				continue // outside the window
 			}
+			count := e.Count
+			if e.Series != nil {
+				count = max(count, e.Series.Count)
+			}
 			kept = append(kept, timedEvent{
 				ev: providers.KubeEvent{
 					Type:     e.Type,
 					Reason:   e.Reason,
 					Object:   e.InvolvedObject.Kind + "/" + e.InvolvedObject.Name,
 					Message:  e.Message,
-					Count:    e.Count,
+					Count:    count,
 					LastSeen: at,
 				},
 				at: at,
@@ -320,11 +322,18 @@ func (r *Reader) EventsSince(ctx context.Context, namespace, objectName string, 
 	return out, nil
 }
 
+// eventTime is when the event last fired: the latest of its three clocks. A
+// repeating events.k8s.io event leaves LastTimestamp empty and keeps EventTime at
+// the first sighting, so only its series says that it is still happening.
 func eventTime(e *corev1.Event) time.Time {
-	if !e.LastTimestamp.IsZero() {
-		return e.LastTimestamp.Time
+	at := e.LastTimestamp.Time
+	if e.EventTime.After(at) {
+		at = e.EventTime.Time
 	}
-	return e.EventTime.Time
+	if e.Series != nil && e.Series.LastObservedTime.After(at) {
+		at = e.Series.LastObservedTime.Time
+	}
+	return at
 }
 
 // AnyNode returns the providerID and region label of one arbitrary Ready node.
