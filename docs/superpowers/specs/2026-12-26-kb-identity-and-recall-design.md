@@ -58,7 +58,7 @@ A record is a candidate when it shares an object with the finding, in either rol
 
 - Merged entries come from the loaded catalog. Retired, draft and commons entries are never candidates.
 - Open PRs carry a hidden `runlore-identity` marker holding the resource, the alerting resource and the cause. PRs opened before this change have no marker, so only an equal fingerprint makes them candidates, with their title as the cause.
-- At most 8 candidates go to the model: merged entries first, then the newest PRs.
+- At most 8 candidates go to the model: merged entries first, then the newest open PRs. Rejected PRs are compared in a second call, only when the first finds no known cause.
 
 ### 3. The comparison (`internal/samecause`)
 

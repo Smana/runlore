@@ -291,7 +291,7 @@ Also from section 7 of the spec: a pattern whose resource a merged, active entry
 For the wiring: with `model`, or `jev` with a usable decider, `BuildCurateAgent` has neither `Suppress` nor `Dedup`; with `bm25` it has both.
 
 - [ ] **Step 2: Run them and see them fail.** Run: `go test ./internal/curator/ ./internal/app/ -run 'Reject|BuildCurateAgent' -v`
-- [ ] **Step 3: Implement.** Candidate order becomes merged entries, open PRs, closed PRs, still capped at 8. Export the label constants the curator needs from one place instead of copying the strings; if the import direction forbids it, move them to `providers`. A confident match on a closed PR logs its number at info and counts as `rejected` in `curations_total`. Rewrite the "Closing a PR" section of `reviewing-knowledge.md` around the three labels and the 90 days.
+- [ ] **Step 3: Implement.** Compare in two steps, each capped at 8: first with merged entries and open PRs, then, only when that finds no known cause, with the rejected PRs, permanent rejections first. A merged entry then always wins over a closed duplicate of it, and a known cause costs no extra call. Export the label constants the curator needs from one place instead of copying the strings; if the import direction forbids it, move them to `providers`. A confident match on a closed PR logs its number at info and counts as `rejected` in `curations_total`. Rewrite the "Closing a PR" section of `reviewing-knowledge.md` around the three labels and the 90 days.
 - [ ] **Step 4: Run the full test suite and the quality gate.** Expected: PASS.
 - [ ] **Step 5: Commit** `feat(curator): let a plain close expire after 90 days`
 
