@@ -482,7 +482,7 @@ func RunServe(version string, args []string) error {
 		// In-server grooming sweeps (leader-only, like the pollers above, so one
 		// replica grooms): the same passes as `lore curate`, on a timer, over the
 		// live ledger. Cancelled with workCtx on leadership loss.
-		if sw := BuildSweeper(cfg, ledger, aud, log); sw != nil {
+		if sw := BuildSweeper(cfg, ledger, cat, aud, log); sw != nil {
 			mode := config.SweepApply
 			if cfg.Curate.Sweeps.DryRun() {
 				mode = config.SweepDryRun

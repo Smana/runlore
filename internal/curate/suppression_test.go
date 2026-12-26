@@ -122,7 +122,7 @@ func TestSuppressNeverTouchesProtectedOrMarkerless(t *testing.T) {
 }
 
 func TestSuppressRespectsNeedsWorkAsRevise(t *testing.T) {
-	// needs-work is accept-with-changes (suppression.go suppressReviseLabels): a
+	// needs-work is accept-with-changes (providers.ClassifyClose): a
 	// re-draft after such a close is the RESUBMIT — it must stay open.
 	f := &fakeForge{prs: []providers.CuratedIssue{
 		{Number: 30, Body: body("fp-y"), Labels: []string{"runlore"}},

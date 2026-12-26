@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/providers"
 )
@@ -309,6 +310,43 @@ func TestRecurrenceRespectsVerdictsClosesAndOpenPRs(t *testing.T) {
 			}
 			if s := gf.openedInvs[0].RootCauses[0].Summary; !strings.Contains(s, tc.want) {
 				t.Fatalf("summary %q does not contain %q", s, tc.want)
+			}
+		})
+	}
+}
+
+// A merged, active entry that blames the resource is knowledge already: no gap issue.
+func TestRecurrenceNoGapWhereAnEntryBlamesTheResource(t *testing.T) {
+	blames := func(e catalog.Entry) func() []catalog.Entry {
+		return func() []catalog.Entry { return []catalog.Entry{e} }
+	}
+	for _, tc := range []struct {
+		name    string
+		entries func() []catalog.Entry
+		want    bool // a gap issue opens
+	}{
+		{"no catalog (lore curate)", nil, true},
+		{"blamed", blames(catalog.Entry{Resource: "apps/web"}), false},
+		{"blamed, under a pod name", blames(catalog.Entry{Resource: "apps/web-59598dbd57-ltkzw"}), false},
+		{"only the alerting side", blames(catalog.Entry{Resource: "apps/db", AlertResource: "apps/web"}), true},
+		{"only an affected resource", blames(catalog.Entry{Resource: "apps/db", AffectedResources: []string{"apps/web"}}), true},
+		{"retired", blames(catalog.Entry{Resource: "apps/web", Status: "retired"}), true},
+		{"draft", blames(catalog.Entry{Resource: "apps/web", Status: "draft"}), true},
+		{"commons", blames(catalog.Entry{Resource: "apps/web", Commons: true}), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for name, r := range map[string]Recurrence{
+				"gap":      {Ledger: fakeLedger{eps: unresolved("apps/web", 3)}},
+				"rejected": {Ledger: fakeLedger{eps: suppressedEpisodes("apps/web", "fp-web", 3)}, Suppressed: fakeSuppression{set: map[string]SuppressedEntry{"fp-web": {PRNumber: 7}}}},
+			} {
+				gf := &gapForge{recordingForge: &recordingForge{}}
+				r.Forge, r.Entries, r.Log = gf, tc.entries, discardLog()
+				if err := r.Run(context.Background()); err != nil {
+					t.Fatalf("Run: %v", err)
+				}
+				if got := len(gf.openedTitles) == 1; got != tc.want {
+					t.Errorf("%s: opened %v, want an issue: %v", name, gf.openedTitles, tc.want)
+				}
 			}
 		})
 	}

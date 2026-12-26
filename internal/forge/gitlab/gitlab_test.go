@@ -232,6 +232,26 @@ func TestListPRsByLabel(t *testing.T) {
 	}
 }
 
+// GitLab's "closed" state leaves merged merge requests out.
+func TestListClosedUnmergedPRsByLabel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() != "/api/v4/projects/o%2Fr/merge_requests" || r.URL.Query().Get("state") != "closed" || r.URL.Query().Get("labels") != "runlore" {
+			t.Fatalf("unexpected request: %s?%s", r.URL.EscapedPath(), r.URL.RawQuery)
+		}
+		_, _ = w.Write([]byte(`[{"iid":7,"title":"KB: A","description":"b","labels":["runlore"],"closed_at":"2026-06-01T12:00:00Z"},
+		  {"iid":8,"title":"KB: B","labels":["runlore"],"closed_at":null}]`))
+	}))
+	defer srv.Close()
+
+	prs, err := New(srv.URL, "o/r", "main", staticToken("tok")).ListClosedUnmergedPRsByLabel(context.Background(), "runlore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prs) != 2 || prs[0].Number != 7 || prs[0].ClosedAt.IsZero() || !prs[1].ClosedAt.IsZero() {
+		t.Fatalf("got %+v", prs)
+	}
+}
+
 // TestListPRsByLabelCarriesFingerprint drives the INBOUND half of the dedup
 // round trip end to end: an MR description carrying a fingerprint marker (the
 // shape OpenPR writes) must come back out of ListPRsByLabel intact enough for

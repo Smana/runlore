@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/providers"
 )
@@ -23,7 +24,8 @@ const gapTitlePrefix = "knowledge-gap: "
 // from the outcome ledger every run and opens an issue only when no knowledge-gap
 // issue for that pattern is open — so re-running never double-opens (no mutable store
 // or watermark). Closing that issue answers the occurrences before the close: only
-// later ones count again. An open KB PR for one of the incidents also holds it back.
+// later ones count again. An open KB PR for one of the incidents also holds it back, and
+// so does a merged entry that blames the resource (see Entries).
 //
 // ONE-OFF MIGRATION: patterns are grouped (and titled) by resource IDENTITY rather
 // than by the raw persisted string — see recurrencePattern. A gap issue already open
@@ -45,7 +47,10 @@ type Recurrence struct {
 	// deliberate "no": we respect it and never reopen the PR. Nil disables the branch
 	// (behaviour is then identical to the pre-suppression pass).
 	Suppressed SuppressionSource
-	Log        *slog.Logger
+	// Entries, when set, returns the merged catalog. A pattern whose resource a live
+	// entry blames (its resource field) opens no gap issue.
+	Entries func() []catalog.Entry
+	Log     *slog.Logger
 }
 
 // Run opens a knowledge-gap issue for each pattern that crosses the threshold and has
@@ -96,10 +101,11 @@ func (r Recurrence) Run(ctx context.Context) error {
 			open[p] = true
 		}
 	}
+	blamed := r.blamed()
 	// Suppressed entries first: their PR-linking escalation takes precedence over a
 	// plain gap issue on a colliding pattern.
 	for fp, a := range sup {
-		if a.count < thr || open[a.pattern] || a.answeredBy(openPR) {
+		if a.count < thr || open[a.pattern] || blamed[a.pattern] || a.answeredBy(openPR) {
 			continue
 		}
 		se := suppressed[fp]
@@ -110,7 +116,7 @@ func (r Recurrence) Run(ctx context.Context) error {
 		}
 	}
 	for pattern, a := range counts {
-		if a.count < thr || open[pattern] || a.answeredBy(openPR) {
+		if a.count < thr || open[pattern] || blamed[pattern] || a.answeredBy(openPR) {
 			continue
 		}
 		summary := fmt.Sprintf("RunLore could not resolve incidents on %q across %d occurrences — needs seeded knowledge or a RunLore fix.", pattern, a.count)
@@ -119,6 +125,21 @@ func (r Recurrence) Run(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// blamed returns the patterns a merged, active entry blames. Only its resource field
+// counts: a resource that alerted, or that the cause also affects, may break on its own.
+func (r Recurrence) blamed() map[string]bool {
+	out := map[string]bool{}
+	if r.Entries == nil {
+		return out
+	}
+	for _, e := range r.Entries() {
+		if e.Resource != "" && !e.Commons && e.Status != "retired" && e.Status != "draft" {
+			out[providers.ResourceIdentityRef(e.Resource)] = true
+		}
+	}
+	return out
 }
 
 // gapAgg accumulates one group of unanswered episodes: its count, the pattern that

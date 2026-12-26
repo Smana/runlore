@@ -223,6 +223,8 @@ config:
                                # Also the trigger for escalating a closed-unmerged (human-rejected) KB
                                # entry that keeps recurring: RunLore links the closed PR in a knowledge-gap
                                # issue rather than reopening it.
+    rejection_window: 2160h    # forge.dedup_backend model|jev: how long a PR closed with no label keeps
+                               # its cause from being filed again (90 days). not-kb-worthy never expires.
     # In-server scheduled sweeps (leader-only): the serve pod runs the grooming
     # passes on a timer whenever the KB forge (forge.kb_repo + forge.github_app) is
     # configured — no CronJob or shared ledger volume needed, and the ledger-backed

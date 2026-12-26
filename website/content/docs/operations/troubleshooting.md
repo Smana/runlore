@@ -316,6 +316,6 @@ The most useful series for triage (full list in [Observability]({{< relref "obse
 | `runlore_alerts_coalesced_total` / `_suppressed_total` | storm-coalescing / cooldown drops |
 | `runlore_investigations_completed_total{result}` | how investigations ended (incl. `timeout`, `error`) |
 | `runlore_recall_hits_total{result}` / `_rejections_total{reason}` | whether instant recall is working |
-| `runlore_curations_total{kind,result}` | KB PRs opened / coalesced / errored |
+| `runlore_curations_total{kind,result}` | KB PRs opened / coalesced / not filed as rejected / errored |
 | `runlore_leader` | which replica is the active leader |
 | `runlore_model_requests_total{provider,result}` | LLM call success vs error |

@@ -8,11 +8,15 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Smana/runlore/internal/audit"
+	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/config"
+	"github.com/Smana/runlore/internal/curate"
+	"github.com/Smana/runlore/internal/outcome"
 )
 
 // forgeConfigured returns a Config with working GitHub App credentials (a real
@@ -34,21 +38,21 @@ func forgeConfigured(t *testing.T) *config.Config {
 func TestBuildSweeperNilWhenOff(t *testing.T) {
 	cfg := forgeConfigured(t)
 	cfg.Curate.Sweeps.Mode = config.SweepOff
-	if sw := BuildSweeper(cfg, nil, audit.Nop{}, discardLog()); sw != nil {
+	if sw := BuildSweeper(cfg, nil, nil, audit.Nop{}, discardLog()); sw != nil {
 		t.Fatal("mode: off must not build a sweeper")
 	}
 }
 
 func TestBuildSweeperNilWithoutForge(t *testing.T) {
 	// No GitHub App / kb_repo: sweeps silently stay off — no new required config.
-	if sw := BuildSweeper(&config.Config{}, nil, audit.Nop{}, discardLog()); sw != nil {
+	if sw := BuildSweeper(&config.Config{}, nil, nil, audit.Nop{}, discardLog()); sw != nil {
 		t.Fatal("unconfigured forge must not build a sweeper")
 	}
 }
 
 func TestBuildSweeperDefaultsToDryRunAgent(t *testing.T) {
 	cfg := forgeConfigured(t) // Mode unset ⇒ dry-run
-	sw := BuildSweeper(cfg, nil, audit.Nop{}, discardLog())
+	sw := BuildSweeper(cfg, nil, nil, audit.Nop{}, discardLog())
 	if sw == nil {
 		t.Fatal("configured forge + default mode must build a sweeper")
 	}
@@ -80,7 +84,7 @@ func TestBuildSweeperWarnsWhenForgeUnusable(t *testing.T) {
 			cfg.Curate.Sweeps.Mode = config.SweepApply
 
 			var buf bytes.Buffer
-			if sw := BuildSweeper(cfg, nil, audit.Nop{}, captureLog(&buf)); sw != nil {
+			if sw := BuildSweeper(cfg, nil, nil, audit.Nop{}, captureLog(&buf)); sw != nil {
 				t.Fatal("an unusable forge must not build a sweeper")
 			}
 			rec := lastRecord(t, &buf)
@@ -95,5 +99,29 @@ func TestBuildSweeperWarnsWhenForgeUnusable(t *testing.T) {
 				t.Fatalf("log must name the forge provider: got %v want %q", rec["provider"], tc.wantProvider)
 			}
 		})
+	}
+}
+
+// The in-server sweep tells the gap-issue pass what the catalog already explains; without
+// a catalog it stays unset, as under `lore curate`.
+func TestBuildSweeperGivesRecurrenceTheCatalog(t *testing.T) {
+	ledger, err := outcome.New(filepath.Join(t.TempDir(), "ledger.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cat := range []*catalog.Catalog{catalog.NewEmpty(), nil} {
+		sw := BuildSweeper(forgeConfigured(t), ledger, cat, audit.Nop{}, discardLog())
+		var found bool
+		for _, p := range sw.Agent.Passes {
+			if r, ok := p.(curate.Recurrence); ok {
+				found = true
+				if (r.Entries != nil) != (cat != nil) {
+					t.Errorf("catalog %v: Entries set = %v", cat != nil, r.Entries != nil)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("no recurrence pass")
+		}
 	}
 }

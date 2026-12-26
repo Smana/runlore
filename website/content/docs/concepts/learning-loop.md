@@ -488,6 +488,10 @@ the out-of-server alternative (same passes, shared wiring — `--dry-run` there 
   by a human turns such a close into a rejection. Reconsideration stays with Recurrence's knowledge-gap escalation —
   suppression never argues with a human, it just stops re-asking.
 
+With `forge.dedup_backend` `model` or `jev`, **Dedup** and **Suppress** are not wired: the
+file-time gate compares causes before a PR opens, rejected PRs included
+([Closing a PR]({{< relref "reviewing-knowledge.md#closing-a-pr" >}})).
+
 Three further passes are also wired, all **ledger-backed** (they read the outcome
 ledger, so they stay source-neutral):
 
@@ -517,6 +521,8 @@ ledger, so they stay source-neutral):
   - **An open KB PR holds it back.** No gap issue opens while an open `runlore` PR
     carries the `DupFingerprint` of one of the counted occurrences: the knowledge is
     already waiting for review.
+  - **A merged entry holds it back.** In the in-server sweep, no gap issue opens for a resource
+    that a live merged entry blames (its `resource` field).
   - **Closed-unmerged escalation.** When a human closes a drafted KB PR *without
     merging*, that is a deliberate "not KB-worthy". RunLore does **not** reopen it (a
     reopen re-litigates a human "no" and resurrects exactly the entries humans reject).

@@ -941,6 +941,9 @@ func (c *Config) Validate() error {
 				c.Forge.DedupSkipAbove, c.Forge.DedupAnnotateAbove)
 		}
 	}
+	if w := c.Curate.RejectionWindow.Std(); w < 0 {
+		return fmt.Errorf("curate.rejection_window must not be negative, got %v", w)
+	}
 	// Retirement pass (opt-in): its knobs are only meaningful when enabled, and a
 	// disabled block is never validated. ApplyDefaults fills unset (0) values while
 	// enabled, so only an explicitly out-of-range setting reaches here. Floor is a

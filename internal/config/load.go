@@ -272,6 +272,9 @@ func ApplyDefaults(c *Config) {
 	if c.Forge.MinConfidence == 0 {
 		c.Forge.MinConfidence = 0.75
 	}
+	if c.Curate.RejectionWindow == 0 {
+		c.Curate.RejectionWindow = Duration(90 * 24 * time.Hour)
+	}
 	// Retirement pass defaults (opt-in): only fill the tuning knobs once the pass is
 	// enabled, so a disabled block stays at its zero value and never wires the pass
 	// in. Prior/Floor mirror the recall gate's outcome_prior/outcome_floor defaults

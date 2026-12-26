@@ -223,17 +223,23 @@ func buildGuardedForge(cfg *config.Config, tok ForgeToken, dryRun bool, aud audi
 // StaleAfter is honoured as-is: 0/unset disables the lifecycle sweep (Lifecycle.Run
 // returns early). The Helm chart ships config.curate.stale_after: 720h, so scheduled
 // runs sweep at 30 days; a bare `lore curate` with no config does suppress+dedup only.
+// Suppress and Dedup are left out when the curator compares causes (comparesByCause).
 //
 // line posts the Knowledge queue's Slack line; nil in dry-run, or when queue_issue.slack is off.
 // The queue pass is added whenever queue_issue.schedule is set, last, with or without a ledger.
 func BuildCurateAgent(cfg *config.Config, forge curate.GuardedForge, ledger *outcome.Ledger, line providers.LineNotifier, log *slog.Logger) curate.Agent {
-	agent := curate.Agent{Log: log, Passes: []curate.Pass{
-		// Suppress runs FIRST: a re-draft of a rejected entry must not survive long
-		// enough for Dedup to bless it as a cluster canonical.
-		curate.Suppress{Forge: forge, Source: curate.ClosedPRSuppression{Forge: forge}, Log: log},
-		curate.Dedup{Forge: forge, Log: log},
-		curate.Lifecycle{Forge: forge, StaleAfter: cfg.Curate.StaleAfter.Std(), Log: log},
-	}}
+	agent := curate.Agent{Log: log}
+	// Where the curator compares causes, duplicates and rejected causes are stopped before
+	// a PR opens, and these two passes would close the drafts it chose to file.
+	if !comparesByCause(cfg) {
+		agent.Passes = append(agent.Passes,
+			// Suppress runs FIRST: a re-draft of a rejected entry must not survive long
+			// enough for Dedup to bless it as a cluster canonical.
+			curate.Suppress{Forge: forge, Source: curate.ClosedPRSuppression{Forge: forge}, Log: log},
+			curate.Dedup{Forge: forge, Log: log},
+		)
+	}
+	agent.Passes = append(agent.Passes, curate.Lifecycle{Forge: forge, StaleAfter: cfg.Curate.StaleAfter.Std(), Log: log})
 	addQueueIssue := func() {
 		if cfg.Curate.QueueIssue.Enabled() {
 			qi := buildQueueIssue(cfg, forge, ledger, line, log)

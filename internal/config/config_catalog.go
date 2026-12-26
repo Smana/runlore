@@ -243,6 +243,9 @@ func (v VectorCache) IsEnabled() bool { return v.Enabled == nil || *v.Enabled }
 type Curate struct {
 	StaleAfter          Duration `yaml:"stale_after"`          // close unprotected KB PRs idle longer than this; 0 disables (default 720h)
 	RecurrenceThreshold int      `yaml:"recurrence_threshold"` // open a knowledge-gap issue after this many unresolved occurrences of a pattern; 0 ⇒ default 3
+	// RejectionWindow is how long a KB PR closed with no label keeps its cause from being
+	// filed again, when forge.dedup_backend compares causes (default 2160h).
+	RejectionWindow Duration `yaml:"rejection_window"`
 	// Retirement opens a human-reviewed "retire" PR for a merged catalog entry whose
 	// outcome factor stayed below Floor across at least MinObservations observations.
 	// Opt-in: the pass writes to the forge on a schedule, and retirement is a

@@ -139,8 +139,22 @@ func BuildCurator(cfg *config.Config, cat *catalog.Catalog, metrics *telemetry.M
 	if cat != nil { // assign via concrete check to avoid a typed-nil interface
 		cur.Catalog = cat
 	}
+	cur.RejectionWindow = cfg.Curate.RejectionWindow.Std()
 	wireComparer(cur, cfg, metrics, log)
 	return cur
+}
+
+// comparesByCause reports whether the configured backend can compare causes. It decides
+// both the curator's gate (wireComparer) and whether the groomer may still close PRs on
+// its own (BuildCurateAgent), so the two cannot disagree.
+func comparesByCause(cfg *config.Config) bool {
+	switch cfg.Forge.DedupBackend {
+	case "model":
+		return ModelConfigured(cfg)
+	case "jev":
+		return cfg.DecisionModelUsable()
+	}
+	return false
 }
 
 // wireComparer turns on the by-cause path for the backends that compare causes. Without
@@ -148,12 +162,18 @@ func BuildCurator(cfg *config.Config, cat *catalog.Catalog, metrics *telemetry.M
 // load-bearing part of that fallback: an operator who asked for a comparison must see
 // that the gate degraded rather than wonder why nothing changed.
 func wireComparer(cur *curator.Curator, cfg *config.Config, metrics *telemetry.Metrics, log *slog.Logger) {
+	if !comparesByCause(cfg) {
+		switch cfg.Forge.DedupBackend {
+		case "model":
+			log.Warn("forge.dedup_backend is model but no model is configured; falling back to the bm25 gate")
+		case "jev":
+			log.Warn("forge.dedup_backend is set but no decision model is usable; falling back to the bm25 gate",
+				"dedup_backend", cfg.Forge.DedupBackend, "decision_model_enabled", cfg.DecisionModel.Enabled)
+		}
+		return
+	}
 	switch cfg.Forge.DedupBackend {
 	case "model":
-		if !ModelConfigured(cfg) {
-			log.Warn("forge.dedup_backend is model but no model is configured; falling back to the bm25 gate")
-			return
-		}
 		// The recall reranker's choice of tier.
 		model := BuildVerifyModel(cfg)
 		if model == nil {
@@ -161,15 +181,7 @@ func wireComparer(cur *curator.Curator, cfg *config.Config, metrics *telemetry.M
 		}
 		cur.Comparer = samecause.LLM{Model: model, Metrics: metrics, Log: log}
 	case "jev":
-		dec := BuildDecider(cfg)
-		if dec == nil {
-			log.Warn("forge.dedup_backend is set but no decision model is usable; falling back to the bm25 gate",
-				"dedup_backend", cfg.Forge.DedupBackend, "decision_model_enabled", cfg.DecisionModel.Enabled)
-			return
-		}
-		cur.Comparer = samecause.Decision{Decider: dec, Metrics: metrics}
-	default:
-		return
+		cur.Comparer = samecause.Decision{Decider: BuildDecider(cfg), Metrics: metrics}
 	}
 	cur.DedupSkipAbove = cfg.Forge.DedupSkipAbove
 	cur.DedupAnnotateAbove = cfg.Forge.DedupAnnotateAbove

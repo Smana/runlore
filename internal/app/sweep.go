@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/Smana/runlore/internal/audit"
+	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/config"
 	"github.com/Smana/runlore/internal/curate"
 	"github.com/Smana/runlore/internal/outcome"
@@ -15,7 +16,7 @@ import (
 // off (curate.sweeps.mode: off) or the KB forge is not configured. No new required
 // config: with forge credentials already present, sweeps default to DRY-RUN — the
 // operator flips curate.sweeps.mode: apply to let them act.
-func BuildSweeper(cfg *config.Config, ledger *outcome.Ledger, aud audit.Auditor, log *slog.Logger) *curate.Sweeper {
+func BuildSweeper(cfg *config.Config, ledger *outcome.Ledger, cat *catalog.Catalog, aud audit.Auditor, log *slog.Logger) *curate.Sweeper {
 	if !cfg.Curate.Sweeps.Enabled() {
 		return nil
 	}
@@ -45,8 +46,16 @@ func BuildSweeper(cfg *config.Config, ledger *outcome.Ledger, aud audit.Auditor,
 	if ledger != nil && ledger.Enabled() {
 		l = ledger
 	}
+	agent := BuildCurateAgent(cfg, guarded, l, queueLine(cfg, cfg.Curate.Sweeps.DryRun(), log), log)
+	// Only the serve pod has the catalog loaded: `lore curate` leaves Entries nil.
+	for i, p := range agent.Passes {
+		if r, ok := p.(curate.Recurrence); ok && cat != nil {
+			r.Entries = cat.Entries
+			agent.Passes[i] = r
+		}
+	}
 	return &curate.Sweeper{
-		Agent:    BuildCurateAgent(cfg, guarded, l, queueLine(cfg, cfg.Curate.Sweeps.DryRun(), log), log),
+		Agent:    agent,
 		Interval: cfg.Curate.Sweeps.Interval.Std(),
 		Log:      log,
 	}
