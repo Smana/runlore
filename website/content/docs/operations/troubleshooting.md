@@ -130,13 +130,17 @@ for everything. Check `runlore_curations_total{kind="pr",result=…}` and the cu
 |---|---|---|
 | recalled answer (cache hit) | `msg="skipping curation of a recalled finding (cache hit, not novel)"` | expected — not novel |
 | below the quality bar | `msg="finding below the quality bar; chat-only, no KB artifact"` | expected — `confidence < forge.min_confidence` (default 0.75) |
-| duplicates a catalog entry | `msg="dedup: duplicates a catalog entry; not filing"` | expected — within `forge.dup_score` |
+| known cause | `msg="dedup: known cause; not filing"` with `record=` and `confidence=` | expected — at or above `forge.dedup_skip_above` |
+| cause you rejected | `msg="dedup: a human rejected this cause; not filing"` with `pr=` | expected — see [Closing a PR]({{< relref "/docs/concepts/reviewing-knowledge.md#closing-a-pr" >}}) |
+| healed by itself | `msg="self-healed; no PR until it returns"` | expected — filed if the cause returns within 30 days |
+| duplicates a catalog entry (`bm25` only) | `msg="dedup: duplicates a catalog entry; not filing"` | expected — within `forge.dup_score` |
 | coalesced onto an open PR | `msg="finding coalesced onto an open PR"` (`result="coalesced"`) | expected — added to an existing PR |
 | **opened** | `msg="curated as PR"` with the `url` | success |
 | **error** | `msg="curate findings"` with `err=` (`result="error"`) | a forge/GitHub-App problem — check App scopes & `forge.kb_repo` |
 
-If you expected a PR and got `chat-only` or `duplicates`, the finding simply wasn't novel/confident
-enough — tune `forge.min_confidence` / `forge.dup_score` if the thresholds are wrong for you.
+If you expected a PR and got one of the expected lines, the finding simply wasn't novel/confident
+enough — tune `forge.min_confidence` / `forge.dedup_skip_above` (`forge.dup_score` with `bm25`) if the
+thresholds are wrong for you.
 
 > Knowledge-gap **issues** (opened by the separate `lore curate` recurrence agent, not the live
 > curator) are **not** counted by any metric — they only log `msg="opened knowledge-gap issue"`.

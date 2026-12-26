@@ -488,7 +488,7 @@ the out-of-server alternative (same passes, shared wiring — `--dry-run` there 
   by a human turns such a close into a rejection. Reconsideration stays with Recurrence's knowledge-gap escalation —
   suppression never argues with a human, it just stops re-asking.
 
-With `forge.dedup_backend` `model` or `jev`, **Dedup** and **Suppress** are not wired: the
+With `forge.dedup_backend` `model` (the default when a model is configured) or `jev`, **Dedup** and **Suppress** are not wired: the
 file-time gate compares causes before a PR opens, rejected PRs included
 ([Closing a PR]({{< relref "reviewing-knowledge.md#closing-a-pr" >}})).
 

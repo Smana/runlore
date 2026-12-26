@@ -2363,9 +2363,6 @@ func TestRerankBackendDefaultsToTheLLM(t *testing.T) {
 	if got := c.Catalog.InstantRecall.RerankBackend; got != "llm" {
 		t.Fatalf("want the llm backend by default, got %q", got)
 	}
-	if c.Forge.DedupBackend != "bm25" {
-		t.Fatalf("want bm25 dedup by default, got %q", c.Forge.DedupBackend)
-	}
 }
 
 func minimalValidConfig(t *testing.T) *Config {

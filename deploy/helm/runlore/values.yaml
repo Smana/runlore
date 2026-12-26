@@ -398,12 +398,13 @@ config:
   #   #   github_api_url: https://api.ghe.example.com   # API (subdomain isolation)
   #   #   git_host: ghe.example.com                     # git remotes / clone auth
   #   # Bare hostname only: no scheme, path, port or userinfo.
-  #   # File-time dedup gate backend: bm25 (default: the exact fingerprint, then the
-  #   # dup_score threshold) | model (model.verify, else the main model, compares the
-  #   # finding's cause with merged entries and open PRs on the same resource) | jev (the
-  #   # decision model answers that question; requires decision_model.enabled).
-  #   # dedup_backend: bm25
-  #   # dedup_skip_above: 0.9      # model/jev: at or above this confidence, same cause: nothing new is filed. model defaults to 0.9, jev REQUIRES it
+  #   # File-time dedup gate backend: model (default when a model is configured:
+  #   # model.verify, else the main model, compares the finding's cause with merged entries
+  #   # and open PRs on the same resource) | bm25 (the exact fingerprint, then the
+  #   # dup_score threshold) | jev (the decision model answers the cause question; requires
+  #   # decision_model.enabled).
+  #   # dedup_backend: model
+  #   # dedup_skip_above: 0.85     # model/jev: at or above this confidence, same cause: nothing new is filed. model defaults to 0.85, jev REQUIRES it
   #   # dedup_annotate_above: 0.5  # model/jev: between this and skip_above, file with the suspect named in the PR description. model defaults to 0.5, jev REQUIRES it
   # Investigate signals (optional). metrics/logs enable query_metrics/query_logs.
   # metrics: { url: http://vmsingle.observability.svc:8429 }   # PromQL (VictoriaMetrics/Prometheus)

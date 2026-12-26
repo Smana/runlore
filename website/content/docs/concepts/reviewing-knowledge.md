@@ -160,9 +160,10 @@ see is closer to the ~28% worth keeping:
   `config_defect` is raised to `action_suggested`.
 - **`min_confidence`** (default `0.75`) — the quality bar. Findings the model
   isn't confident about stay chat-only, never a PR.
-- **`dup_score`** (default `5.0`) — the dedup threshold. A finding that closely
-  matches an existing catalog entry is coalesced (a comment on the open PR) or
-  dropped, instead of drafting a near-duplicate.
+- **`dedup_backend`** (default `model` when a model is configured) — the dedup gate. A
+  finding whose cause is already in a merged entry or an open PR on the same resource
+  opens no new PR: an open PR gets one updated comment. With `bm25`, the older gate,
+  `dup_score` (default `5.0`) sets how close the wording must be.
 
 None of these fabricate or hide knowledge — every skipped finding is still
 delivered to chat. They only decide what's worth a *permanent, reviewed* entry.
@@ -319,13 +320,13 @@ What a close means depends on its label:
 | `not-kb-worthy` (or `wontfix`) | never filed |
 | `needs-work` | filed again at once: you want a better draft |
 
-The table is what RunLore does when `forge.dedup_backend` is `model` or `jev`. The finding
+The table is what RunLore does when `forge.dedup_backend` is `model` (the default) or `jev`. The finding
 still reaches chat. An unsure match opens a PR marked as a possible duplicate of the one you
 closed. Merged entries and open PRs are compared on their own first, and rejected PRs only when
 none of them has the cause, so closing a duplicate does not silence the cause. A PR drafted
 before the gate compared causes blocks nothing.
 
-With the default `bm25` backend there is no 90 days: the groomer closes a later draft of the
+With the `bm25` backend there is no 90 days: the groomer closes a later draft of the
 same finding after a plain, `not-kb-worthy` or `wontfix` close, however old the close is.
 
 **RunLore's own closes are not rejections.** The curate passes close stale drafts themselves

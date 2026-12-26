@@ -250,13 +250,18 @@ func ApplyDefaults(c *Config) {
 	if c.Investigation.RecurrenceCooldownMax == 0 {
 		c.Investigation.RecurrenceCooldownMax = max(Duration(12*time.Hour), c.Investigation.RecurrenceCooldown)
 	}
+	// Causes are compared wherever a model can compare them.
 	if c.Forge.DedupBackend == "" {
 		c.Forge.DedupBackend = "bm25"
+		if c.Model.Configured() {
+			c.Forge.DedupBackend = "model"
+		}
 	}
-	// The model backend's bars have starting values; jev's stay required.
+	// The model backend's bars were measured with TestReplayLive (internal/samecause): on
+	// glm-5.2, no labelled pair of different causes scored above 0.72. jev's stay required.
 	if c.Forge.DedupBackend == "model" {
 		if c.Forge.DedupSkipAbove == 0 {
-			c.Forge.DedupSkipAbove = 0.9
+			c.Forge.DedupSkipAbove = 0.85
 		}
 		if c.Forge.DedupAnnotateAbove == 0 {
 			c.Forge.DedupAnnotateAbove = 0.5
@@ -271,7 +276,7 @@ func ApplyDefaults(c *Config) {
 	// gate fire on any hit at all, and a quality bar of 0 admits every finding.
 	// Filling them here is inert when no forge is configured (no curator is built).
 	if c.Forge.DupScore == 0 {
-		c.Forge.DupScore = 5.0
+		c.Forge.DupScore = DefaultDupScore
 	}
 	if c.Forge.MinConfidence == 0 {
 		c.Forge.MinConfidence = 0.75

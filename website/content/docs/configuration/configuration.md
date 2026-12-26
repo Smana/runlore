@@ -504,7 +504,7 @@ disclosure.
 `provider` (`github` — the default — or `gitlab`), `kb_repo` (GitHub: `owner/name`; GitLab: the
 project path, e.g. `group/project`, nested groups allowed), `base_branch` (default `main`),
 `github_api_url` (default `https://api.github.com`), `git_host` (default **derived**, see below),
-`dup_score` (default **5.0**), `min_confidence`
+`dup_score` (default **5.0**, read by the `bm25` dedup gate only), `min_confidence`
 (default **0.75**, the quality bar below which a finding is chat-only), `skip_verdicts` (default
 **empty** — draft every verdict). `github_app` — `app_id`, `installation_id`, and `private_key_ref`
 **or** `private_key_env`. `gitlab` — `base_url` (self-managed instance root; omit for gitlab.com) and
@@ -552,15 +552,18 @@ passed the quality bar, before a KB entry is drafted:
 
 | Value | What decides |
 |---|---|
-| `bm25` (default) | The exact fingerprint of a merged entry, then the `dup_score` threshold above, then an open PR with the same fingerprint. |
-| `model` | `model.verify`, else the main model, compares the finding's **cause** with the merged entries and open PRs that name the same resource, then, when none has it, with the rejected PRs: up to two calls. |
-| `jev` | The [`decision_model`](#decision_model--a-non-generative-decider) answers the same question. |
+| `model` (default when a model is configured) | `model.verify`, else the main model, compares the finding's **cause** with the merged entries and open PRs that name the same resource, then, when none has it, with the rejected PRs: up to two calls. |
+| `bm25` (default without a model) | The exact fingerprint of a merged entry, then the `dup_score` threshold above, then an open PR with the same fingerprint. |
+| `jev` | The [`decision_model`](#decision_model--a-non-generative-decider) answers the same question as `model`. |
 
 `model` without a configured model, and `jev` without a usable `decision_model`, fall back to `bm25`.
+`dup_score` has no effect with `model` or `jev`: a tuned value logs one warning at startup.
 
 `model` and `jev` answer with a confidence, read against two bars, `dedup_skip_above` and
 `dedup_annotate_above` (both in `(0,1]`, and `dedup_skip_above` must exceed `dedup_annotate_above`).
-`model` defaults them to `0.9` and `0.5`; `jev` requires both.
+`model` defaults them to `0.85` and `0.5`; `jev` requires both. The `0.85` was measured on 64 pairs of
+real drafts with one model (`glm-5.2`): no pair of different causes scored above `0.72`. Another model
+may be more or less sure of itself. `TestReplayLive` in `internal/samecause` runs the same test on yours.
 
 | Answer | Result |
 |---|---|
