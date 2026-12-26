@@ -185,6 +185,10 @@ type RecallDecision struct {
 	// the withdrawal meant for a caller (the eval harness, an operator) that needs to
 	// tell "the catalog entry was bad" from "the reviewer was down" apart.
 	VerifyUnavailable bool
+	// CulpritQuiet is true when an entry matched through a resource it does not
+	// blame, and nothing showed the blamed one failing (no sign, a checker error or no
+	// checker). Fired is false: the entry is only a lead for the full investigation.
+	CulpritQuiet bool
 }
 
 // LoopInvestigator is the ReAct investigation loop: it drives a ModelProvider with
@@ -919,10 +923,27 @@ func (li *LoopInvestigator) tryRecall(ctx context.Context, req Request, result *
 		}
 		return nearMiss, false
 	}
+	// The alert is on something the entry's cause can affect, not on what it blames:
+	// that may be failing for another reason, so the blamed resource must show the
+	// fault now. Otherwise the entry only leads a full investigation.
+	blamed, signs := entry.Resource, ""
+	if !entryAgreement(req.Workload, *entry, li.Recall.RequireWorkloadMatch).culprit {
+		var err error
+		if signs, err = li.culpritSigns(ctx, blamed); signs == "" {
+			li.Recall.reject(ctx, "culprit_quiet")
+			li.Log.Info("recall: nothing shows the blamed resource failing; running a full investigation with the entry as a lead",
+				"title", req.Title, "entry", entry.Path, "blamed", blamed, "checker", li.Recall.Culprit != nil, "err", err)
+			li.emitRecall(RecallDecision{CulpritQuiet: true})
+			return entry, false
+		}
+	}
 	li.Log.Info("instant recall (catalog hit; skipping the loop)",
 		"title", req.Title, "entry", entry.Path, "confidence", fmt.Sprintf("%.2f", conf))
 	rec := recalledInvestigation(req, *entry, conf)
 	rec, confirmTranscript := li.confirmRecall(ctx, req, rec)
+	if signs != "" {
+		rec, confirmTranscript = addCulpritSigns(rec, confirmTranscript, blamed, signs)
+	}
 	if confirmTranscript == nil {
 		// Could not confront the entry with current state — be less assertive
 		// so an unverifiable recall does not present at full recall confidence.

@@ -36,6 +36,8 @@ type OutcomeStats interface {
 // resource-less entries — the scopeless tier), then requires a clear margin over
 // the runner-up among those agreeing candidates, plus (in the loop) the
 // adversarial verify pass.
+// An entry matched through a resource it does not blame (alert_resource,
+// affected_resources) answers only once Culprit shows the blamed one failing.
 // Confidence is derived from those signals, never asserted — scores are
 // corpus-dependent and a stale hit must not silently replace an investigation.
 type Recall struct {
@@ -61,6 +63,10 @@ type Recall struct {
 	// default (catalog.instant_recall.rerank: nil ⇒ on). See the Reranker doc for the
 	// full rationale.
 	Rerank *Reranker
+
+	// Culprit looks at an entry's blamed resource before recall answers an alert that
+	// is on another resource of that entry. nil ⇒ such an alert is always investigated.
+	Culprit CulpritChecker
 
 	Outcome      OutcomeStats // optional; nil ⇒ no outcome decay
 	OutcomePrior float64      // k — Beta prior strength for decay (e.g. 2.0)
@@ -227,6 +233,9 @@ func (r *Recall) lookupWithUsage(ctx context.Context, req Request, spend *recall
 		return nil, 0, nil
 	}
 
+	// Retrieval's own best score, read before the reorder below moves it.
+	best := agreeing[0].Score
+	agreeing = blamedFirst(req.Workload, agreeing, r.RequireWorkloadMatch)
 	winner := agreeing[0]
 	score := winner.Score
 	if r.Metrics != nil {
@@ -246,12 +255,12 @@ func (r *Recall) lookupWithUsage(ctx context.Context, req Request, spend *recall
 		// the best structurally-agreeing candidate must clear a trivial retrieval-score
 		// floor. Below it, retrieval found nothing worth reranking; fall through to a full
 		// investigation WITHOUT making the call (asserted by the cost-guard test).
-		if score < r.Rerank.MinScore {
+		if best < r.Rerank.MinScore {
 			r.reject(ctx, "rerank_no_signal")
 			return nil, 0, nil
 		}
 		// Rank only the top-K structurally-agreeing candidates (bounded for cost). They
-		// are already in lexical order, so agreeing[:k] is the strongest few.
+		// are in lexical order, blamed matches first (blamedFirst).
 		k := r.Rerank.K
 		if k <= 0 || k > len(agreeing) {
 			k = len(agreeing)
@@ -279,11 +288,21 @@ func (r *Recall) lookupWithUsage(ctx context.Context, req Request, spend *recall
 		// Gate — margin among the structurally-agreeing candidates: a clear winner for
 		// this workload, not merely the top lexical hit. A lone agreeing hit must clear
 		// both the solo floor and the min score.
-		strength := entryAgrees(req.Workload, winner.Entry, r.RequireWorkloadMatch)
+		match := entryAgreement(req.Workload, winner.Entry, r.RequireWorkloadMatch)
+		strength := match.strength
+		// An entry that only lists the resource as affected is no rival to one that
+		// blames it: counting it would make an alert on the blamed resource harder to
+		// recall each time another cause listed that resource.
+		rivals := agreeing[1:]
+		if match.culprit {
+			rivals = slices.DeleteFunc(slices.Clone(rivals), func(h catalog.ScoredEntry) bool {
+				return !entryAgreement(req.Workload, h.Entry, r.RequireWorkloadMatch).culprit
+			})
+		}
 		margin = score
 		confident := score >= soloFloor && score >= minScore
-		if len(agreeing) > 1 {
-			margin = score - agreeing[1].Score
+		if len(rivals) > 0 {
+			margin = score - rivals[0].Score
 			confident = score >= minScore && margin >= marginGap
 		}
 		// A scopeless match carries zero structural evidence, so the margin gate alone
@@ -358,8 +377,7 @@ func (r *Recall) lookupWithUsage(ctx context.Context, req Request, spend *recall
 // with the rejected paths reported. Magnitude mode holds every fallback candidate
 // to the CONSERVATIVE solo bar (soloFloor AND minScore): the margin-over-runner-up
 // argument justified only the original winner, so a skipped-winner candidate gets
-// the same bar as a lone hit. Candidates arrive in lexical order, so the first one
-// below the bar ends the walk.
+// the same bar as a lone hit.
 func (r *Recall) outcomeFallback(ctx context.Context, req Request, agreeing []catalog.ScoredEntry, counts map[string]outcome.Aggregate, minScore, soloFloor float64, spend *recallSpend, rejected []string) (*catalog.Entry, float64, []string) {
 	if r.Rerank != nil {
 		// The rank verdict names ONE candidate, so a fallback needs a second — and
@@ -405,7 +423,7 @@ func (r *Recall) outcomeFallback(ctx context.Context, req Request, agreeing []ca
 	limit := min(len(agreeing), 1+maxOutcomeFallback)
 	for _, cand := range agreeing[1:limit] {
 		if cand.Score < soloFloor || cand.Score < minScore {
-			break // lexical order: nothing further clears the conservative bar
+			continue // blamed matches come first, so a later one may score higher
 		}
 		f, ok := r.outcomeGate(counts, cand.Entry.Path)
 		if !ok {
@@ -520,14 +538,17 @@ func entryActive(e catalog.Entry) bool {
 // here too, so an operator who has asked for strictness does not silently get this tier.
 // nearMissEntryAgrees is where the three recall fixes compose: a near-miss is judged by
 // the LOOSE gate (nearMissAgrees — it is a lead, not an answer) applied to BOTH resources
-// an entry carries (the fault locus, and the resource the originating alert fired on).
-// The stronger tier wins.
+// an entry carries (the fault locus, the resource the originating alert fired on, and
+// those its cause affects). The stronger tier wins.
 func nearMissEntryAgrees(reqW providers.Workload, e catalog.Entry, requireWorkload bool) matchStrength {
 	best := nearMissAgrees(reqW, e.Resource, requireWorkload)
 	if e.AlertResource != "" {
 		if s := nearMissAgrees(reqW, e.AlertResource, requireWorkload); s > best {
 			best = s
 		}
+	}
+	for _, ref := range e.AffectedResources {
+		best = max(best, nearMissAgrees(reqW, ref, requireWorkload))
 	}
 	return best
 }
@@ -603,23 +624,42 @@ const (
 	matchExact
 )
 
-// entryAgrees reports how strongly an alert's workload agrees with an ENTRY, matching
-// on EITHER resource the entry carries and keeping the stronger tier:
-//
-//   - Resource      — where the fault was FOUND (the investigation's conclusion)
-//   - AlertResource — where the ALERT that produced the entry FIRED (when different)
-//
-// Recall arrives with an alert's workload and nothing else. An entry indexed only by
-// its fault locus is therefore unreachable from the alert that would surface it, even
-// though that alert is exactly what produced it. Matching on either closes the loop
-// without weakening anything: AlertResource is an ADDITIONAL way to agree, never a
-// replacement, so hand-written entries and every entry curated before this field
-// existed (AlertResource == "") behave precisely as they did.
+// entryAgrees reports how strongly an alert's workload agrees with an ENTRY, on any
+// of the resources it carries. See entryAgreement for which one, which decides whether
+// recall may answer without looking at the blamed resource.
 func entryAgrees(reqW providers.Workload, e catalog.Entry, requireWorkload bool) matchStrength {
-	best := resourceAgrees(reqW, e.Resource, requireWorkload)
+	return entryAgreement(reqW, e, requireWorkload).strength
+}
+
+// agreement is how an alert's workload matches an entry, and through which role.
+type agreement struct {
+	strength matchStrength
+	// culprit is true when the alert is on the resource the entry blames. When false,
+	// the alert is only on something that cause can affect, which may be failing for
+	// another reason: the blamed resource must show the fault before the entry answers.
+	culprit bool
+}
+
+// entryAgreement matches an alert against the resources an entry carries:
+//
+//   - Resource          — where the fault was FOUND (the investigation's conclusion)
+//   - AlertResource     — where the ALERT that produced the entry FIRED (when different)
+//   - AffectedResources — what else the same cause hits
+//
+// Recall arrives with an alert's workload and nothing else, so an entry indexed only by
+// its fault locus is unreachable from the alerts that would surface it. The other two
+// are additional ways to agree, never replacements. The strongest tier wins, and the
+// blamed resource wins a tie. Affected refs match exactly: no namespace tier.
+func entryAgreement(reqW providers.Workload, e catalog.Entry, requireWorkload bool) agreement {
+	best := agreement{resourceAgrees(reqW, e.Resource, requireWorkload), true}
 	if e.AlertResource != "" {
-		if s := resourceAgrees(reqW, e.AlertResource, requireWorkload); s > best {
-			best = s
+		if s := resourceAgrees(reqW, e.AlertResource, requireWorkload); s > best.strength {
+			best = agreement{s, false}
+		}
+	}
+	for _, ref := range e.AffectedResources {
+		if s := resourceAgrees(reqW, ref, true); s > best.strength {
+			best = agreement{s, false}
 		}
 	}
 	return best

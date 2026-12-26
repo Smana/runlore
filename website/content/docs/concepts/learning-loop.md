@@ -191,7 +191,11 @@ flowchart TD
     G2 -- yes --> G3{"Gate 3 — Outcome decay<br/>is the entry's resolve-rate<br/>above the floor?"}
     G3 -- no --> FALL
     G3 -- yes --> CONF["Derive confidence (capped 0.90)<br/>× Bayesian resolve-rate factor"]
-    CONF --> CHK["Confirm vs current state + verify pass"]
+    CONF --> ROLE{"Is the alert on the resource<br/>the entry blames?"}
+    ROLE -- yes --> CHK["Confirm vs current state + verify pass"]
+    ROLE -- no --> CUL{"Does the blamed resource<br/>show a fault now?"}
+    CUL -- yes --> CHK
+    CUL -- "no, or cannot tell" --> FALL
     CHK --> SHORT["Short-circuit: deliver recalled answer"]
 ```
 
@@ -237,6 +241,11 @@ Why each gate exists:
   that are themselves resource-less — the weakest ("scopeless") tier: it always
   requires `solo_floor` + `min_score`, starts at reduced confidence, and
   `require_workload_match: true` disables it.
+- **Which resource agreed.** An entry can agree through the resource it blames
+  (`resource`), the one that first alerted (`alert_resource`) or those its cause also hits
+  (`affected_resources`, matched exactly: a bare namespace never matches one). Among
+  matches of equal strength the blaming entry ranks first, and under the margin gate the
+  others do not count against it.
 - **Gate 2 — relative margin.** The top agreeing hit must beat the runner-up by a
   configured gap (or clear a solo floor when there's only one). Because BM25 scores
   are corpus-dependent, RunLore trusts the *gap between candidates*, not an absolute
@@ -244,6 +253,19 @@ Why each gate exists:
 - **Gate 3 — outcome decay** (see §6). The entry's historical resolve-rate must be
   above a floor; a note that recalls but never resolves is rejected and forces a
   fresh investigation.
+
+**An alert that is not on the blamed resource** may be failing for another reason, so the
+entry answers only if the blamed resource shows a fault now
+(`internal/investigate/culprit.go`): a Warning event, or an unhealthy pod, of that
+controller in the last 60 minutes (Kubernetes keeps events about that long). A
+`PolicyViolation` Warning is not counted: policy engines re-emit it on every scan, for healthy
+workloads too. What is found
+is redacted, truncated, added to the evidence and handed to the verify pass. With no sign,
+a read error, no cluster access, or a blamed resource that is not `namespace/name` in the
+cluster (an ARN, a bare namespace), RunLore runs the full investigation with the entry as
+an unverified lead. This applies to `alert_resource` too, which used to recall on its own.
+One known limit: a pod that was evicted and came back healthy, with no Warning left, shows
+no sign, so that alert costs a full investigation.
 
 Then two safety backstops before the recalled answer is delivered:
 
@@ -439,8 +461,8 @@ The two load-bearing ideas:
 **One cause, several resources.** An entry's `resource` is where the fault was found and
 `alert_resource` is what alerted. When the same cause hits other objects, they are listed
 in the optional `affected_resources` frontmatter (`namespace/name`, one per controller:
-pod names are reduced). The list is indexed with the entry, so a search naming one of them
-can find it. Recall's structural gate (§3) does not read it yet.
+pod names are reduced). The list is indexed with the entry, and an alert on one of them can
+recall it once the blamed resource shows the fault (§3).
 
 **Phase-2 grooming** (`internal/curate/`) keeps the backlog healthy on a schedule. It
 runs **inside the serve pod** (leader-only, every `curate.sweeps.interval`, default 6 h)
