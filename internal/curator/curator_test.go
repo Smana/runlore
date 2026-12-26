@@ -26,6 +26,7 @@ import (
 type fakeForge struct {
 	openedPR  *providers.KBEntry
 	commented []int
+	repeats   []providers.Repeat
 	openPRs   []providers.CuratedIssue
 }
 
@@ -36,8 +37,9 @@ func (f *fakeForge) OpenPR(_ context.Context, e providers.KBEntry) (providers.Re
 func (f *fakeForge) ListPRsByLabel(_ context.Context, _ string) ([]providers.CuratedIssue, error) {
 	return f.openPRs, nil
 }
-func (f *fakeForge) CommentOnPR(_ context.Context, n int, _ string) error {
+func (f *fakeForge) UpsertRepeatComment(_ context.Context, n int, r providers.Repeat) error {
 	f.commented = append(f.commented, n)
+	f.repeats = append(f.repeats, r)
 	return nil
 }
 

@@ -27,6 +27,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Smana/runlore/internal/httpx"
@@ -54,6 +55,8 @@ type Client struct {
 	// dropped, which keeps New's signature stable for callers that don't have a
 	// logger. WithLogger attaches one.
 	log *slog.Logger
+	// selfID caches the token's own user id (see userID); 0 until read.
+	selfID atomic.Int64
 }
 
 // WithLogger attaches a logger used to report silent-degradation cases (see
@@ -396,9 +399,9 @@ func (c *Client) ListIssuesByLabel(ctx context.Context, label string) ([]provide
 	return c.listPaged(ctx, "issues", "opened", label)
 }
 
-// CommentOnPR posts a note on the MERGE REQUEST with this iid (the curation
-// duplicate-coalesce path). CommentOnIssue posts a note on the ISSUE with this
-// iid (the re-investigation path).
+// CommentOnPR posts a note on the MERGE REQUEST with this iid (the curation path:
+// thread notes and the first repeat comment). CommentOnIssue posts a note on the
+// ISSUE with this iid (the re-investigation path).
 //
 // This is the sharpest divergence from GitHub, and the reason
 // providers.CurationForge / ReinvestForge name the artifact kind in the METHOD

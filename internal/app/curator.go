@@ -34,6 +34,7 @@ import (
 type forgeClient interface {
 	providers.CurationForge
 	providers.ReinvestForge
+	CommentOnPR(ctx context.Context, number int, body string) error
 	IsPROpen(ctx context.Context, number int) (bool, error)
 	AppendToEntryOnPR(ctx context.Context, number int, body, key string) error
 }

@@ -368,7 +368,7 @@ func (c *Client) Comment(ctx context.Context, number int, body string) error {
 }
 
 // CommentOnPR and CommentOnIssue are the explicitly-scoped comment methods
-// providers.CurationForge / providers.ReinvestForge require. On GitHub they are
+// thread.Forge / providers.ReinvestForge require. On GitHub they are
 // literally the same call: issues and pull requests share ONE number sequence
 // and ONE comments endpoint (the issues-comments endpoint serves PR discussion
 // too), so a number names exactly one artifact and there is nothing to

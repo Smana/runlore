@@ -20,6 +20,7 @@ import (
 	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/kbvalidate"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 	"github.com/Smana/runlore/internal/telemetry"
 )
 
@@ -209,11 +210,11 @@ func (c *Curator) Curate(ctx context.Context, inv providers.Investigation) (prov
 	if n, ok, err := c.duplicateOpenPR(ctx, inv); err != nil {
 		c.Log.Warn("dedup: list open PRs failed", "err", err)
 	} else if ok {
-		// n came from ListPRsByLabel, so it is a PR/MR number — CommentOnPR, not
-		// the issue-scoped call (on GitLab the two number spaces are disjoint).
-		if err := c.Forge.CommentOnPR(ctx, n, coalesceComment(inv)); err != nil {
+		// n came from ListPRsByLabel, so it is a PR/MR number — a repeat goes on the
+		// PR, never on an issue (on GitLab the two number spaces are disjoint).
+		if err := c.Forge.UpsertRepeatComment(ctx, n, repeatOf(inv, time.Now())); err != nil {
 			c.recordCuration(ctx, "pr", "error")
-			return providers.Ref{}, fmt.Errorf("coalesce comment: %w", err)
+			return providers.Ref{}, fmt.Errorf("repeat comment: %w", err)
 		}
 		c.Log.Info("finding coalesced onto an open PR", "pr", n)
 		c.recordCuration(ctx, "pr", "coalesced")
@@ -378,18 +379,19 @@ func relatedEntries(hits []catalog.ScoredEntry) []providers.RelatedEntry {
 	return out
 }
 
-func coalesceComment(inv providers.Investigation) string {
-	cause := "(no root cause identified)"
-	if len(inv.RootCauses) > 0 && inv.RootCauses[0].Summary != "" {
+// repeatOf is the sighting recorded on the open PR. The cause and the resource are model and
+// alert text, redacted here because internal/providers imports no internal package.
+// SameCause stays false: only the trigger matched.
+func repeatOf(inv providers.Investigation, at time.Time) providers.Repeat {
+	resource := inv.AlertResource.Ref()
+	if resource == "" {
+		resource = inv.Resource.Ref()
+	}
+	var cause string
+	if len(inv.RootCauses) > 0 {
 		cause = inv.RootCauses[0].Summary
 	}
-	// The open-PR dedup keys on the trigger (resource+reason / alert fingerprint),
-	// not the cause, so name the cause observed this time: if it differs from the one
-	// documented in this PR, the symptom may now have a different root cause that the
-	// trigger-keyed dedup would otherwise hide.
-	return fmt.Sprintf(
-		"RunLore saw this incident again (confidence %.0f%%). Observed root cause this time: %s\n\n"+
-			"Coalesced onto this PR rather than re-filing (on alert/GitOps incidents the dedup key is the trigger, not the cause). "+
-			"If that differs from the root cause documented above, this symptom may now have a *different* cause — worth a human check.",
-		inv.Confidence*100, cause)
+	return providers.Repeat{
+		At: at, Resource: redact.Secrets(resource), Cause: redact.Secrets(cause), Confidence: inv.Confidence,
+	}
 }
