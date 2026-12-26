@@ -36,6 +36,16 @@ among the tools called:
 kubectl -n runlore logs deploy/runlore | grep 'tool=network_drops'
 ```
 
+A call that cannot reach Relay appears there too. In RunLore's `/metrics`, check that the calls succeed:
+
+```text
+runlore_tool_calls_total{result="ok",tool="network_drops"} 1
+```
+
+`result="error"` after 20 seconds usually means a NetworkPolicy blocks RunLore. Allow egress to port
+**4245**, where the Relay pod listens. The Service's port 80 is not enough: a policy is checked after
+the Service is resolved.
+
 ## Notes
 
 - **`network.provider: hubble` plus `network.hubble.url` both matter** — the provider selects the

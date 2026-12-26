@@ -143,7 +143,9 @@ networkPolicy:
         - namespaceSelector:
             matchLabels: { kubernetes.io/metadata.name: kube-system }
       ports:
-        - { protocol: TCP, port: 80 } # Hubble Relay gRPC — config.network.hubble.url
+        # Hubble Relay gRPC — config.network.hubble.url. The port of its POD, not the Service's
+        # 80: a policy is checked after the Service is resolved.
+        - { protocol: TCP, port: 4245 }
     # AWS control plane — config.cloud below. awsPodIdentity covers ONLY the
     # 169.254.170.23:80 credential fetch; the API calls themselves (cloudtrail, eks,
     # ec2, autoscaling, sts — all `*.eu-west-3.amazonaws.com` on 443) are ordinary
