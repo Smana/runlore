@@ -34,6 +34,7 @@ Usage:
   lore kb show <entry> [--config <path>] [--dir <catalog>]   print one KB entry (frontmatter card + body)
   lore kb serve [--config <path>] [--dir <catalog>] [--ledger <jsonl>] [--addr 127.0.0.1:8081]   serve the read-only KB HTML explorer locally
   lore kb import <src-dir> [--into <kb-dir>] [--dry-run] [--model]   convert existing runbooks/postmortems into OKF entries (cold-start seeding)
+  lore kb index <dir> [--check] [--init]   rebuild the generated blocks of index.md and log.md
   lore kb resolve --pr <n> --fix <url> --verdict resolved|persisting [--merge-sha <sha>] [--evidence <file>]   record an applied fix on an entry
   lore eval [--config <path>] [--cases <dir>]         replay recorded cases, score RCA identification
   lore eval --live [--scenarios <dir>] [--n 3]        live-fire on the cluster: grade coverage + RCA

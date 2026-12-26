@@ -220,9 +220,8 @@ Affected resource: Pod runlore-test/oom-app
 The **Decision card** makes the merge call quick; the **sections** make the entry
 reusable knowledge for the next person (and for RunLore's instant recall).
 
-The same PR also keeps the OKF bundle self-describing: the entry's link line is
-added to your `index.md` (when the bundle has one) and a `**Creation**` record is
-appended to `log.md` — all in the one diff you review.
+The entry is the only file the PR adds, on GitHub and GitLab alike, so merging one PR never makes
+another conflict. [`index.md` and `log.md`](#indexmd-and-logmd) are generated separately.
 
 > **Writing entries by hand?** The field-by-field contract — which frontmatter
 > keys the loader parses, which the merge gate requires, and what each one does
@@ -335,6 +334,27 @@ separate approval UI — your Git review *is* the gate.
   **automatically decayed out of recall** — so bad knowledge stops being used
   without anyone policing it. (See [the learning loop]({{< relref "learning-loop.md" >}}).)
 
+### `index.md` and `log.md`
+
+Each file can hold one generated block between two marker lines:
+
+```markdown
+<!-- runlore:generated:start -->
+<!-- runlore:generated:end -->
+```
+
+`lore kb index <dir>` rebuilds what is between them from the entries in `<dir>`: `index.md` lists
+them by type and title, `log.md` lists the dated ones (frontmatter `timestamp`), newest day first.
+Retired entries are left out. Text outside the block is yours, and a file without markers is left
+alone.
+
+| Flag | Effect |
+|---|---|
+| `--init` | adds the block to a file that has none, creating the file if it is missing |
+| `--check` | writes nothing, and exits non-zero when a block is out of date |
+
+Nothing runs it for you on a merge, so the two files lag behind until you do.
+
 ---
 
 ## 7. Label reference
@@ -425,14 +445,15 @@ that fires costs a human look, not an entry.
 It is a screen for obvious injection, not a proof of safety. Rewording, another language, lookalike
 letters, percent-encoding, base64 spaced in groups or shifted by a character with no separator, or a
 payload inside a code span all pass it. It
-does not read the PR's title and card, or `index.md` and `log.md`. It runs at a pass, so `ready-to-merge`
+does not read the PR's title and card, or an older PR's `index.md` and `log.md`. It runs at a pass, so `ready-to-merge`
 is not bound to a head: a push after a pass stands unscreened until the next one, which an adopter's own
 automation on that label must allow for. The intended boundary is that every reader receives entries
 as quoted data (RK11), which this check does not establish. Without `defer` the check does not run,
 and nothing changes for that install: a write to the PR leaves `accepted` where it is.
 
-**Conflicts.** Each merged entry appends to `index.md` and `log.md`, so one merge can make every
-other open entry PR conflict. Rebuilding one costs six writes and a CI run and restarts its stale
+**Conflicts.** A PR opened before entry PRs held the entry alone also appends to `index.md` and
+`log.md`, so one merge can make every other such PR conflict. Rebuilding one drops those two files
+and keeps the entry. It costs four writes and a CI run and restarts its stale
 clock. So `lore curate refresh-entries`, like the Queue pass and the queue issue under
 `factory.curation.defer`, rebuilds only a PR labelled `ready-to-merge` or, under `defer`, whose fix
 held its latest verification, at most 10 a run, and stops if GitHub answers 403 or 429. For any other
@@ -440,7 +461,7 @@ PR a human is about to review, `lore curate refresh-entries --pr <n>` rebuilds t
 
 Either way, a rebuild happens only when the branch was made by RunLore (`runlore/kb-` and a slug),
 every commit is authored by `runlore[bot]`, committed by GitHub's `web-flow` and verified, and the
-change is one entry plus those two files. A push to a labelled PR removes `ready-to-merge` first,
+change is one entry, plus at most those two files. A push to a labelled PR removes `ready-to-merge` first,
 so the label never stands on a head nobody verified.
 
 A conflicting PR that is not rebuilt is listed in Decide with the risk `conflict`, unless a higher

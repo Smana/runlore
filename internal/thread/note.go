@@ -607,8 +607,8 @@ func conceptDescription(tc Context, n Note, claim string) string {
 //
 // The defusal is what makes this safe to put in FRONTMATTER, and it is the half
 // noteField does not do. A title and a description are not read only out of the
-// YAML: okf.UpdateIndex interpolates both into index.md as `- [%s](%s) — %s`,
-// okf.UpdateLog interpolates the title into log.md, and github.prBody puts the
+// YAML: okf.BuildIndex interpolates both into index.md as `- [%s](%s) — %s`,
+// okf.BuildLog interpolates the title into log.md, and github.prBody puts the
 // description in the pull-request body — three markdown renderers, none of which
 // defuses anything (prBody applies the image regex alone, and that copy still
 // carries the raw-HTML gap its own comment admits). All three write a PERMANENT,

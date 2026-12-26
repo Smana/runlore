@@ -30,7 +30,7 @@ const defaultKBServeAddr = "127.0.0.1:8081"
 // sync` remains the machine/ops write surface; `lore kb` is how a person asks
 // "what do we already know about this?" without an MCP client or a cluster.
 func RunKB(args []string) error {
-	const usage = "usage: lore kb search <query> [flags] | lore kb show <entry> [flags] | lore kb serve [flags] | lore kb import <src-dir> [flags] | lore kb resolve --pr <n> --fix <url> --verdict resolved|persisting [flags]"
+	const usage = "usage: lore kb search <query> [flags] | lore kb show <entry> [flags] | lore kb serve [flags] | lore kb import <src-dir> [flags] | lore kb index <dir> [--check] [--init] | lore kb resolve --pr <n> --fix <url> --verdict resolved|persisting [flags]"
 	if len(args) == 0 {
 		return fmt.Errorf("%s", usage)
 	}
@@ -43,6 +43,8 @@ func RunKB(args []string) error {
 		return runKBServe(args[1:], os.Stderr)
 	case "import":
 		return runKBImport(args[1:], os.Stdout)
+	case "index":
+		return runKBIndex(args[1:], os.Stdout)
 	case "resolve":
 		return runKBResolve(args[1:], os.Stdout)
 	}

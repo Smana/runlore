@@ -21,7 +21,7 @@ const (
 	BotLogin = "runlore[bot]"
 	// entryBranchPrefix names the branches OpenPR creates, the only ones a rebuild touches.
 	entryBranchPrefix = "runlore/kb-"
-	// maxRebuildsPerRun bounds one pass: a rebuild is six writes and a CI run.
+	// maxRebuildsPerRun bounds one pass: a rebuild is four writes and a CI run.
 	maxRebuildsPerRun = 10
 )
 
@@ -43,7 +43,7 @@ type RefreshResult struct {
 }
 
 // RefreshEntries rebuilds a conflicting entry PR on the current base, when every commit on it is
-// RunLore's own. The first merge conflicts the whole backlog, and a rebuild is six writes, a CI run
+// RunLore's own. The first merge conflicts the whole backlog, and a rebuild is four writes, a CI run
 // and a fresh updated_at, which the stale sweep reads. So a pass rebuilds only what can use it: a PR
 // labelled ready-to-merge or with a held latest observation, at most maxRebuildsPerRun of them, and
 // it stops on a 403 or 429. Any other conflicting PR is listed for Decide, and nothing is written to
@@ -236,7 +236,7 @@ func (r RefreshEntries) refuse(number int, res *RefreshResult, why string) {
 
 // rebuildable reports whether a rebuild would lose nothing: every commit is the bot's (the forge
 // reports no login for a commit it did not write and sign itself), on a head in this repository,
-// and the whole change is one entry and the two files a rebuild writes again.
+// and the whole change is one entry, plus the two files an older PR carries and a rebuild drops.
 func rebuildable(st providers.EntryPRState) bool {
 	if st.Fork || st.Truncated || len(st.CommitAuthors) == 0 {
 		return false

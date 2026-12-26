@@ -137,8 +137,8 @@ func (e *statusError) Error() string {
 }
 
 // isNotFound reports whether err is a statusError carrying a 404 — "this
-// resource does not exist here". Used by getRawFile, where a missing bundle file
-// is an expected, non-error outcome rather than a failure.
+// resource does not exist here". Used where a missing file is an expected, non-error
+// outcome rather than a failure.
 //
 // It is deliberately NOT used to guess an artifact's KIND from a number. That
 // idiom works on GitHub (github.Client.IsPROpen), where issues and PRs share one
@@ -244,9 +244,8 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 // there is no separate branch-creation round trip. And GitLab's create-MR call
 // accepts `labels` directly, so there is no follow-up label call either.
 //
-// The same one-call shape absorbs OKF bundle maintenance: the index.md/log.md
-// writes are extra ACTIONS on the entry's own commit (see bundleActions), where
-// GitHub needs four further round trips against the branch it just made.
+// The entry is the only file the commit writes: index.md and log.md are generated after merges
+// (okf.BuildIndex, okf.BuildLog).
 func (c *Client) OpenPR(ctx context.Context, e providers.KBEntry) (providers.Ref, error) {
 	slug := slugify(e.Title)
 	now := time.Now().Unix()
@@ -256,10 +255,6 @@ func (c *Client) OpenPR(ctx context.Context, e providers.KBEntry) (providers.Ref
 	actions := []map[string]any{
 		{"action": "create", "file_path": path, "content": renderEntry(e)},
 	}
-	// Read the bundle files from the TARGET branch: `branch` doesn't exist yet,
-	// the same commit call is what creates it.
-	actions = append(actions, c.bundleActions(ctx, e, path, c.baseBranch)...)
-
 	commitBody := map[string]any{
 		"branch":         branch,
 		"start_branch":   c.baseBranch,

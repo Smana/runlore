@@ -243,8 +243,7 @@ func readDoc(t *testing.T, path string) string {
 // draftedEntry drives the REAL github.Client.OpenPR against a stub GitHub API and
 // returns the OKF markdown it wrote for the entry — the drafter's actual output,
 // which is the only honest source for what a fresh draft's frontmatter contains.
-// Only the FIRST contents PUT is captured: that is the entry itself, before the
-// best-effort bundle maintenance writes index.md/log.md.
+// Only the FIRST contents PUT is captured: that is the entry itself.
 func draftedEntry(t *testing.T) string {
 	t.Helper()
 	var entry string

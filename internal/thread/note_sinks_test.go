@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/okf"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/thread"
@@ -29,13 +30,23 @@ func noteEntry(t *testing.T, note string) providers.KBEntry {
 	)
 }
 
+// generated renders the generated file holding e, as `lore kb index` writes it once e is merged.
+func generated(t *testing.T, build func([]byte, []catalog.Entry) ([]byte, bool), e providers.KBEntry) string {
+	t.Helper()
+	out, ok := build(okf.AppendGeneratedBlock(nil), []catalog.Entry{okf.AsEntry(e, okf.Meta{Timestamp: "2026-08-14"}, "concepts/n.md")})
+	if !ok {
+		t.Fatal("the generated file was not built")
+	}
+	return string(out)
+}
+
 // TestNoteIdentityFieldsAreDefusedInEveryBundleSink is the test whose absence
 // made this invisible: everything pinned the entry's own fields, and nothing
 // pinned what the FORGE then writes with them.
 //
 // An entry's title and description are not read only out of its YAML. Both are
-// interpolated raw into index.md by okf.UpdateIndex ("- [%s](%s) — %s"), the
-// title into log.md by okf.UpdateLog, and the description into the pull-request
+// interpolated raw into index.md by okf.BuildIndex ("- [%s](%s) — %s"), the
+// title into log.md by okf.BuildLog, and the description into the pull-request
 // body by github.prBody — permanent, merged, markdown-rendered repository files.
 // Since the note-identity fix, both fields are arbitrary chat text from any
 // channel member, where before this the description was a fixed sentence and the
@@ -80,8 +91,8 @@ func TestNoteIdentityFieldsAreDefusedInEveryBundleSink(t *testing.T) {
 			sinks := map[string]string{
 				"entry title":       e.Title,
 				"entry description": e.Description,
-				"index.md":          string(okf.UpdateIndex([]byte("# Index\n\n## Concepts\n"), e, "concepts/n.md")),
-				"log.md":            string(okf.UpdateLog(nil, e, "concepts/n.md", "2026-08-14")),
+				"index.md":          generated(t, okf.BuildIndex, e),
+				"log.md":            generated(t, okf.BuildLog, e),
 			}
 			for where, got := range sinks {
 				for _, b := range tt.banned {
@@ -127,8 +138,8 @@ func TestNoteTitleCannotHijackTheBundleLink(t *testing.T) {
 		t.Run(note, func(t *testing.T) {
 			e := noteEntry(t, note)
 			for name, doc := range map[string]string{
-				"index.md": string(okf.UpdateIndex([]byte("# Index\n\n## Concepts\n"), e, "concepts/n.md")),
-				"log.md":   string(okf.UpdateLog(nil, e, "concepts/n.md", "2026-08-14")),
+				"index.md": generated(t, okf.BuildIndex, e),
+				"log.md":   generated(t, okf.BuildLog, e),
 			} {
 				line := ""
 				for _, l := range strings.Split(doc, "\n") {
