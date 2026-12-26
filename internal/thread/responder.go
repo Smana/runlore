@@ -26,9 +26,9 @@ import (
 	"github.com/Smana/runlore/internal/telemetry"
 )
 
-// Forge is the write surface a thread note needs. It is providers.CurationForge
-// plus two calls the curator has no use for — narrowed and restated here so the
-// responder declares exactly the calls it makes and can be faked in one struct.
+// Forge is the write surface a thread note needs: the calls the responder makes,
+// restated here rather than borrowed from providers.CurationForge so it can be
+// faked in one struct.
 type Forge interface {
 	CommentOnPR(ctx context.Context, number int, body string) error
 	OpenPR(ctx context.Context, e providers.KBEntry) (providers.Ref, error)

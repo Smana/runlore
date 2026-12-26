@@ -254,14 +254,15 @@ type KBUpdateNotifier interface {
 }
 
 // CurationForge is the forge surface the curator's file-time gate needs: open a
-// drafted PR, list open KB PRs (dedup), and comment to coalesce duplicates.
+// drafted PR, list open KB PRs (dedup), and record a repeat on one of them.
 type CurationForge interface {
 	OpenPR(ctx context.Context, entry KBEntry) (Ref, error)
 	ListPRsByLabel(ctx context.Context, label string) ([]CuratedIssue, error)
-	// CommentOnPR posts a comment on the PULL REQUEST / MERGE REQUEST numbered
-	// `number`. See the scoped-comment note on ReinvestForge.CommentOnIssue for
-	// why the artifact kind is in the method name rather than left to the forge.
-	CommentOnPR(ctx context.Context, number int, body string) error
+	// UpsertRepeatComment records one more sighting on the PULL REQUEST / MERGE
+	// REQUEST numbered `number`, in the single comment that carries the RepeatState
+	// marker. It edits only a comment RunLore wrote, and posts one only when there is
+	// none (see NextRepeatComment). The caller redacts r.
+	UpsertRepeatComment(ctx context.Context, number int, r Repeat) error
 }
 
 // CuratedIssue is a minimal view of a curated KB issue, used by the re-investigate

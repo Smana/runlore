@@ -313,6 +313,9 @@ func (f *entryForge) ListPRsByLabel(context.Context, string) ([]providers.Curate
 }
 
 func (f *entryForge) CommentOnPR(context.Context, int, string) error { return nil }
+func (f *entryForge) UpsertRepeatComment(context.Context, int, providers.Repeat) error {
+	return nil
+}
 
 func (f *entryForge) IsPROpen(context.Context, int) (bool, error) { return true, nil }
 
