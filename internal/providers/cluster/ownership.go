@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/Smana/runlore/internal/providers"
@@ -252,10 +253,14 @@ func lastAppliedDrift(om ownerMeta) *providers.DriftVerdict {
 }
 
 // specSubsetMatches reports whether every field present in the last-applied spec
-// (want) still holds the same value in the live spec (got). Maps recurse key-by-key;
-// slices and scalars must equal. A field the user applied that live no longer matches
-// means someone edited it out-of-band → drift. Server-added fields (present in live,
-// absent in want) are ignored — they are defaults, not drift.
+// (want) still holds the same value in the live spec (got). A field the user applied
+// that live no longer matches means someone edited it out-of-band → drift.
+//
+// What the API server does by itself is not drift:
+//   - it adds defaults, also inside list items such as containers and ports, so lists
+//     are compared item by item, each one as a subset;
+//   - it drops empty values (null, false, "", 0, {} and []);
+//   - it rewrites quantities ("1000m" becomes "1").
 func specSubsetMatches(want, got any) bool {
 	switch w := want.(type) {
 	case map[string]any:
@@ -266,6 +271,9 @@ func specSubsetMatches(want, got any) bool {
 		for k, wv := range w {
 			gv, ok := g[k]
 			if !ok {
+				if isEmptyValue(wv) {
+					continue
+				}
 				return false // an applied field vanished from live → drift
 			}
 			if !specSubsetMatches(wv, gv) {
@@ -273,7 +281,48 @@ func specSubsetMatches(want, got any) bool {
 			}
 		}
 		return true
+	case []any:
+		g, ok := got.([]any)
+		if !ok || len(w) != len(g) {
+			return false
+		}
+		for i := range w {
+			if !specSubsetMatches(w[i], g[i]) {
+				return false
+			}
+		}
+		return true
 	default:
-		return reflect.DeepEqual(want, got)
+		return reflect.DeepEqual(want, got) || sameQuantity(want, got)
 	}
+}
+
+// isEmptyValue reports whether v is a value the API server leaves out of the live object.
+func isEmptyValue(v any) bool {
+	switch t := v.(type) {
+	case nil:
+		return true
+	case map[string]any:
+		for _, e := range t {
+			if !isEmptyValue(e) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		return len(t) == 0
+	default:
+		return reflect.ValueOf(v).IsZero()
+	}
+}
+
+// sameQuantity reports whether two scalars are the same Kubernetes quantity in two
+// spellings, such as "1024Mi" and "1Gi", or the number 2 and "2".
+func sameQuantity(want, got any) bool {
+	w, err := resource.ParseQuantity(fmt.Sprint(want))
+	if err != nil {
+		return false
+	}
+	g, err := resource.ParseQuantity(fmt.Sprint(got))
+	return err == nil && w.Cmp(g) == 0
 }
