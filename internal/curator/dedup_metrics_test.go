@@ -13,8 +13,8 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
-	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/samecause"
 	"github.com/Smana/runlore/internal/telemetry"
 )
 
@@ -61,26 +61,24 @@ func decideSeries(t *testing.T, reader *sdkmetric.ManualReader, result string) (
 }
 
 // TestDedupDeciderCallsAreMetered: the curator's decider calls land on the same
-// request and latency series as the reranker's (see sameIncidentPattern), and a 200
-// that carries no answer counts as an error, since curation falls back exactly as on
-// one.
+// request and latency series as the reranker's (see samecause.Decision), and a 200
+// that carries no answer counts as an error.
 func TestDedupDeciderCallsAreMetered(t *testing.T) {
-	hit := catalog.ScoredEntry{Entry: catalog.Entry{Path: "incidents/x.md", Title: "x"}, Score: 0.49}
 	for _, tc := range []struct {
 		name   string
 		dec    providers.Decider
 		result string
 	}{
-		{"a successful call counts as ok", fakeDecider{noul: 0.2}, "ok"},
+		{"a successful call counts as ok", fakeDecider{confidence: 0.2}, "ok"},
 		{"a failed call counts as error", fakeDecider{err: errors.New("401")}, "error"},
 		{"a 200 with no answer counts as error", fakeDecider{noAnswer: true}, "error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, reader := meteredInstruments(t)
-			c := newCurator(&fakeForge{}, multiScored{hits: []catalog.ScoredEntry{hit}})
-			c.Decider, c.Metrics = tc.dec, m
+			c := newCurator(&fakeForge{}, entryCatalog{harborEntry})
+			c.Comparer = samecause.Decision{Decider: tc.dec, Metrics: m}
 			c.DedupSkipAbove, c.DedupAnnotateAbove = 0.85, 0.60
-			if _, err := c.Curate(context.Background(), goodFinding()); err != nil {
+			if _, err := c.Curate(context.Background(), harborFinding()); err != nil {
 				t.Fatalf("Curate: %v", err)
 			}
 			if requests, latency := decideSeries(t, reader, tc.result); requests != 1 || latency != 1 {
@@ -88,25 +86,5 @@ func TestDedupDeciderCallsAreMetered(t *testing.T) {
 					tc.result, requests, latency)
 			}
 		})
-	}
-}
-
-// TestDedupDeciderSkipsNoiseFloorHits: below the dedup floor the decider is not asked
-// and the BM25 gate decides, as it always did (see Curate).
-func TestDedupDeciderSkipsNoiseFloorHits(t *testing.T) {
-	noise := catalog.ScoredEntry{Entry: catalog.Entry{Path: "incidents/unrelated.md", Title: "unrelated"}, Score: relatedFloor / 4}
-	dec := &recordingDecider{noul: 0.99} // would be a confident duplicate, if asked
-	f := &fakeForge{}
-	c := newCurator(f, multiScored{hits: []catalog.ScoredEntry{noise}})
-	c.Decider = dec
-
-	if _, err := c.Curate(context.Background(), goodFinding()); err != nil {
-		t.Fatalf("Curate: %v", err)
-	}
-	if dec.state != "" {
-		t.Fatalf("the decider was asked about a noise-floor hit (score %v):\n%s", noise.Score, dec.state)
-	}
-	if f.openedPR == nil {
-		t.Fatal("a noise-floor hit is not a duplicate: the finding must file")
 	}
 }

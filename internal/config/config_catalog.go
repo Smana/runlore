@@ -394,17 +394,17 @@ type Forge struct {
 	// forever. A bare host: no scheme, path, port, userinfo, and ASCII only.
 	GitHost string `yaml:"git_host"`
 
-	// DedupBackend selects the file-time dedup gate: "bm25" (default, the DupScore
-	// threshold below) or "jev" (a decision model answers "same incident pattern?" —
-	// asked only for a top BM25 hit at or above the related-entries floor of 0.2, below
-	// which the bm25 gate decides as it always did).
+	// DedupBackend selects the file-time dedup gate: "bm25" (default: the exact
+	// fingerprint, then the DupScore threshold), "model" (model.verify, else the main
+	// model, compares the finding's cause with the records on the same resource) or
+	// "jev" (the decision model answers that question). model falls back to bm25 when
+	// no model is configured, jev when no decision model is usable.
 	DedupBackend string `yaml:"dedup_backend"`
-	// DedupSkipAbove / DedupAnnotateAbove are the jev backend's band edges. Above skip:
-	// do not file, record a confirmation. Between: file, naming the suspect in the PR/MR
-	// description (never in the entry, which is what gets committed — see
-	// providers.KBEntry.SuspectedDuplicate). Below annotate: file as today. Both are
-	// REQUIRED when DedupBackend is jev — a
-	// default nobody measured would be invented rather than chosen.
+	// DedupSkipAbove / DedupAnnotateAbove are the bars on that comparison's confidence.
+	// At or above skip: a known cause, nothing new is filed. Between: file, naming the
+	// suspect in the PR/MR description (never in the entry, which is what gets committed —
+	// see providers.KBEntry.SuspectedDuplicate). Below annotate: file as usual. model
+	// defaults them to 0.9 and 0.5; jev requires both.
 	DedupSkipAbove     float64 `yaml:"dedup_skip_above"`
 	DedupAnnotateAbove float64 `yaml:"dedup_annotate_above"`
 }

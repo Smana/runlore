@@ -19,6 +19,7 @@ import (
 
 	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/samecause"
 	"github.com/Smana/runlore/internal/telemetry"
 )
 
@@ -479,12 +480,13 @@ func TestCurateRecordsDedupScore(t *testing.T) {
 	}
 }
 
-// fakeDecider answers one noul question with a canned probability, or fails, or —
-// noAnswer — answers nothing at all (a 200 whose payload lacks the question asked).
+// fakeDecider answers the same-cause choice question with a canned confidence, or
+// fails, or — noAnswer — answers nothing at all (a 200 whose payload lacks the question
+// asked). It picks the first record offered.
 type fakeDecider struct {
-	noul     float64
-	err      error
-	noAnswer bool
+	confidence float64
+	err        error
+	noAnswer   bool
 }
 
 func (f fakeDecider) Decide(_ context.Context, _ string, qs []providers.Question) (providers.Answers, error) {
@@ -494,41 +496,45 @@ func (f fakeDecider) Decide(_ context.Context, _ string, qs []providers.Question
 	if f.noAnswer {
 		return providers.Answers{}, nil
 	}
-	return providers.Answers{qs[0].ID: {Noul: f.noul}}, nil
+	choice := "none"
+	for id := range qs[0].Choices {
+		if id != "none" {
+			choice = id
+		}
+	}
+	return providers.Answers{qs[0].ID: {Choice: choice, Confidence: f.confidence}}, nil
+}
+
+// harborEntry is a merged entry on the resource goodFinding is about.
+var harborEntry = catalog.Entry{Path: "incidents/harbor-db-migration-lock.md", Title: "harbor-db migration lock", Resource: "apps/harbor"}
+
+// harborFinding is goodFinding on harborEntry's resource.
+func harborFinding() providers.Investigation {
+	inv := goodFinding()
+	inv.Resource = providers.Workload{Namespace: "apps", Name: "harbor"}
+	return inv
 }
 
 func TestDedupTiers(t *testing.T) {
-	// One catalog hit whose BM25 score is BELOW the legacy dup_score default, so the
-	// tiering can only come from the decider — the same regime the real 50-entry
-	// catalog is in, and the reason the BM25 gate was inert there.
-	hit := catalog.ScoredEntry{
-		Entry: catalog.Entry{Path: "incidents/harbor-db-migration-lock.md", Title: "harbor-db migration lock"},
-		Score: 0.49,
-	}
 	for _, tc := range []struct {
 		name         string
 		dec          providers.Decider
-		dupScore     float64 // the BM25 gate, which only the outage case reaches
 		wantFiled    bool
 		wantNamesHit bool
 	}{
-		{"a confident duplicate is not filed", fakeDecider{noul: 0.95}, 5.0, false, false},
-		{"a middling match is filed with the suspect named", fakeDecider{noul: 0.70}, 5.0, true, true},
-		{"a weak match files as today", fakeDecider{noul: 0.20}, 5.0, true, false},
-		// dup_score BELOW the hit's 0.49, so this case passes only if the BM25 gate
-		// actually runs. With the default 5.0 the finding filed whether or not the
-		// fallback existed, and the case proved nothing about it.
-		{"a decider outage falls back to the BM25 path", fakeDecider{err: errors.New("down")}, 0.4, false, false},
+		{"a confident duplicate is not filed", fakeDecider{confidence: 0.95}, false, false},
+		{"a middling match is filed with the suspect named", fakeDecider{confidence: 0.70}, true, true},
+		{"a weak match files as today", fakeDecider{confidence: 0.20}, true, false},
+		{"a decider outage files with the suspect named", fakeDecider{err: errors.New("down")}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeForge{}
-			c := newCurator(f, multiScored{hits: []catalog.ScoredEntry{hit}})
-			c.Decider = tc.dec
-			c.DupScore = tc.dupScore
+			c := newCurator(f, entryCatalog{harborEntry})
+			c.Comparer = samecause.Decision{Decider: tc.dec}
 			c.DedupSkipAbove = 0.85
 			c.DedupAnnotateAbove = 0.60
 
-			if _, err := c.Curate(context.Background(), goodFinding()); err != nil {
+			if _, err := c.Curate(context.Background(), harborFinding()); err != nil {
 				t.Fatalf("Curate: %v", err)
 			}
 			if filed := f.openedPR != nil; filed != tc.wantFiled {
@@ -538,7 +544,7 @@ func TestDedupTiers(t *testing.T) {
 				return
 			}
 			suspect := f.openedPR.SuspectedDuplicate
-			names := suspect != nil && suspect.Path == hit.Entry.Path
+			names := suspect != nil && suspect.Path == harborEntry.Path
 			if names != tc.wantNamesHit {
 				t.Fatalf("want SuspectedDuplicate to name the suspect=%v, got %+v", tc.wantNamesHit, suspect)
 			}
@@ -548,24 +554,19 @@ func TestDedupTiers(t *testing.T) {
 
 // TestDedupSkipTierRecordsConfirmation mirrors
 // TestFingerprintDedupRecordsConfirmation's rigor (exact Confirm arguments) for the
-// decider skip tier: it is recovery evidence too, and deserves the same coverage as
-// the exact-fingerprint path.
+// comparer's "same cause": it is recovery evidence too.
 func TestDedupSkipTierRecordsConfirmation(t *testing.T) {
-	hit := catalog.ScoredEntry{
-		Entry: catalog.Entry{Path: "incidents/harbor-db-migration-lock.md", Title: "harbor-db migration lock"},
-		Score: 0.49,
-	}
 	sink := &recordingSink{}
 	f := &fakeForge{}
-	c := newCurator(f, multiScored{hits: []catalog.ScoredEntry{hit}})
-	c.Decider = fakeDecider{noul: 0.95}
+	c := newCurator(f, entryCatalog{harborEntry})
+	c.Comparer = samecause.Decision{Decider: fakeDecider{confidence: 0.95}}
 	c.DedupSkipAbove = 0.85
 	c.DedupAnnotateAbove = 0.60
 	c.Confirmations = sink
 
-	inv := goodFinding()
+	inv := harborFinding()
 	inv.TriggerKey = "trig-1"
-	want := hit.Entry.Path + "|" + inv.TriggerKey + "|" + DupFingerprint(inv)
+	want := harborEntry.Path + "|" + inv.TriggerKey + "|" + DupFingerprint(inv)
 
 	if _, err := c.Curate(context.Background(), inv); err != nil {
 		t.Fatalf("Curate: %v", err)

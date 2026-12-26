@@ -44,7 +44,7 @@ type stubPR struct {
 	putStatus int
 	// putLands models the response being lost AFTER GitHub applied the write: the
 	// content is updated, then the call fails. It is the only way to reach
-	// appendLanded, and the case a fake that simply errors cannot express.
+	// editLanded, and the case a fake that simply errors cannot express.
 	putLands bool
 
 	labels       []string // the PR's labels; ["runlore"] when nil

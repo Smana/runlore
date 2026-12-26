@@ -328,10 +328,13 @@ type KBEntry struct {
 	// APPEND these alongside the lifecycle labels, never replace them with it.
 	// Empty/nil for an ordinary curated finding.
 	ExtraLabels []string
-	Body        string   // markdown
-	Fingerprint string   // deterministic dedup fingerprint (see curator.DupFingerprint)
-	Confidence  float64  // overall investigation confidence; queryable extension frontmatter (0 = unset)
-	Provenance  []string // distinct causing-change refs; queryable extension frontmatter
+	Body        string // markdown
+	Fingerprint string // deterministic dedup fingerprint (see curator.DupFingerprint)
+	// Cause is the entry's root cause, redacted. Set only when the curator compares by
+	// cause: the forge then records an Identity marker in the PR body, never in the entry.
+	Cause      string
+	Confidence float64  // overall investigation confidence; queryable extension frontmatter (0 = unset)
+	Provenance []string // distinct causing-change refs; queryable extension frontmatter
 	// Origin is who wrote the entry ("runlore"); queryable extension frontmatter.
 	Origin string
 	// Resolution is the verified fix; okf.Render writes it for a "resolved" verdict only.
@@ -347,18 +350,19 @@ type KBEntry struct {
 	Related        []RelatedEntry
 	Occurrences    int
 	PrevCuratedURL string
-	// SuspectedDuplicate is the catalog entry a dedup decider flagged as a probable
-	// (but not confident-enough-to-skip) duplicate. Review metadata, rendered into
+	// SuspectedDuplicate is the merged entry or open PR that may already explain this
+	// finding, when the comparison by cause was unsure or gave no answer. Review metadata, rendered into
 	// the PR/MR description only — like Related, never into Body — because Body is
 	// committed into the catalog file (okf.Render) and a merged entry must not carry
 	// a stale review note a human already decided was a false positive. Nil unless
-	// the annotate tier fired.
+	// something is suspected.
 	SuspectedDuplicate *RelatedEntry
 }
 
 // RelatedEntry is a nearby catalog entry surfaced to the KB PR reviewer so
 // "is this a duplicate / what do we already know?" is answerable in the PR.
 type RelatedEntry struct {
+	Number   int    // an open PR, when set; Path is then empty
 	Path     string // bundle-relative entry path (the forge renders the web link)
 	Title    string
 	Resource string  // affected resource, when the entry names one
@@ -415,7 +419,7 @@ type RevertForge interface {
 }
 
 // PossibleDuplicateHeading opens the section a forge writes into a KB PR's body when a
-// dedup decider flags the finding (KBEntry.SuspectedDuplicate). The curate Queue reads it
+// finding may repeat a known cause (KBEntry.SuspectedDuplicate). The curate Queue reads it
 // as a refusal, so a PR carrying it never gets ready-to-merge on evidence alone.
 const PossibleDuplicateHeading = "## Possible duplicate"
 

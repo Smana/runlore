@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 
 	"github.com/Smana/runlore/internal/catalog"
@@ -14,6 +15,7 @@ import (
 	"github.com/Smana/runlore/internal/curator"
 	"github.com/Smana/runlore/internal/investigate"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/samecause"
 	"github.com/Smana/runlore/internal/telemetry"
 
 	github "github.com/Smana/runlore/internal/forge/github"
@@ -137,22 +139,40 @@ func BuildCurator(cfg *config.Config, cat *catalog.Catalog, metrics *telemetry.M
 	if cat != nil { // assign via concrete check to avoid a typed-nil interface
 		cur.Catalog = cat
 	}
-	// Decision-model dedup backend, when one is configured and switched on. The
-	// warning is the load-bearing part of the fallback: an operator who flipped
-	// decision_model.enabled off must see that the dedup gate degraded to bm25
-	// rather than wonder why nothing changed — the same fallback shape as the
-	// reranker's rerank_backend wiring.
-	if cfg.Forge.DedupBackend == "jev" {
-		if dec := BuildDecider(cfg); dec != nil {
-			cur.Decider = dec
-			cur.DedupSkipAbove = cfg.Forge.DedupSkipAbove
-			cur.DedupAnnotateAbove = cfg.Forge.DedupAnnotateAbove
-		} else {
+	wireComparer(cur, cfg, metrics, log)
+	return cur
+}
+
+// wireComparer turns on the by-cause path for the backends that compare causes. Without
+// what the backend needs, Comparer stays nil and the bm25 gate runs. The warning is the
+// load-bearing part of that fallback: an operator who asked for a comparison must see
+// that the gate degraded rather than wonder why nothing changed.
+func wireComparer(cur *curator.Curator, cfg *config.Config, metrics *telemetry.Metrics, log *slog.Logger) {
+	switch cfg.Forge.DedupBackend {
+	case "model":
+		if !ModelConfigured(cfg) {
+			log.Warn("forge.dedup_backend is model but no model is configured; falling back to the bm25 gate")
+			return
+		}
+		// The recall reranker's choice of tier.
+		model := BuildVerifyModel(cfg)
+		if model == nil {
+			model = BuildModel(cfg, os.Getenv(cfg.Model.APIKeyEnv))
+		}
+		cur.Comparer = samecause.LLM{Model: model, Metrics: metrics, Log: log}
+	case "jev":
+		dec := BuildDecider(cfg)
+		if dec == nil {
 			log.Warn("forge.dedup_backend is set but no decision model is usable; falling back to the bm25 gate",
 				"dedup_backend", cfg.Forge.DedupBackend, "decision_model_enabled", cfg.DecisionModel.Enabled)
+			return
 		}
+		cur.Comparer = samecause.Decision{Decider: dec, Metrics: metrics}
+	default:
+		return
 	}
-	return cur
+	cur.DedupSkipAbove = cfg.Forge.DedupSkipAbove
+	cur.DedupAnnotateAbove = cfg.Forge.DedupAnnotateAbove
 }
 
 // forgeProviderName returns the effective forge provider name for logging

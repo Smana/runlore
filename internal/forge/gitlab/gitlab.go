@@ -458,34 +458,58 @@ func (c *Client) mrBody(e providers.KBEntry) string {
 	if desc == "" {
 		desc = e.Title
 	}
-	body := fmt.Sprintf("Drafted by RunLore — %s\n\nReview the decision card + OKF entry in the changed file.", desc)
+	// No comment delimiters in untrusted text, so it can neither forge a RunLore marker
+	// nor close one early (the fingerprint is read from its first occurrence).
+	body := fmt.Sprintf("Drafted by RunLore — %s\n\nReview the decision card + OKF entry in the changed file.", stripCommentDelims(desc))
 	if s := c.suspectedDuplicateSection(e); s != "" {
-		body += "\n\n" + s
+		body += "\n\n" + stripCommentDelims(s)
 	}
 	if s := c.relatedSection(e); s != "" {
-		body += "\n\n" + s
+		body += "\n\n" + stripCommentDelims(s)
 	}
 	if m := providers.FingerprintMarker(e.Fingerprint); m != "" {
 		body += "\n\n" + m
 	}
-	return neutralizeImages(body)
+	body = neutralizeImages(body)
+	// After the neutralization, which would rewrite the cause inside the marker.
+	if e.Cause != "" {
+		body += "\n\n" + providers.IdentityMarker(providers.Identity{
+			Resource: e.Resource, AlertResource: e.AlertResource, Cause: e.Cause,
+		})
+	}
+	return body
 }
 
-// suspectedDuplicateSection renders the dedup decider's possible-duplicate flag
+// stripCommentDelims removes HTML comment delimiters until none remain, as
+// github.Client's helper of the same name does.
+func stripCommentDelims(s string) string {
+	r := strings.NewReplacer("<!--", "", "-->", "")
+	for strings.Contains(s, "<!--") || strings.Contains(s, "-->") {
+		s = r.Replace(s)
+	}
+	return s
+}
+
+// suspectedDuplicateSection renders the curator's possible-duplicate flag
 // under its own heading, ahead of Related knowledge. Identical logic to
 // github.Client.suspectedDuplicateSection; only blobURL's shape differs.
 func (c *Client) suspectedDuplicateSection(e providers.KBEntry) string {
 	if e.SuspectedDuplicate == nil {
 		return ""
 	}
-	r := e.SuspectedDuplicate
+	r := *e.SuspectedDuplicate
+	r.Title = strings.Join(strings.Fields(r.Title), " ") // an open PR's title is free text
 	var b strings.Builder
 	b.WriteString(providers.PossibleDuplicateHeading + "\n\n")
-	fmt.Fprintf(&b, "The decision model flagged this finding as a probable duplicate of [%s](%s)", r.Title, c.blobURL(r.Path))
+	ref := fmt.Sprintf("[%s](%s)", r.Title, c.blobURL(r.Path))
+	if r.Number != 0 {
+		ref = fmt.Sprintf("!%d (%s)", r.Number, r.Title)
+	}
+	fmt.Fprintf(&b, "RunLore could not tell whether this is the same cause as %s", ref)
 	if r.Resource != "" {
 		fmt.Fprintf(&b, " · resource %s", r.Resource)
 	}
-	b.WriteString(" — please check before merging.")
+	b.WriteString(". Please check before merging.")
 	return b.String()
 }
 
@@ -569,8 +593,13 @@ func entryPath(e providers.KBEntry, slug string, now int64) string {
 	if len(suffix) > 8 {
 		suffix = suffix[:8]
 	}
-	if suffix == "" {
+	switch {
+	case suffix == "":
 		suffix = fmt.Sprintf("%d", now)
+	case e.Cause != "":
+		// Compared by cause, two causes of one trigger share a title and a fingerprint,
+		// and each needs a file of its own.
+		suffix += fmt.Sprintf("-%d", now)
 	}
 	return fmt.Sprintf("%ss/%s-%s.md", strings.ToLower(e.Type), slug, suffix)
 }

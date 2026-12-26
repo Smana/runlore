@@ -57,8 +57,10 @@ type stubMR struct {
 	// 400 is what a stale last_commit_id gets.
 	commitStatus int
 	// commitLands models a lost RESPONSE to a commit GitLab already applied: the
-	// content is updated, then the call fails. The only way to reach appendLanded.
+	// content is updated, then the call fails. The only way to reach editLanded.
 	commitLands bool
+
+	labels []string
 
 	mu         sync.Mutex
 	content    string
@@ -100,7 +102,7 @@ func (s *stubMR) start(t *testing.T) *Client {
 			payload := map[string]any{
 				"state": cmp.Or(s.state, "opened"), "source_branch": cmp.Or(s.branch, "runlore/kb-oom-1"),
 				"source_project_id": src, "target_project_id": 7, "changes": changes,
-				"changes_count": count, "overflow": s.overflow,
+				"changes_count": count, "overflow": s.overflow, "labels": s.labels,
 			}
 			if s.noProjects {
 				delete(payload, "source_project_id")

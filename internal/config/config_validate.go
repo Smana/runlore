@@ -416,7 +416,7 @@ func (c *Config) DecisionModelUsable() bool {
 // set rather than a hand-written copy — a copy is how `shadow` went undocumented.
 var (
 	RerankBackends = []string{"llm", "jev", "shadow"}
-	DedupBackends  = []string{"bm25", "jev"}
+	DedupBackends  = []string{"bm25", "jev", "model"}
 )
 
 // Validate enforces cross-field invariants after loading — fail-closed defaults
@@ -928,12 +928,13 @@ func (c *Config) Validate() error {
 	if b := c.Forge.DedupBackend; b != "" && !slices.Contains(DedupBackends, b) {
 		return fmt.Errorf("forge.dedup_backend %q is not valid (%s)", b, strings.Join(DedupBackends, "|"))
 	}
-	if c.Forge.DedupBackend == "jev" && c.DecisionModelUsable() {
+	// Both backends that answer with a confidence need two orderable bars.
+	if b := c.Forge.DedupBackend; b == "model" || (b == "jev" && c.DecisionModelUsable()) {
 		if c.Forge.DedupSkipAbove <= 0 || c.Forge.DedupSkipAbove > 1 {
-			return fmt.Errorf("forge.dedup_skip_above must be in (0,1] and is required when dedup_backend is jev, got %g", c.Forge.DedupSkipAbove)
+			return fmt.Errorf("forge.dedup_skip_above must be in (0,1] and is required when dedup_backend is %s, got %g", c.Forge.DedupBackend, c.Forge.DedupSkipAbove)
 		}
 		if c.Forge.DedupAnnotateAbove <= 0 || c.Forge.DedupAnnotateAbove > 1 {
-			return fmt.Errorf("forge.dedup_annotate_above must be in (0,1] and is required when dedup_backend is jev, got %g", c.Forge.DedupAnnotateAbove)
+			return fmt.Errorf("forge.dedup_annotate_above must be in (0,1] and is required when dedup_backend is %s, got %g", c.Forge.DedupBackend, c.Forge.DedupAnnotateAbove)
 		}
 		if c.Forge.DedupSkipAbove <= c.Forge.DedupAnnotateAbove {
 			return fmt.Errorf("forge.dedup_skip_above (%g) must be greater than forge.dedup_annotate_above (%g), or the tiers are unorderable",
