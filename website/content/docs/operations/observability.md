@@ -68,6 +68,10 @@ recall attempts that never reached the reranker, and
 that were novel. Boundaries above 5 exist for deployments that hand-tuned their
 thresholds to a differently-scaled corpus; `+Inf` captures anything past 10.
 
+`runlore_curation_dedup_score` stays empty when RunLore compares causes, the default with a model
+([`forge.dedup_backend`]({{< relref "/docs/configuration/configuration.md#forge--the-git-host-for-curation" >}})).
+Read `runlore_curations_total` by `result` instead: `coalesced` counts the findings already known.
+
 > [!WARNING]
 > **Existing panels over these two `*_bucket` series change shape on upgrade.**
 > Histogram boundaries are not versioned and the rename-free change is invisible: the
@@ -231,7 +235,7 @@ climbs, though: a sudden step change means alertnames and rules have drifted apa
 | `runlore_recall_outcome_total` | counter | `result` | resolved incidents whose answer was a recall |
 | `runlore_incident_resolution_seconds` | histogram | — | open→resolve duration |
 | `runlore_curations_total` | counter | `kind`, `result` | curation outcomes (`opened`/`coalesced`/`rejected`/`unfiled`/`error`). `unfiled` is a self-healed finding held back until it returns |
-| `runlore_curation_dedup_score` | histogram | — | catalog top-hit BM25 score at the dedup decision |
+| `runlore_curation_dedup_score` | histogram | — | catalog top-hit BM25 score at the dedup decision. Recorded by the `bm25` dedup gate only |
 | `runlore_decision_model_confidence` | histogram | `consumer`, `choice` | calibrated confidence a `decision_model` backend (e.g. `jev`) returned — `consumer` is the decision point, e.g. `rerank` (instant recall) or `same_cause` (the forge dedup comparison; also labelled by `choice`). On `rerank`, `choice` says whether the sample is the decider's confidence in `none` of the candidates or in a named `candidate`: read `rerank_threshold_jev` off the `candidate` series only, because on a corpus where most incidents have no runbook the `none` mass sits far above every candidate answer and a bar set against the whole histogram fires nothing. Bucketed for a 0–1 probability (`0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1`), not the BM25 score buckets above — this is the distribution a live threshold (`rerank_threshold_jev`, `dedup_skip_above`) is chosen from |
 | `runlore_decision_model_shadow_total` | counter | `consumer`, `agreement` | shadow-mode comparisons of the decision model against the live backend it would replace (`rerank_backend: shadow`). `agreement` = `agree`/`disagree`/`error` — what says whether a backend is ready to go live |
 | `runlore_catalog_invalid_entries_total` | counter | — | structurally-invalid (but parseable) entries surfaced at catalog load. The entry is still indexed and served — one bad entry never empties the catalog — so this is the only signal that the CI merge gate let something through |
@@ -302,7 +306,7 @@ completes and records `result="resolved"`, so no other panel shows it) and **by
 throttle/denial counters, the output-truncation rate
 (`tool_output_truncated_bytes_total`), the coalesced-batch-size distribution
 (`coalesce_batch_size`, heatmap), and the curation dedup-score distribution
-(`curation_dedup_score`, heatmap).
+(`curation_dedup_score`, heatmap; empty when RunLore compares causes).
 
 It is not exhaustive: the debounce counters, the history-compaction family and a few
 per-investigation usage histograms are documented above but have no panel. Query them

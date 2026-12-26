@@ -1170,7 +1170,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Catalog top-hit BM25 score at the curation dedup decision. Use this to tune the dedup threshold: high scores mean a near-duplicate entry already exists.",
+      "description": "Catalog top-hit BM25 score at the curation dedup decision. Use this to tune the dedup threshold: high scores mean a near-duplicate entry already exists. Empty when forge.dedup_backend is model or jev: causes are compared instead.",
       "fieldConfig": {
         "defaults": {
           "custom": {
