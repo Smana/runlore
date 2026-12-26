@@ -2,7 +2,7 @@
 
 # ---- build ----
 # golang:1.26
-FROM golang:1.26@sha256:079e59808d2d252516e27e3f3a9c003740dee7f75e55aa71528766d52bcfc16a AS build
+FROM golang:1.26@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 # Cache the module download and the compiler cache across builds (BuildKit cache
