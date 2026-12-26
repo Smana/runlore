@@ -135,13 +135,14 @@ func BuildCurator(cfg *config.Config, cat *catalog.Catalog, metrics *telemetry.M
 			skipVerdicts[providers.Verdict(v)] = true
 		}
 	}
-	log.Info("curator enabled", "provider", forgeProviderName(cfg), "repo", cfg.Forge.KBRepo, "dup_score", dup, "min_confidence", minConf, "skip_verdicts", cfg.Forge.SkipVerdicts)
 	cur := &curator.Curator{Forge: client, DupScore: dup, MinConfidence: minConf, SkipVerdicts: skipVerdicts, Metrics: metrics, Log: log}
 	if cat != nil { // assign via concrete check to avoid a typed-nil interface
 		cur.Catalog = cat
 	}
 	cur.RejectionWindow = cfg.Curate.RejectionWindow.Std()
 	wireComparer(cur, cfg, metrics, log)
+	log.Info("curator enabled", append([]any{"provider", forgeProviderName(cfg), "repo", cfg.Forge.KBRepo,
+		"min_confidence", minConf, "skip_verdicts", cfg.Forge.SkipVerdicts}, gateAttrs(cur, cfg)...)...)
 	cur.Proposer = affectedProposer(client, cat, cur.RejectionWindow, log)
 	return cur
 }
@@ -214,6 +215,16 @@ func wireComparer(cur *curator.Curator, cfg *config.Config, metrics *telemetry.M
 	}
 	cur.DedupSkipAbove = cfg.Forge.DedupSkipAbove
 	cur.DedupAnnotateAbove = cfg.Forge.DedupAnnotateAbove
+}
+
+// gateAttrs describes the duplicate gate that actually runs, for the start-up line. The other
+// gate's settings stay out: a dup_score there reads as the threshold in force.
+func gateAttrs(cur *curator.Curator, cfg *config.Config) []any {
+	if cur.Comparer == nil {
+		return []any{"dedup_backend", "bm25", "dup_score", cur.DupScore}
+	}
+	return []any{"dedup_backend", cfg.Forge.DedupBackend,
+		"dedup_skip_above", cur.DedupSkipAbove, "dedup_annotate_above", cur.DedupAnnotateAbove}
 }
 
 // forgeProviderName returns the effective forge provider name for logging
