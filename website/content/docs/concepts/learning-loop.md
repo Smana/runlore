@@ -455,7 +455,9 @@ the out-of-server alternative (same passes, shared wiring — `--dry-run` there 
   recurring permanently-benign incident would re-open a fresh PR forever. The close
   carries a back-reference to the original human decision (and its `wontfix` /
   `not-kb-worthy` label when present); a `needs-work` close is a revise-and-resubmit and
-  is never suppressed. Reconsideration stays with Recurrence's knowledge-gap escalation —
+  is never suppressed. Neither is a close RunLore made itself: Dedup, Lifecycle and Suppress
+  label what they close `runlore-auto-closed`, and only a `wontfix` / `not-kb-worthy` label added
+  by a human turns such a close into a rejection. Reconsideration stays with Recurrence's knowledge-gap escalation —
   suppression never argues with a human, it just stops re-asking.
 
 Three further passes are also wired, all **ledger-backed** (they read the outcome

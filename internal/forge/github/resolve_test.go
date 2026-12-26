@@ -131,6 +131,23 @@ func TestReplaceLabelRemovalOnly(t *testing.T) {
 	}
 }
 
+// curate marks a PR it closes with an add-only ReplaceLabel: nothing may be deleted.
+func TestReplaceLabelAddOnly(t *testing.T) {
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "o", "r", "main", staticToken("tok"))
+	if err := c.ReplaceLabel(context.Background(), 1, "", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"POST /repos/o/r/issues/1/labels"}; !slices.Equal(calls, want) {
+		t.Fatalf("calls=%q, want %q", calls, want)
+	}
+}
+
 func TestPREntry(t *testing.T) {
 	for name, tc := range map[string]struct {
 		state, mergedAt, want string

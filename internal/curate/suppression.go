@@ -12,8 +12,9 @@ import (
 )
 
 // SuppressedEntry is a KB entry a human closed WITHOUT merging — a deliberate
-// "not knowledge-base-worthy". It is keyed on the entry's DupFingerprint so the
-// recurrence pass can keep counting the incident silently and, past the threshold,
+// "not knowledge-base-worthy". A PR RunLore closed itself (autoClosedLabel) is not
+// one. It is keyed on the entry's DupFingerprint so the recurrence pass can keep
+// counting the incident silently and, past the threshold,
 // escalate via a knowledge-gap issue that LINKS the closed PR — never reopening it.
 type SuppressedEntry struct {
 	Fingerprint string // curator DupFingerprint (resource+cause); the join key against ledger episodes
@@ -71,7 +72,7 @@ func (s ClosedPRSuppression) Suppressed(ctx context.Context) (map[string]Suppres
 		}
 		reason, suppress := classifyClose(pr.Labels)
 		if !suppress {
-			continue // revise-and-resubmit: not a deliberate rejection
+			continue // not a deliberate rejection (revise-and-resubmit, or RunLore's own close)
 		}
 		// One fingerprint may have several closed PRs over time; keep the most recent
 		// (highest-numbered) close as the reference.
@@ -85,13 +86,18 @@ func (s ClosedPRSuppression) Suppressed(ctx context.Context) (map[string]Suppres
 
 // classifyClose reads a closed KB PR's labels to decide whether the close is a
 // deliberate rejection (suppress=true) and, if so, its named reason. A "revise"
-// label wins: it is an accept-with-changes, not a rejection.
+// label wins: it is an accept-with-changes, not a rejection. A reject label comes
+// next, so a human can still veto a PR RunLore closed. autoClosedLabel then keeps
+// RunLore's own close from counting as one.
 func classifyClose(labels []string) (reason string, suppress bool) {
 	if _, ok := firstLabelIn(labels, suppressReviseLabels); ok {
 		return "", false
 	}
 	if l, ok := firstLabelIn(labels, suppressRejectLabels); ok {
 		return l, true
+	}
+	if slices.Contains(labels, autoClosedLabel) {
+		return "", false
 	}
 	return "", true // no distinguishing label: a plain close-without-merge is still a "no"
 }
@@ -113,8 +119,8 @@ func firstLabelIn(labels, set []string) (string, bool) {
 // every recurrence — the core of PR fatigue. Suppress honors the human "no": it
 // closes the re-draft with a back-reference to the original close and its reason,
 // and leaves the "reconsider" path to Recurrence's threshold escalation (which
-// links, never reopens). Protected (human-touched) PRs are never closed, and the
-// comment-first / don't-close-on-comment-failure ordering mirrors Lifecycle.
+// links, never reopens). Protected (human-touched) PRs are never closed, and it
+// closes through closeAsRunLore, as Lifecycle and Dedup do.
 type Suppress struct {
 	Forge  Forge
 	Source SuppressionSource
@@ -145,11 +151,7 @@ func (s Suppress) Run(ctx context.Context) error {
 		if !ok {
 			continue
 		}
-		if err := s.Forge.Comment(ctx, pr.Number, suppressComment(se)); err != nil {
-			s.Log.Warn("suppress: comment failed; not closing", "pr", pr.Number, "err", err)
-			continue
-		}
-		if err := s.Forge.Close(ctx, pr.Number); err != nil {
+		if err := closeAsRunLore(ctx, s.Forge, pr.Number, suppressComment(se)); err != nil {
 			s.Log.Warn("suppress: close failed", "pr", pr.Number, "err", err)
 			continue
 		}
