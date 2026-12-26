@@ -56,7 +56,7 @@ GitHub's listing does not say who closed a PR, so the 29 closes RunLore already 
 
 ### 4. One comment per PR
 
-Repeats update a single comment: how many times, first and last seen, which resources, and the latest cause. RunLore edits only comments written by a bot that carry its marker. If its comment is older than 7 days, it posts a new one, so a PR that keeps recurring never looks stale.
+Repeats update a single comment: how many times, first and last seen, which resources, and the latest cause. RunLore edits only comments written by a bot that carry its marker. Editing a comment also refreshes the PR's last-updated date on GitHub, so a PR that keeps recurring never looks stale.
 
 ### 5. Back-off
 

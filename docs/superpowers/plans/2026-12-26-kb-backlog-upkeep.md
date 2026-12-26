@@ -199,7 +199,7 @@ UpsertRepeatComment(ctx context.Context, number int, r Repeat) error
 |---|---|
 | no repeat comment yet | one comment posted, count 1 |
 | RunLore's comment from yesterday | the same comment edited, count 2, both resources listed |
-| RunLore's comment last changed 8 days ago | a **new** comment, with the count carried over |
+| RunLore's comment is 30 days old | the same comment is edited |
 | a human pasted the marker in a comment | not edited, and its state is not trusted |
 | the marker is on the second page of comments | found and edited |
 | a cause with `-->`, `![x](y)` or a newline | the comment still parses, and no image renders |
