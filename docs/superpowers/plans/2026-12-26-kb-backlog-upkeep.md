@@ -265,7 +265,7 @@ func unanswered(e outcome.Episode) bool {
 ### Task B5: Rejections with an end date
 
 **Files:**
-- Modify: `internal/curator/{candidates.go,bycause.go}`, `internal/providers/providers_forge.go`, `internal/forge/github/github.go`, `internal/forge/gitlab/gitlab.go`, `internal/app/{curator.go,curate.go}`, `internal/config/{config_catalog.go,config_validate.go,load.go}`, `deploy/helm/runlore/{values.yaml,values.schema.json}`, `website/content/docs/concepts/reviewing-knowledge.md`
+- Modify: `internal/curator/{candidates.go,bycause.go}`, `internal/providers/providers_forge.go`, `internal/curate/recurrence.go`, `internal/forge/github/github.go`, `internal/forge/gitlab/gitlab.go`, `internal/app/{curator.go,curate.go}`, `internal/config/{config_catalog.go,config_validate.go,load.go}`, `deploy/helm/runlore/{values.yaml,values.schema.json}`, `website/content/docs/concepts/reviewing-knowledge.md`
 - Test: `internal/curator/bycause_test.go`, `internal/app/curate_test.go`, `internal/forge/gitlab/gitlab_test.go`
 
 **Interfaces:**
@@ -285,6 +285,8 @@ func unanswered(e outcome.Episode) bool {
 | closed yesterday, the comparison is unsure | PR opened, marked as a possible duplicate of the closed one |
 | closed yesterday, no identity marker | not a candidate |
 | no known close time | treated as inside the window |
+
+Also from section 7 of the spec: a pattern whose resource a merged, active entry blames opens no gap issue. Give `Recurrence` an optional `Entries func() []catalog.Entry`, set from the loaded catalog in the in-server sweep and left nil by `lore curate`, and test both.
 
 For the wiring: with `model`, or `jev` with a usable decider, `BuildCurateAgent` has neither `Suppress` nor `Dedup`; with `bm25` it has both.
 
