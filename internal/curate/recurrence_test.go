@@ -4,8 +4,10 @@ package curate
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/providers"
@@ -236,5 +238,90 @@ func TestRecurrencePatternFallsBackToTitle(t *testing.T) {
 	}
 	if len(gf.openedTitles) != 1 || gf.openedTitles[0] != "knowledge-gap: DNSFailure" {
 		t.Fatalf("a resource-less episode should group by title, got %v", gf.openedTitles)
+	}
+}
+
+func TestRecurrenceRespectsVerdictsClosesAndOpenPRs(t *testing.T) {
+	day := func(d int) time.Time { return time.Date(2026, 3, d, 0, 0, 0, 0, time.UTC) }
+	episodes := func(verdict providers.Verdict, days ...int) []outcome.Episode {
+		var eps []outcome.Episode
+		for _, d := range days {
+			eps = append(eps, outcome.Episode{Resource: "apps/web", DupFingerprint: "fp-web",
+				Verdict: string(verdict), OpenedAt: day(d)})
+		}
+		return eps
+	}
+	closedOn := func(d int) providers.CuratedIssue {
+		return providers.CuratedIssue{Title: "knowledge-gap: apps/web", ClosedAt: day(d)}
+	}
+	kbPR := func(fp string) providers.CuratedIssue {
+		return providers.CuratedIssue{Number: 9, Body: providers.FingerprintMarker(fp)}
+	}
+	rejected := fakeSuppression{set: map[string]SuppressedEntry{"fp-web": {Fingerprint: "fp-web", PRNumber: 7}}}
+
+	for _, tc := range []struct {
+		name       string
+		eps        []outcome.Episode
+		closed     []providers.CuratedIssue
+		prs        []providers.CuratedIssue
+		suppressed SuppressionSource
+		want       string // text the one issue's summary must contain; "" means no issue
+	}{
+		{name: "no_action is not a gap", eps: episodes(providers.VerdictNoAction, 1, 2, 3)},
+		{name: "latest verdict action_suggested",
+			eps:  append(episodes(providers.VerdictInconclusive, 1, 2), episodes(providers.VerdictActionSuggested, 3)...),
+			want: "3 occurrences"},
+		{name: "nothing since the close", eps: episodes("", 1, 5, 9), closed: []providers.CuratedIssue{closedOn(10)}},
+		{name: "only occurrences after the close count", eps: episodes("", 1, 5, 9, 11, 12, 13),
+			closed: []providers.CuratedIssue{closedOn(10)}, want: "3 occurrences"},
+		{name: "the latest of two closes counts", eps: episodes("", 11, 12, 13),
+			closed: []providers.CuratedIssue{closedOn(14), closedOn(10)}},
+		{name: "a closed issue for another pattern changes nothing", eps: episodes("", 1, 2, 3),
+			closed: []providers.CuratedIssue{{Title: "knowledge-gap: apps/worker", ClosedAt: day(10)}},
+			want:   "3 occurrences"},
+		{name: "open KB PR with a matching fingerprint", eps: episodes("", 1, 2, 3),
+			prs: []providers.CuratedIssue{kbPR("fp-web")}},
+		{name: "open KB PR with another fingerprint", eps: episodes("", 1, 2, 3),
+			prs: []providers.CuratedIssue{kbPR("fp-other")}, want: "3 occurrences"},
+		{name: "older ledger without verdicts", eps: episodes("", 1, 2, 3), want: "3 occurrences"},
+		{name: "rejected entry, no_action", eps: episodes(providers.VerdictNoAction, 1, 2, 3), suppressed: rejected},
+		{name: "rejected entry, nothing since the close", eps: episodes("", 1, 2, 3), suppressed: rejected,
+			closed: []providers.CuratedIssue{closedOn(10)}},
+		{name: "rejected entry, recurred after the close", eps: episodes("", 1, 11, 12, 13), suppressed: rejected,
+			closed: []providers.CuratedIssue{closedOn(10)}, want: "recurred 3 times"},
+		{name: "rejected entry re-drafted in an open PR", eps: episodes("", 1, 2, 3), suppressed: rejected,
+			prs: []providers.CuratedIssue{kbPR("fp-web")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gf := &gapForge{recordingForge: &recordingForge{closedIssues: tc.closed, prs: tc.prs}}
+			r := Recurrence{Forge: gf, Ledger: fakeLedger{eps: tc.eps}, Suppressed: tc.suppressed, Log: discardLog()}
+			if err := r.Run(context.Background()); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if tc.want == "" {
+				if len(gf.openedTitles) != 0 {
+					t.Fatalf("want no issue, got %v", gf.openedInvs)
+				}
+				return
+			}
+			if len(gf.openedInvs) != 1 {
+				t.Fatalf("want one issue, got %v", gf.openedTitles)
+			}
+			if s := gf.openedInvs[0].RootCauses[0].Summary; !strings.Contains(s, tc.want) {
+				t.Fatalf("summary %q does not contain %q", s, tc.want)
+			}
+		})
+	}
+}
+
+func TestRecurrenceClosedIssueListingFailureOpensNothing(t *testing.T) {
+	boom := errors.New("boom")
+	gf := &gapForge{recordingForge: &recordingForge{closedErr: boom}}
+	r := Recurrence{Forge: gf, Ledger: fakeLedger{eps: unresolved("apps/web", 3)}, Log: discardLog()}
+	if err := r.Run(context.Background()); !errors.Is(err, boom) {
+		t.Fatalf("Run error = %v, want %v", err, boom)
+	}
+	if len(gf.openedTitles) != 0 {
+		t.Fatalf("want no issue, got %v", gf.openedTitles)
 	}
 }

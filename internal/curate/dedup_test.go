@@ -184,3 +184,7 @@ func TestTitleJaccardExported(t *testing.T) {
 		t.Fatalf("unrelated titles must stay under threshold, got %v", s)
 	}
 }
+
+func (f *fakeForge) ListClosedIssuesByLabel(context.Context, string) ([]providers.CuratedIssue, error) {
+	return nil, nil
+}

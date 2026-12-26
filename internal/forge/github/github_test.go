@@ -738,3 +738,33 @@ func TestPRBodyForgedMarkerAndEvidenceInUntrustedTextLose(t *testing.T) {
 		}
 	}
 }
+
+// GitHub's issues listing returns PRs too, and pages at 100.
+func TestListClosedIssuesByLabel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("state") != "closed" || q.Get("labels") != "runlore" {
+			t.Errorf("unexpected query %q", r.URL.RawQuery)
+		}
+		var items []string
+		if q.Get("page") == "1" {
+			for range 100 {
+				items = append(items, `{"number":1,"title":"a pr","pull_request":{}}`)
+			}
+		} else {
+			items = append(items, `{"number":2,"title":"knowledge-gap: apps/web","closed_at":"2026-03-10T00:00:00Z"}`)
+		}
+		_, _ = w.Write([]byte("[" + strings.Join(items, ",") + "]"))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "o", "r", "main", staticToken("t"))
+
+	got, err := c.ListClosedIssuesByLabel(context.Background(), "runlore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
+	if len(got) != 1 || got[0].Number != 2 || !got[0].ClosedAt.Equal(want) {
+		t.Fatalf("got %+v, want issue 2 closed at %v", got, want)
+	}
+}

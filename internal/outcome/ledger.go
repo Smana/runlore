@@ -139,6 +139,7 @@ type Episode struct {
 	OpenedAt, ResolvedAt         time.Time
 	Duration                     time.Duration
 	Resolved                     bool
+	Verdict                      string // the investigation's verdict; "" for events that recorded none
 }
 
 // pendingOpen is one unresolved open held in a fingerprint's LIFO pairing stack.
@@ -1358,6 +1359,7 @@ func episodesOf(events []Event) []Episode {
 				Kind: e.Kind, Entry: e.Entry, Title: e.Title, Resource: e.Resource,
 				DupFingerprint: e.DupFingerprint,
 				OpenedAt:       e.At,
+				Verdict:        e.Verdict,
 			})
 			i := len(out) - 1
 			// Same pairing rule as applyOpenLocked, kept in lockstep: discard the buffered

@@ -75,6 +75,11 @@ func (g Guard) ListIssuesByLabel(ctx context.Context, label string) ([]providers
 	return g.Inner.ListIssuesByLabel(ctx, label)
 }
 
+// ListClosedIssuesByLabel passes through to the wrapped forge.
+func (g Guard) ListClosedIssuesByLabel(ctx context.Context, label string) ([]providers.CuratedIssue, error) {
+	return g.Inner.ListClosedIssuesByLabel(ctx, label)
+}
+
 // ListClosedUnmergedPRsByLabel passes through to the wrapped forge.
 func (g Guard) ListClosedUnmergedPRsByLabel(ctx context.Context, label string) ([]providers.CuratedIssue, error) {
 	return g.Inner.ListClosedUnmergedPRsByLabel(ctx, label)

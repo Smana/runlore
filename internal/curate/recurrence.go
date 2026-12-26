@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/providers"
@@ -19,8 +21,9 @@ const gapTitlePrefix = "knowledge-gap: "
 // Recurrence opens ONE knowledge-gap issue when an unresolved incident pattern recurs
 // at least Threshold times. It is ledger-driven and idempotent: it recomputes counts
 // from the outcome ledger every run and opens an issue only when no knowledge-gap
-// issue for that pattern already exists — so re-running never double-opens (no mutable
-// store or watermark).
+// issue for that pattern is open — so re-running never double-opens (no mutable store
+// or watermark). Closing that issue answers the occurrences before the close: only
+// later ones count again. An open KB PR for one of the incidents also holds it back.
 //
 // ONE-OFF MIGRATION: patterns are grouped (and titled) by resource IDENTITY rather
 // than by the raw persisted string — see recurrencePattern. A gap issue already open
@@ -46,8 +49,9 @@ type Recurrence struct {
 }
 
 // Run opens a knowledge-gap issue for each pattern that crosses the threshold and has
-// none open yet. Episodes belonging to a suppressed (closed-unmerged) entry are routed
-// to a separate escalation that links the closed PR rather than the generic gap issue.
+// neither one open nor an open KB PR. Episodes belonging to a suppressed
+// (closed-unmerged) entry are routed to a separate escalation that links the closed PR
+// rather than the generic gap issue.
 func (r Recurrence) Run(ctx context.Context) error {
 	thr := r.Threshold
 	if thr == 0 {
@@ -57,38 +61,28 @@ func (r Recurrence) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("recurrence: load episodes: %w", err)
 	}
-	// Fetch the suppression set only when an unresolved fingerprinted episode could
+	// Fetch the suppression set only when an unanswered fingerprinted episode could
 	// match it — otherwise the (paginated) forge round-trip is wasted work on a quiet
 	// or fingerprint-less ledger.
 	var suppressed map[string]SuppressedEntry
-	if r.Suppressed != nil && hasFingerprintedUnresolved(eps) {
+	if r.Suppressed != nil && hasFingerprintedUnanswered(eps) {
 		if suppressed, err = r.Suppressed.Suppressed(ctx); err != nil {
 			return fmt.Errorf("recurrence: load suppressed entries: %w", err)
 		}
 	}
-	// Count UNRESOLVED occurrences. Episodes whose fingerprint is suppressed are counted
-	// on the fingerprint (the precise incident identity of the rejected entry); the rest
-	// are counted per pattern (affected resource; title fallback). Suppressed episodes
-	// never feed the generic pattern count, so a rejected entry is escalated once — via
-	// the PR-linking issue — never doubly.
-	counts := map[string]int{}
-	sup := map[string]*supAgg{} // suppressed DupFingerprint -> unresolved count + display pattern
-	for _, e := range eps {
-		if e.Resolved {
-			continue
+	// Closed gap issues and open KB PRs can only remove evidence, so fetch them only
+	// when some pattern reaches the threshold without them: a quiet run costs nothing.
+	counts, sup := tally(eps, suppressed, nil)
+	var openPR map[string]bool // DupFingerprints an open KB PR already answers
+	if reaches(counts, thr) || reaches(sup, thr) {
+		closedAt, err := r.gapCloses(ctx)
+		if err != nil {
+			return err
 		}
-		if e.DupFingerprint != "" {
-			if _, ok := suppressed[e.DupFingerprint]; ok {
-				a := sup[e.DupFingerprint]
-				if a == nil {
-					a = &supAgg{pattern: recurrencePattern(e)}
-					sup[e.DupFingerprint] = a
-				}
-				a.count++
-				continue
-			}
+		if openPR, err = r.openPRFingerprints(ctx); err != nil {
+			return err
 		}
-		counts[recurrencePattern(e)]++
+		counts, sup = tally(eps, suppressed, closedAt)
 	}
 	// Existing knowledge-gap issues are the idempotency guard. OpenIssue labels issues
 	// "runlore"/"triggered" and titles them gapTitlePrefix+pattern, so match by title.
@@ -105,7 +99,7 @@ func (r Recurrence) Run(ctx context.Context) error {
 	// Suppressed entries first: their PR-linking escalation takes precedence over a
 	// plain gap issue on a colliding pattern.
 	for fp, a := range sup {
-		if a.count < thr || open[a.pattern] {
+		if a.count < thr || open[a.pattern] || a.answeredBy(openPR) {
 			continue
 		}
 		se := suppressed[fp]
@@ -115,34 +109,115 @@ func (r Recurrence) Run(ctx context.Context) error {
 			r.Log.Info("escalated recurring closed-unmerged KB entry", "pattern", a.pattern, "pr", se.PRNumber, "count", a.count)
 		}
 	}
-	for pattern, n := range counts {
-		if n < thr || open[pattern] {
+	for pattern, a := range counts {
+		if a.count < thr || open[pattern] || a.answeredBy(openPR) {
 			continue
 		}
-		summary := fmt.Sprintf("RunLore could not resolve incidents on %q across %d occurrences — needs seeded knowledge or a RunLore fix.", pattern, n)
+		summary := fmt.Sprintf("RunLore could not resolve incidents on %q across %d occurrences — needs seeded knowledge or a RunLore fix.", pattern, a.count)
 		if r.openGap(ctx, pattern, summary) {
-			r.Log.Info("opened knowledge-gap issue", "pattern", pattern, "count", n)
+			r.Log.Info("opened knowledge-gap issue", "pattern", pattern, "count", a.count)
 		}
 	}
 	return nil
 }
 
-// supAgg accumulates the unresolved count and display pattern for one suppressed
-// (closed-unmerged) DupFingerprint.
-type supAgg struct {
-	count   int
-	pattern string
+// gapAgg accumulates one group of unanswered episodes: its count, the pattern that
+// titles its issue, and the DupFingerprints its episodes carry.
+type gapAgg struct {
+	count        int
+	pattern      string
+	fingerprints []string
 }
 
-// hasFingerprintedUnresolved reports whether any episode is unresolved and carries a
-// DupFingerprint — the precondition for the suppression set to be worth fetching.
-func hasFingerprintedUnresolved(eps []outcome.Episode) bool {
-	for _, e := range eps {
-		if !e.Resolved && e.DupFingerprint != "" {
+// answeredBy reports whether an open KB PR covers any of the group's incidents.
+func (a *gapAgg) answeredBy(openPR map[string]bool) bool {
+	return slices.ContainsFunc(a.fingerprints, func(fp string) bool { return openPR[fp] })
+}
+
+// reaches reports whether any group has crossed the threshold.
+func reaches(groups map[string]*gapAgg, thr int) bool {
+	for _, a := range groups {
+		if a.count >= thr {
 			return true
 		}
 	}
 	return false
+}
+
+// unanswered reports whether an episode is evidence of missing knowledge. Some sources
+// (GitOps) never send a resolve, so "not resolved" alone would count an incident forever:
+// a no_action verdict means that the investigation found nothing to fix.
+func unanswered(e outcome.Episode) bool {
+	return !e.Resolved && providers.Verdict(e.Verdict) != providers.VerdictNoAction
+}
+
+// tally groups the unanswered episodes opened after their pattern's latest gap-issue
+// close. Episodes whose fingerprint is suppressed are grouped on the fingerprint (the
+// precise incident identity of the rejected entry); the rest per pattern (affected
+// resource; title fallback). Suppressed episodes never feed the generic pattern count,
+// so a rejected entry is escalated once — via the PR-linking issue — never doubly.
+func tally(eps []outcome.Episode, suppressed map[string]SuppressedEntry, closedAt map[string]time.Time) (counts, sup map[string]*gapAgg) {
+	counts, sup = map[string]*gapAgg{}, map[string]*gapAgg{}
+	for _, e := range eps {
+		if !unanswered(e) {
+			continue
+		}
+		pattern := recurrencePattern(e)
+		if closed, ok := closedAt[pattern]; ok && !e.OpenedAt.After(closed) {
+			continue
+		}
+		groups, key := counts, pattern
+		if _, ok := suppressed[e.DupFingerprint]; ok && e.DupFingerprint != "" {
+			groups, key = sup, e.DupFingerprint
+		}
+		a := groups[key]
+		if a == nil {
+			a = &gapAgg{pattern: pattern}
+			groups[key] = a
+		}
+		a.count++
+		if e.DupFingerprint != "" {
+			a.fingerprints = append(a.fingerprints, e.DupFingerprint)
+		}
+	}
+	return counts, sup
+}
+
+// gapCloses returns, per pattern, when its knowledge-gap issue was last closed: that
+// close answered every occurrence before it.
+func (r Recurrence) gapCloses(ctx context.Context) (map[string]time.Time, error) {
+	issues, err := r.Forge.ListClosedIssuesByLabel(ctx, "runlore")
+	if err != nil {
+		return nil, fmt.Errorf("recurrence: list closed issues: %w", err)
+	}
+	out := map[string]time.Time{}
+	for _, iss := range issues {
+		if p, ok := strings.CutPrefix(iss.Title, gapTitlePrefix); ok && iss.ClosedAt.After(out[p]) {
+			out[p] = iss.ClosedAt
+		}
+	}
+	return out, nil
+}
+
+// openPRFingerprints returns the DupFingerprints carried by open KB PRs.
+func (r Recurrence) openPRFingerprints(ctx context.Context) (map[string]bool, error) {
+	prs, err := r.Forge.ListPRsByLabel(ctx, "runlore")
+	if err != nil {
+		return nil, fmt.Errorf("recurrence: list open KB PRs: %w", err)
+	}
+	out := map[string]bool{}
+	for _, pr := range prs {
+		if fp := providers.ParseFingerprintMarker(pr.Body); fp != "" {
+			out[fp] = true
+		}
+	}
+	return out, nil
+}
+
+// hasFingerprintedUnanswered reports whether any episode is unanswered and carries a
+// DupFingerprint — the precondition for the suppression set to be worth fetching.
+func hasFingerprintedUnanswered(eps []outcome.Episode) bool {
+	return slices.ContainsFunc(eps, func(e outcome.Episode) bool { return unanswered(e) && e.DupFingerprint != "" })
 }
 
 // gapIssue builds the knowledge-gap issue envelope shared by the generic and the

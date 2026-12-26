@@ -16,6 +16,7 @@ import (
 type Forge interface {
 	ListPRsByLabel(ctx context.Context, label string) ([]providers.CuratedIssue, error)
 	ListIssuesByLabel(ctx context.Context, label string) ([]providers.CuratedIssue, error)
+	ListClosedIssuesByLabel(ctx context.Context, label string) ([]providers.CuratedIssue, error)
 	Comment(ctx context.Context, number int, body string) error
 	ReplaceLabel(ctx context.Context, number int, remove, add string) error
 	Close(ctx context.Context, number int) error

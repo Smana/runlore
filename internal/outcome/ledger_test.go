@@ -1674,3 +1674,20 @@ func TestResolveChannelLive(t *testing.T) {
 		}
 	})
 }
+
+func TestEpisodesCarryVerdict(t *testing.T) {
+	l, err := New(filepath.Join(t.TempDir(), "outcomes.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Open(Event{Fingerprint: "fp", At: time.Now(), Verdict: "no_action"}); err != nil {
+		t.Fatal(err)
+	}
+	eps, err := l.Episodes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(eps) != 1 || eps[0].Verdict != "no_action" {
+		t.Fatalf("episodes = %+v, want one with verdict no_action", eps)
+	}
+}
