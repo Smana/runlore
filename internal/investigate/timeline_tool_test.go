@@ -195,3 +195,48 @@ func TestTimelineToolDropsZeroTimestamps(t *testing.T) {
 		t.Fatalf("expected untimestamped change to be dropped, got:\n%s", out)
 	}
 }
+
+// slowGitOps answers only once the call's deadline has passed, as a clone of a large
+// repository does.
+type slowGitOps struct{ timelineGitOps }
+
+func (f slowGitOps) Changes(ctx context.Context, _ providers.TimeWindow, _ providers.Selector) ([]providers.Change, error) {
+	<-ctx.Done()
+	return f.changes, nil
+}
+
+// deadlineCloud and deadlineKube answer only while the call's deadline has not passed.
+type deadlineCloud struct{ fakeCloud }
+
+func (deadlineCloud) CloudChanges(ctx context.Context, _ providers.Selector, _ providers.TimeWindow, _ providers.CloudChangeFilter) ([]providers.Change, error) {
+	return []providers.Change{{When: time.Now()}}, ctx.Err()
+}
+
+type deadlineKube struct{ timelineKube }
+
+func (*deadlineKube) EventsSince(ctx context.Context, _, _ string, _ bool, _ int) ([]providers.KubeEvent, error) {
+	return []providers.KubeEvent{{Reason: "BackOff", Message: "restarting", LastSeen: time.Now()}}, ctx.Err()
+}
+
+// A Git source that takes the whole deadline must not cost the timeline its cloud changes and
+// its events. Seen live: a namespace holding CRDs from large upstream repositories.
+func TestTimelineToolSlowGitKeepsTheOtherSources(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	tool := IncidentTimelineTool{
+		GitOps: slowGitOps{timelineGitOps{changes: []providers.Change{{Engine: providers.EngineFlux, When: time.Now()}}}},
+		Cloud:  deadlineCloud{}, Kube: &deadlineKube{},
+	}
+	out, err := tool.Call(ctx, `{"namespace":"kube-system"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"[cloud]", "[event]", "[flux]"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %s row:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "error") {
+		t.Errorf("a source was lost to the deadline:\n%s", out)
+	}
+}

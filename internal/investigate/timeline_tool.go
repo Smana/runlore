@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Smana/runlore/internal/providers"
@@ -126,78 +127,24 @@ func (t IncidentTimelineTool) Call(ctx context.Context, args string) (string, er
 	ctx, done := whatchanged.WithCloneCache(ctx)
 	defer done()
 
+	// Read side by side: every source shares the call's one deadline, and a Git source that
+	// takes all of it to clone must not leave the others none.
+	facts := make([]timelineFacts, 3)
+	var wg sync.WaitGroup
+	if t.GitOps != nil {
+		wg.Go(func() { facts[0] = t.gitopsFacts(ctx, in.Namespace, window) })
+	}
+	if t.Cloud != nil {
+		wg.Go(func() { facts[1] = t.cloudFacts(ctx, window) })
+	}
+	if t.Kube != nil {
+		wg.Go(func() { facts[2] = t.eventFacts(ctx, in.Namespace, since) })
+	}
+	wg.Wait()
 	var rows []timelineRow
 	var notes []string
-
-	// GitOps changes (the deploy/reconcile spine). Each carries an engine-specific
-	// tag (flux/argocd) and, when present, the from→to revision so a row reads like a
-	// deploy. A change with no When is dropped — a timeline needs a wall-clock anchor.
-	if t.GitOps != nil {
-		sel := providers.Selector{Namespace: in.Namespace}
-		changes, lk, err := changesWithLookup(ctx, t.GitOps, window, sel)
-		switch {
-		case err != nil:
-			notes = append(notes, fmt.Sprintf("(gitops changes error: %v)", err))
-		case len(changes) == 0:
-			// The empty message below says "no dated GitOps changes", which is a claim about
-			// the world. It is only true if the enumeration actually resolved something; when
-			// it did not — nothing managed here, an undiffable object, a REFUSED source read —
-			// say what was established instead. Same defect what_changed carried, and this is
-			// the other Changes consumer.
-			notes = append(notes, "("+gitopsChangesAnswer(fmt.Sprintf("namespace %q", in.Namespace), lk)+")")
-		default:
-			undated := 0
-			for _, c := range changes {
-				if c.When.IsZero() {
-					undated++
-					continue
-				}
-				recordObserved(ctx, c.Workload)
-				rows = append(rows, timelineRow{when: c.When, tag: changeTag(c.Engine), text: renderChangeRow(c)})
-			}
-			// Dropping these silently is how "no dated GitOps changes" can be printed while
-			// the provider returned changes: the timeline needs a wall-clock anchor, but their
-			// absence is a gap in THIS tool, not evidence that nothing was deployed.
-			if undated > 0 {
-				notes = append(notes, fmt.Sprintf("(%d GitOps change(s) matched but carry no "+
-					"timestamp, so they are not on the timeline — this tool needs a wall-clock "+
-					"anchor; query what_changed for them)", undated))
-			}
-		}
-	}
-
-	// Cloud control-plane changes, from whichever audit log the provider reads.
-	// Selector is namespace-agnostic (cloud events are cluster/account/project-scoped),
-	// so we pass an empty selector and let the provider return the window's mutating
-	// events.
-	if t.Cloud != nil {
-		changes, err := t.Cloud.CloudChanges(ctx, providers.Selector{}, window, providers.CloudChangeFilter{})
-		if err != nil {
-			notes = append(notes, fmt.Sprintf("(cloud changes error: %v)", err))
-		} else {
-			for _, c := range changes {
-				if c.When.IsZero() {
-					continue
-				}
-				rows = append(rows, timelineRow{when: c.When, tag: "cloud", text: renderCloudRow(c)})
-			}
-		}
-	}
-
-	// Kubernetes Warning Events, windowed when the reader supports it (mirrors
-	// kube_events) so a busy namespace still yields the newest in-window events.
-	if t.Kube != nil {
-		events, err := t.timelineEvents(ctx, in.Namespace, since)
-		if err != nil {
-			notes = append(notes, fmt.Sprintf("(kube events error: %v)", err))
-		} else {
-			for _, e := range events {
-				if e.LastSeen.IsZero() {
-					continue
-				}
-				rows = append(rows, timelineRow{when: e.LastSeen, tag: "event", text: renderEventRow(e)})
-			}
-		}
+	for _, f := range facts {
+		rows, notes = append(rows, f.rows...), append(notes, f.notes...)
 	}
 
 	if len(rows) == 0 {
@@ -233,6 +180,87 @@ func (t IncidentTimelineTool) Call(ctx context.Context, args string) (string, er
 		rendered++
 	}
 	return b.String(), nil
+}
+
+// timelineFacts is what one source adds to the timeline: its dated rows, and the notes that say
+// what it could not answer.
+type timelineFacts struct {
+	rows  []timelineRow
+	notes []string
+}
+
+// gitopsFacts returns the GitOps changes (the deploy/reconcile spine). Each carries an engine-specific
+// tag (flux/argocd) and, when present, the from→to revision so a row reads like a
+// deploy. A change with no When is dropped — a timeline needs a wall-clock anchor.
+func (t IncidentTimelineTool) gitopsFacts(ctx context.Context, namespace string, window providers.TimeWindow) (f timelineFacts) {
+	sel := providers.Selector{Namespace: namespace}
+	changes, lk, err := changesWithLookup(ctx, t.GitOps, window, sel)
+	switch {
+	case err != nil:
+		f.notes = append(f.notes, fmt.Sprintf("(gitops changes error: %v)", err))
+	case len(changes) == 0:
+		// The empty message below says "no dated GitOps changes", which is a claim about
+		// the world. It is only true if the enumeration actually resolved something; when
+		// it did not — nothing managed here, an undiffable object, a REFUSED source read —
+		// say what was established instead. Same defect what_changed carried, and this is
+		// the other Changes consumer.
+		f.notes = append(f.notes, "("+gitopsChangesAnswer(fmt.Sprintf("namespace %q", namespace), lk)+")")
+	default:
+		undated := 0
+		for _, c := range changes {
+			if c.When.IsZero() {
+				undated++
+				continue
+			}
+			recordObserved(ctx, c.Workload)
+			f.rows = append(f.rows, timelineRow{when: c.When, tag: changeTag(c.Engine), text: renderChangeRow(c)})
+		}
+		// Dropping these silently is how "no dated GitOps changes" can be printed while
+		// the provider returned changes: the timeline needs a wall-clock anchor, but their
+		// absence is a gap in THIS tool, not evidence that nothing was deployed.
+		if undated > 0 {
+			f.notes = append(f.notes, fmt.Sprintf("(%d GitOps change(s) matched but carry no "+
+				"timestamp, so they are not on the timeline — this tool needs a wall-clock "+
+				"anchor; query what_changed for them)", undated))
+		}
+	}
+	return f
+}
+
+// cloudFacts returns the cloud control-plane changes, from whichever audit log the provider reads.
+// Selector is namespace-agnostic (cloud events are cluster/account/project-scoped),
+// so we pass an empty selector and let the provider return the window's mutating
+// events.
+func (t IncidentTimelineTool) cloudFacts(ctx context.Context, window providers.TimeWindow) (f timelineFacts) {
+	changes, err := t.Cloud.CloudChanges(ctx, providers.Selector{}, window, providers.CloudChangeFilter{})
+	if err != nil {
+		f.notes = append(f.notes, fmt.Sprintf("(cloud changes error: %v)", err))
+	} else {
+		for _, c := range changes {
+			if c.When.IsZero() {
+				continue
+			}
+			f.rows = append(f.rows, timelineRow{when: c.When, tag: "cloud", text: renderCloudRow(c)})
+		}
+	}
+	return f
+}
+
+// eventFacts returns the Kubernetes Warning Events, windowed when the reader supports it (mirrors
+// kube_events) so a busy namespace still yields the newest in-window events.
+func (t IncidentTimelineTool) eventFacts(ctx context.Context, namespace string, since int) (f timelineFacts) {
+	events, err := t.timelineEvents(ctx, namespace, since)
+	if err != nil {
+		f.notes = append(f.notes, fmt.Sprintf("(kube events error: %v)", err))
+	} else {
+		for _, e := range events {
+			if e.LastSeen.IsZero() {
+				continue
+			}
+			f.rows = append(f.rows, timelineRow{when: e.LastSeen, tag: "event", text: renderEventRow(e)})
+		}
+	}
+	return f
 }
 
 // timelineEvents returns Warning events for the namespace, preferring the windowed
