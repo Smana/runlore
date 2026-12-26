@@ -31,7 +31,9 @@ Each finding costs up to two more small model calls, or three when the fault hea
   for the same cause. Merge or close them after the upgrade.
 
 Whatever the backend, entry pull requests no longer edit `index.md` and `log.md`, so merging one no
-longer conflicts with the others. On GitHub, one shared upkeep pull request keeps both files current.
+longer conflicts with the others. On GitHub, the shared upkeep pull request rebuilds both files, but
+only between marker lines. Run [`lore kb index --init`]({{< relref "/docs/concepts/reviewing-knowledge.md#indexmd-and-logmd" >}})
+once in your knowledge base to add them.
 
 How it works: [Reviewing knowledge]({{< relref "/docs/concepts/reviewing-knowledge.md" >}}) and
 [`forge`]({{< relref "/docs/configuration/configuration.md#forge--the-git-host-for-curation" >}}).
