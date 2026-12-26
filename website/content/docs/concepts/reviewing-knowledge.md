@@ -371,7 +371,30 @@ alone.
 | `--init` | adds the block to a file that has none, creating the file if it is missing |
 | `--check` | writes nothing, and exits non-zero when a block is out of date |
 
-Nothing runs it for you on a merge, so the two files lag behind until you do.
+Nothing runs it on a merge. On GitHub, the [upkeep PR](#the-upkeep-pr) rebuilds both blocks on its own
+branch each time it gains a line, so merging it brings them up to date. Otherwise they lag behind
+until you run the command.
+
+### The upkeep PR
+
+When `forge.dedup_backend` is `model` or `jev` and a finding matches a merged entry's cause on a
+resource the entry does not list, RunLore proposes adding it to the entry's `affected_resources`.
+All proposals share one PR, from the branch `runlore/kb-upkeep`, labelled `runlore` and
+`runlore-upkeep`. No curate pass closes, rebuilds or labels it: merging it is yours. GitHub only.
+
+| To | Do |
+|---|---|
+| accept | merge the PR |
+| refuse one line | delete the resource from the entry on the branch, and leave the PR description alone |
+| refuse all of them | close the PR |
+
+A refused line is not proposed again while the PR is open, nor for 90 days after it is closed or
+merged. RunLore remembers it from a hidden marker in the description: removing the marker forgets
+the refusal.
+
+Each addition first merges the base branch into `runlore/kb-upkeep`. If that conflicts, nothing is
+added until you resolve the conflict on the PR, or merge or close it. RunLore resets the branch only
+when no open PR uses it, so do not push work there without one.
 
 ---
 
@@ -380,6 +403,7 @@ Nothing runs it for you on a merge, so the two files lag behind until you do.
 | Label | Meaning | Set by |
 |---|---|---|
 | `runlore` | Opened by RunLore | RunLore |
+| `runlore-upkeep` | The shared PR that adds affected resources to merged entries | RunLore |
 | `runlore-auto-closed` | RunLore closed this PR itself; not a rejection | the groomer; removed if the PR is reopened |
 | `not-kb-worthy` | Rejected for good: the same cause is not filed again (`wontfix` does the same) | you |
 | `needs-work` | Closed to be revised and resubmitted; a better draft may be filed at once | you |

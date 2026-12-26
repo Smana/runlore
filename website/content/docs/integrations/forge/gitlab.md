@@ -111,6 +111,7 @@ investigation and posts the findings back. As on GitHub, a merge request holds t
 
 | What | Behaviour on GitLab |
 |------|--------------------|
+| [The upkeep PR]({{< relref "reviewing-knowledge.md#the-upkeep-pr" >}}) (new affected resources on merged entries) | **Not proposed.** RunLore logs `new affected resource; not proposed on GitLab` with the entry and the resource |
 | `lore curate` (the backlog-grooming CLI: dedup, lifecycle, queue, recurrence, contested, retirement passes) | **Fails to start**, with a message naming a GitHub App — it has no GitLab code path |
 | In-server sweeps (`curate.sweeps.mode: apply`) | **Disabled, and it says so.** No sweeper is built, and startup logs `curate sweeps disabled: no usable KB forge — Phase-2 grooming is GitHub-only` |
 

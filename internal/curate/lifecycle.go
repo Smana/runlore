@@ -19,8 +19,12 @@ var protectedLabels = []string{"solved", "ready-to-merge", "accepted", "investig
 // a merge automation admits, and the Queue never labels it ready-to-merge.
 const resolveLabel = "runlore-resolve"
 
+// upkeepLabel marks the one shared PR that adds affected resources to merged entries
+// (github.Upkeep). Closing it refuses its lines, so only a human may.
+const upkeepLabel = "runlore-upkeep"
+
 // entryEditLabels mark the lifecycle proposals the decay-driven passes open —
-// Retirement's retire PRs, Revalidation's revalidate PRs and the resolve PRs.
+// Retirement's retire PRs, Revalidation's revalidate PRs, the resolve PRs and the upkeep PR.
 // RunLore must never close one itself, by ANY pass.
 //
 // Those passes keep no store: an entry's history is reconstructed from the forge
@@ -33,7 +37,7 @@ const resolveLabel = "runlore-resolve"
 // proposal stays open indefinitely; Revalidation's MaxOpen is what bounds that
 // queue instead, and closing one by hand is then a real veto rather than an
 // accident.
-var entryEditLabels = []string{retireLabel, revalidateLabel, resolveLabel}
+var entryEditLabels = []string{retireLabel, revalidateLabel, resolveLabel, upkeepLabel}
 
 // isEntryEditProposal reports whether a PR is a retire/revalidate proposal about
 // an EXISTING merged entry rather than a draft of a new one.
