@@ -3,12 +3,15 @@
 package eval
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"sort"
+	"time"
 
 	"github.com/Smana/runlore/internal/investigate"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 )
 
 // StepRunner executes a scenario's shell setup/teardown/precheck steps. The real
@@ -29,17 +32,25 @@ type LiveRunner struct {
 	N         int                    // runs per scenario (default 1 if 0)
 	OnRecord  func(Scenario, []Call) // optional: persist the run's calls (replay corpus)
 	Recall    *investigate.Recall    // optional; when set, runOnce takes the instant-recall short-circuit (production path). nil ⇒ no recall.
+	// CleanupTimeout bounds each teardown step (defaultCleanupTimeout if 0).
+	CleanupTimeout time.Duration
 	// Spend is the per-investigation ceiling set handed to every live-fire loop. This
 	// arm drives the REAL model against a real cluster, N times per scenario, so its
 	// zero value is the most expensive omission of the three runners.
 	Spend Spend
 }
 
+// defaultCleanupTimeout bounds one teardown step: long enough for a delete that
+// waits on finalizers, short enough that a hung one does not hang the campaign.
+const defaultCleanupTimeout = 5 * time.Minute
+
 // RunOutcome is one of the N runs of a scenario.
 type RunOutcome struct {
 	Investigation providers.Investigation
 	Coverage      Coverage
 	Verdict       Verdict
+	// JudgeError is why the judge gave no grade; the run then counts in no average.
+	JudgeError string `json:",omitempty"`
 }
 
 // LiveResult aggregates the N runs of one scenario.
@@ -55,11 +66,16 @@ type LiveResult struct {
 	Flaky          bool     // root_cause scores vary too much across runs to trust
 	ToolErrors     []string // union across runs
 	Pass           bool
+	UngradedRuns   int // runs the judge failed to grade
+	// Ungraded means too few runs were graded to say whether the scenario passes.
+	Ungraded bool
 }
 
 // RunScenario runs setup (or precheck), N investigations, judging each, then
-// always tears down. Pass gate: at least evalMinPassRate of runs reach root_cause >= evalRootCauseBar,
-// coverage median == 1.0, no confident-wrong run, and root_cause variance within evalMaxRootCauseVariance (not flaky).
+// always tears down, even when ctx is cancelled. Pass gate: at least evalMinPassRate of
+// the runs are graded, at least that share of the graded ones reach root_cause >=
+// evalRootCauseBar, coverage median == 1.0, no confident-wrong run, and root_cause
+// variance within evalMaxRootCauseVariance (not flaky).
 func (lr *LiveRunner) RunScenario(ctx context.Context, scn Scenario) LiveResult {
 	res := LiveResult{Scenario: scn.ID, DimMedian: map[string]int{}, DimVariance: map[string]float64{}}
 	n := lr.N
@@ -111,7 +127,7 @@ func (lr *LiveRunner) runOnce(ctx context.Context, scn Scenario) RunOutcome {
 		OnComplete:                func(got providers.Investigation) { inv = got },
 	}
 	req := investigate.Request{
-		Source: investigate.SourceAlert, Title: scn.ID, Message: scn.Trigger.Symptom,
+		Source: investigate.SourceAlert, Title: scn.Trigger.title(), Message: scn.Trigger.Symptom,
 		Workload: providers.Workload{Namespace: scn.Trigger.Namespace},
 	}
 	if err := li.Investigate(ctx, req); err != nil {
@@ -123,22 +139,30 @@ func (lr *LiveRunner) runOnce(ctx context.Context, scn Scenario) RunOutcome {
 	}
 	cov := ScoreCoverage(scn.GroundTruth.ExpectedSources, scn.GroundTruth.OptionalSources, calls)
 	var v Verdict
+	judgeErr := ""
 	if lr.Judge != nil {
 		graded, err := lr.Judge.Grade(ctx, scn, inv)
 		if err != nil {
 			lr.Log.Warn("judge error", "id", scn.ID, "err", err)
+			judgeErr = redact.Secrets(err.Error())
 		} else {
 			v = graded
 		}
 	}
-	return RunOutcome{Investigation: inv, Coverage: cov, Verdict: v}
+	return RunOutcome{Investigation: inv, Coverage: cov, Verdict: v, JudgeError: judgeErr}
 }
 
 func (lr *LiveRunner) teardown(ctx context.Context, scn Scenario) {
+	// A stopped campaign must not leave its injected fault in the cluster, so the
+	// cleanup is cut loose from ctx. The limit is per step: a hung one does not take
+	// the following ones with it.
+	limit := cmp.Or(lr.CleanupTimeout, defaultCleanupTimeout)
 	for _, step := range scn.Teardown {
-		if err := lr.Steps.Run(ctx, step); err != nil {
+		stepCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+		if err := lr.Steps.Run(stepCtx, step); err != nil {
 			lr.Log.Warn("teardown step failed", "id", scn.ID, "step", step, "err", err)
 		}
+		cancel()
 	}
 }
 
@@ -148,8 +172,12 @@ func (lr *LiveRunner) aggregate(res *LiveResult) {
 	}
 	covs := make([]float64, len(res.Runs))
 	errSet := map[string]bool{}
+	graded := make([]RunOutcome, 0, len(res.Runs))
 	for i, r := range res.Runs {
 		covs[i] = r.Coverage.Ratio
+		if r.JudgeError == "" {
+			graded = append(graded, r)
+		}
 		if r.Verdict.ConfidentWrong {
 			res.ConfidentWrong = true
 		}
@@ -162,9 +190,17 @@ func (lr *LiveRunner) aggregate(res *LiveResult) {
 		res.ToolErrors = append(res.ToolErrors, te)
 	}
 	sort.Strings(res.ToolErrors)
+	res.UngradedRuns = len(res.Runs) - len(graded)
+	// The same k-of-n majority has to be graded: a pass on one run of ten would rest
+	// on the judge's uptime.
+	enough := float64(len(graded))/float64(len(res.Runs)) >= evalMinPassRate
+	res.Ungraded = !enough && !res.ConfidentWrong && res.CoverageRatio == 1.0
 	for _, d := range Rubric {
-		vals := make([]float64, len(res.Runs))
-		for i, r := range res.Runs {
+		if len(graded) == 0 {
+			break
+		}
+		vals := make([]float64, len(graded))
+		for i, r := range graded {
 			vals[i] = float64(r.Verdict.Scores[d.Key])
 		}
 		res.DimMedian[d.Key] = int(medianFloat(vals) + 0.5)
@@ -173,15 +209,16 @@ func (lr *LiveRunner) aggregate(res *LiveResult) {
 	// k-of-n: a clear majority of runs must reach the root cause. A median over an
 	// integer 0–3 dimension is too coarse to trust at small N.
 	rootCausePasses := 0
-	for _, r := range res.Runs {
+	for _, r := range graded {
 		if r.Verdict.Scores["root_cause"] >= evalRootCauseBar {
 			rootCausePasses++
 		}
 	}
-	rootCausePassRate := float64(rootCausePasses) / float64(len(res.Runs))
+	rootCausePassRate := float64(rootCausePasses) / float64(max(len(graded), 1))
 	// Flaky: runs disagree too much on root_cause to call this a reliable pass.
 	res.Flaky = res.DimVariance["root_cause"] > evalMaxRootCauseVariance
-	res.Pass = rootCausePassRate >= evalMinPassRate &&
+	res.Pass = enough &&
+		rootCausePassRate >= evalMinPassRate &&
 		res.CoverageRatio == 1.0 &&
 		!res.ConfidentWrong &&
 		!res.Flaky

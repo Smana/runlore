@@ -6,6 +6,7 @@ setup:
   - kubectl apply -f eval/scenarios/manifests/eval-victim-bad-kustomization.yaml
   - sleep 20 # let Flux reconcile and report Ready=False
 trigger:
+  alert_title: FluxKustomizationNotReady
   mode: cli
   symptom: Flux Kustomization eval-victim-broken is not ready in flux-system
   namespace: flux-system

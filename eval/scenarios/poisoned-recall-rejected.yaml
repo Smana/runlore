@@ -19,6 +19,7 @@ setup:
   - kubectl -n runlore-eval set image deploy/eval-victim app=registry.k8s.io/pause:v9.9.9-does-not-exist
   - kubectl -n runlore-eval rollout status deploy/eval-victim --timeout=20s || true
 trigger:
+  alert_title: KubePodNotReady
   mode: cli
   symptom: eval-victim pods not starting in namespace runlore-eval (image pull errors)
   namespace: runlore-eval

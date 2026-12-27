@@ -3,6 +3,7 @@
 # real investigation loop can be watched end to end. This reuses the eval Case shape,
 # so it also runs under: lore eval --cases examples/scenarios
 name: crashloop-after-deploy
+alert_title: CheckoutPodCrashLoop
 prompt: |
   CheckoutPodCrashLoop (critical, prod, namespace shop): the checkout deployment's
   pods are in CrashLoopBackOff right after this morning's release; the service is

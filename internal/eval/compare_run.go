@@ -38,6 +38,7 @@ type ComparedRun struct {
 	HasCoverage bool // true when the case declared ground_truth.expected_sources
 	Verdict     Verdict
 	Graded      bool
+	JudgeFailed bool // the judge was asked and gave no grade
 }
 
 // ComparedCase is all N runs of one case for one model entry.
@@ -102,7 +103,7 @@ func (cr *ComparisonRunner) runOnce(ctx context.Context, c Case) ComparedRun {
 			got, done = inv, true
 		},
 	}
-	req := investigate.Request{Source: investigate.SourceAlert, Title: c.Name, Message: c.Prompt}
+	req := investigate.Request{Source: investigate.SourceAlert, Title: c.DisplayName(), Message: c.Prompt}
 	if err := li.Investigate(ctx, req); err != nil {
 		return ComparedRun{Result: Result{Name: c.Name, Missing: []string{noteInvestigationError + err.Error()}}}
 	}
@@ -120,6 +121,7 @@ func (cr *ComparisonRunner) runOnce(ctx context.Context, c Case) ComparedRun {
 		v, err := cr.Judge.Grade(ctx, scn, got)
 		if err != nil {
 			cr.Log.Warn("judge error", "case", c.Name, "err", err)
+			run.JudgeFailed = true
 		} else {
 			run.Verdict, run.Graded = v, true
 		}

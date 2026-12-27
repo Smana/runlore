@@ -1,4 +1,5 @@
 name: gitops-broken-kustomization
+alert_title: FluxKustomizationNotReady
 prompt: Flux Kustomization eval-victim-broken is not ready in flux-system
 tools:
   controller_logs: no matching controller log lines

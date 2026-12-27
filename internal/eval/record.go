@@ -25,9 +25,10 @@ func RecordedCase(scn Scenario, calls []Call) Case {
 	}
 	gt := scn.GroundTruth
 	return Case{
-		Name:   scn.ID,
-		Prompt: scn.Trigger.Symptom,
-		Tools:  tools,
+		Name:       scn.ID,
+		AlertTitle: scn.Trigger.title(),
+		Prompt:     scn.Trigger.Symptom,
+		Tools:      tools,
 		Expected: Expected{
 			MustContain:   nil, // authored later when promoting a fixture into the regression set
 			MinConfidence: 0,

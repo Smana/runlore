@@ -4,6 +4,7 @@ description: harbor-registry CreateContainerConfigError — Crossplane access ke
 invasive: false
 precheck: kubectl get pods -n tooling -l app=harbor,component=registry -o jsonpath='{.items[*].status.containerStatuses[*].state.waiting.reason}' | grep -q CreateContainerConfigError
 trigger:
+  alert_title: KubeContainerWaiting
   mode: cli
   symptom: harbor registry pod not starting in namespace tooling (CreateContainerConfigError)
   namespace: tooling

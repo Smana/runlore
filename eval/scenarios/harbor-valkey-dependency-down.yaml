@@ -4,6 +4,7 @@ description: harbor core/jobservice/nginx CrashLoopBackOff — valkey (redis) de
 invasive: false
 precheck: kubectl get pods -n tooling -l app=harbor,component=core -o jsonpath='{.items[*].status.containerStatuses[*].state.waiting.reason}' | grep -q CrashLoopBackOff
 trigger:
+  alert_title: KubePodCrashLooping
   mode: cli
   symptom: harbor core is CrashLoopBackOff in namespace tooling
   namespace: tooling

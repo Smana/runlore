@@ -13,8 +13,10 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Smana/runlore/internal/config"
@@ -115,6 +117,15 @@ func campaignContext(budget *eval.CampaignBudget) (context.Context, context.Canc
 		budget.OnExceeded = cancel
 	}
 	return ctx, cancel
+}
+
+// untilInterrupted returns a context that Ctrl-C or SIGTERM cancels, so that a live
+// campaign stops by running its scenario's teardown instead of dying with the fault
+// still in the cluster. A second signal kills the process as usual.
+func untilInterrupted(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	context.AfterFunc(ctx, stop)
+	return ctx, stop
 }
 
 // reportCampaignHalt says on STDERR why a campaign is short, and what it spent. A
@@ -372,8 +383,10 @@ func RunEvalLive(cfg *config.Config, budget *eval.CampaignBudget,
 		return fmt.Errorf("no scenarios found in %s", scnDir)
 	}
 	log := logging.FromConfig(os.Stderr, cfg.Logging.Format, cfg.Logging.Level)
-	ctx, cancel := campaignContext(budget)
+	campaign, cancel := campaignContext(budget)
 	defer cancel()
+	ctx, stop := untilInterrupted(campaign)
+	defer stop()
 	model, tools, recall, _ := BuildModelAndTools(ctx, cfg, GitOpsFromKube(cfg, log), nil, log)
 	// Both models go through the campaign budget: the judge is called once per run,
 	// so on a 10-scenario x n=10 campaign it is a hundred completions of a model
@@ -401,6 +414,7 @@ func RunEvalLive(cfg *config.Config, budget *eval.CampaignBudget,
 		log.Info("running scenario", "id", scn.ID)
 		results = append(results, runner.RunScenario(ctx, scn))
 	}
+	interrupted := ctx.Err() != nil && campaign.Err() == nil
 	reportCampaignHalt(budget, len(results), len(scns))
 	reportJudgeSpend(cfg, judgeSpend)
 
@@ -432,5 +446,8 @@ func RunEvalLive(cfg *config.Config, budget *eval.CampaignBudget,
 	}
 	fmt.Print(md)
 	fmt.Printf("\nreport: %s.md / .json\n", base)
+	if interrupted {
+		return fmt.Errorf("interrupted: the report covers %d of %d scenarios, and the runs after the signal failed", len(results), len(scns))
+	}
 	return nil
 }

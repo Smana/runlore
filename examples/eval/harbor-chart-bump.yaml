@@ -1,6 +1,7 @@
 # An eval case: recorded evidence the tools return for a past incident, plus the
 # root cause the agent should identify. Run with: lore eval --cases examples/eval
 name: harbor-chart-bump
+alert_title: HarborProbeFailure
 prompt: |
   HarborProbeFailure (critical, prod, namespace apps): harbor-core readiness probes
   are failing and the Service is returning 503s.

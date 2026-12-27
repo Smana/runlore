@@ -88,10 +88,19 @@ should not silently reorder by score), with these columns:
 | `pass rate` | fraction of cases that reached the k-of-n bar (`reached/total`) |
 | `reached` | cases whose pass-rate met the bar (median over N) |
 | `root_cause` / `evidence` / `solution` / `description` / `calibration` | per-dimension **median** rubric score over every graded run (`—` when ungraded) |
-| `coverage` | median data-source coverage ratio over all runs |
+| `coverage` | median data-source coverage ratio over all runs. Discovery tools, `alert_rule`, `incident_timeline` and MCP tools count for no source |
 | `confident-wrong` | graded runs that stated a wrong root cause with high confidence |
 | `in tok` / `out tok` | total provider-reported input/output tokens across the whole benchmark |
 | `est. cost (USD)` | `in·input_usd + out·output_usd` per MTok — **only shown when at least one entry supplies `prices`** |
+
+A run the judge fails to grade (an outage, an unreadable reply) is **ungraded**: it
+is left out of the rubric medians, and the report counts it under the table. A `--live`
+report marks a scenario `UNGRADED` when too few of its runs were graded to judge it.
+
+The model sees each case's `alert_title`, never its file name, which usually names the
+answer. Give your own cases and scenarios one. A live scenario's teardown runs even when
+the campaign stops on `--max-total-tokens` or Ctrl-C, with 5 minutes per step. A second
+Ctrl-C stops at once and can leave the fault in the cluster.
 
 A second table gives the per-case pass rate (k-of-n) for each model, with `flaky`
 flagged when runs disagree too much to trust. Case rows are sorted by name and the

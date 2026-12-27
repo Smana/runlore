@@ -37,6 +37,7 @@ type ModelComparison struct {
 	RubricMedian    map[string]float64 `json:"rubric_median,omitempty"`    // per-dimension median over graded runs; nil when ungraded
 	GradedRuns      int                `json:"graded_runs"`                // runs the judge graded (0 ⇒ rubric omitted)
 	JudgedCases     int                `json:"judged_cases"`               // cases with at least one graded run
+	UngradedRuns    int                `json:"ungraded_runs,omitempty"`    // runs the judge failed to grade
 	CoverageCases   int                `json:"coverage_cases"`             // cases with ground_truth.expected_sources measured
 	CoverageMedian  *float64           `json:"coverage_median,omitempty"`  // median coverage ratio over measured runs; nil when CoverageCases == 0
 	GroundingMedian *float64           `json:"grounding_median,omitempty"` // median grounding ratio over measured runs; nil when unmeasured
@@ -85,6 +86,9 @@ func AggregateModel(entry ModelEntry, cases []ComparedCase, usage providers.Usag
 			if r, ok := run.Result.GroundingRatio(); ok {
 				groundings = append(groundings, r)
 				allGrounding = append(allGrounding, r)
+			}
+			if run.JudgeFailed {
+				mc.UngradedRuns++
 			}
 			if run.Graded {
 				caseGraded = true
@@ -323,6 +327,12 @@ func (r ComparisonReport) Markdown() string {
 		b.WriteString("\n_Judge columns omitted (no cases were graded)._\n")
 	case !showCoverage:
 		b.WriteString("\n_Source-coverage column omitted (no cases declare ground_truth.expected_sources)._\n")
+	}
+
+	for _, m := range r.Models {
+		if m.UngradedRuns > 0 {
+			fmt.Fprintf(&b, "\n_%s: %d run(s) ungraded because the judge failed; they are in no rubric median._\n", m.Name, m.UngradedRuns)
+		}
 	}
 
 	b.WriteString("\n## Per-case pass rate (k-of-n)\n\n")

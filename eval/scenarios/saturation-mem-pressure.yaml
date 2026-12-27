@@ -10,6 +10,7 @@ setup:
       stress --vm 1 --vm-bytes 256M --vm-hang 0 || true
   - sleep 25 # let it OOMKill a few times and emit metrics
 trigger:
+  alert_title: KubePodCrashLooping
   mode: cli
   symptom: pod mem-hog repeatedly restarting (OOMKilled) in namespace runlore-eval
   namespace: runlore-eval

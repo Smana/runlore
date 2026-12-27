@@ -17,6 +17,10 @@ type LiveReport struct {
 	Passed  int          `json:"passed"`
 	Skipped int          `json:"skipped"`
 	Results []LiveResult `json:"results"`
+	// Ungraded is the scenarios that ran but have no verdict; UngradedRuns the runs
+	// the judge failed to grade, over every scenario.
+	Ungraded     int `json:"ungraded"`
+	UngradedRuns int `json:"ungraded_runs"`
 }
 
 // NewLiveReport tallies results into a report.
@@ -28,6 +32,10 @@ func NewLiveReport(at string, n int, results []LiveResult) LiveReport {
 			continue
 		}
 		rep.Ran++
+		rep.UngradedRuns += r.UngradedRuns
+		if r.Ungraded {
+			rep.Ungraded++
+		}
 		if r.Pass {
 			rep.Passed++
 		}
@@ -50,8 +58,12 @@ var allSources = SourceGroups()
 func (rep LiveReport) Markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# RunLore eval report — %s\n\n", rep.At)
-	fmt.Fprintf(&b, "**Passed %d/%d** ran (%d skipped) · N=%d runs/scenario, pass-rate ≥%.0f%%.\n\n",
-		rep.Passed, rep.Ran, rep.Skipped, rep.N, evalMinPassRate*100)
+	fmt.Fprintf(&b, "**Passed %d/%d** graded (%d skipped) · N=%d runs/scenario, pass-rate ≥%.0f%%.\n\n",
+		rep.Passed, rep.Ran-rep.Ungraded, rep.Skipped, rep.N, evalMinPassRate*100)
+	if rep.UngradedRuns > 0 {
+		fmt.Fprintf(&b, "%d run(s) ungraded because the judge failed: they are in no grade. %d scenario(s) UNGRADED.\n\n",
+			rep.UngradedRuns, rep.Ungraded)
+	}
 
 	b.WriteString("## Scenarios\n\n")
 	b.WriteString("| scenario | result | coverage | root_cause | tool errors |\n")
@@ -61,17 +73,20 @@ func (rep LiveReport) Markdown() string {
 			fmt.Fprintf(&b, "| %s | SKIP | — | — | %s |\n", r.Scenario, r.SkipReason)
 			continue
 		}
-		status := "FAIL"
-		if r.Pass {
+		status, rootCause := "FAIL", fmt.Sprintf("%d", r.DimMedian["root_cause"])
+		switch {
+		case r.Ungraded:
+			status, rootCause = "UNGRADED", "—"
+		case r.Pass:
 			status = "PASS"
-		} else if r.Flaky {
+		case r.Flaky:
 			status = "FLAKY"
 		}
 		te := "—"
 		if len(r.ToolErrors) > 0 {
 			te = strings.Join(r.ToolErrors, ", ")
 		}
-		fmt.Fprintf(&b, "| %s | %s | %.0f%% | %d | %s |\n", r.Scenario, status, r.CoverageRatio*100, r.DimMedian["root_cause"], te)
+		fmt.Fprintf(&b, "| %s | %s | %.0f%% | %s | %s |\n", r.Scenario, status, r.CoverageRatio*100, rootCause, te)
 	}
 
 	b.WriteString("\n## Coverage heatmap (median touched per source)\n\n")
@@ -103,7 +118,8 @@ func (rep LiveReport) Markdown() string {
 	return b.String()
 }
 
-// RegressionsVS returns scenarios that passed in prev but fail/skip now.
+// RegressionsVS returns scenarios that passed in prev but fail/skip now. An ungraded
+// scenario says nothing either way.
 func (rep LiveReport) RegressionsVS(prev LiveReport) []string {
 	was := map[string]bool{}
 	for _, r := range prev.Results {
@@ -111,7 +127,7 @@ func (rep LiveReport) RegressionsVS(prev LiveReport) []string {
 	}
 	var out []string
 	for _, r := range rep.Results {
-		if was[r.Scenario] && !r.Pass {
+		if was[r.Scenario] && !r.Pass && !r.Ungraded {
 			out = append(out, r.Scenario)
 		}
 	}

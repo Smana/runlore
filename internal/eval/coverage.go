@@ -14,24 +14,41 @@ import (
 	"github.com/Smana/runlore/internal/redact"
 )
 
-// toolSource maps each investigation tool to its data-source group. submit_findings
-// and any unknown tool map to "" (ignored by coverage).
+// toolSource maps each investigation tool to its data-source group. A tool absent
+// from it counts for none: the built-in ones are listed in noSource with the reason,
+// and an MCP tool is named by its server, so its source is unknown.
 var toolSource = map[string]string{
 	"what_changed":           "gitops",
 	"gitops_resource_status": "gitops",
 	"gitops_tree":            "gitops",
+	"source_diff":            "gitops",
 	"pod_status":             "kubernetes",
 	"kube_events":            "kubernetes",
 	"controller_logs":        "kubernetes",
-	"query_metrics":          "metrics",
-	"query_logs":             "logs",
-	"network_drops":          "network",
+	// Read from the Kubernetes API like controller_logs, not from the logs backend.
+	"pod_logs":            "kubernetes",
+	"resource_spec":       "kubernetes",
+	"list_resources":      "kubernetes",
+	"workload_ownership":  "kubernetes",
+	"query_metrics":       "metrics",
+	"query_metrics_range": "metrics",
+	"query_logs":          "logs",
+	"logs_error_summary":  "logs",
+	"network_drops":       "network",
 	// "cloud", not the vendor. These two tools are one lens whose backing provider is
 	// an operator's choice, and scoring a GCP investigation as having covered "aws"
 	// reported the wrong thing about what an investigation actually looked at.
 	"cloud_what_changed":    "cloud",
 	"cloud_resource_health": "cloud",
 	"kb_search":             "kb",
+}
+
+// noSource names the tools that count for no group, and why.
+var noSource = map[string]string{
+	"alert_rule":          "reads the rule that fired, not what the system did",
+	"discover_metrics":    "lists metric and label names, which is no evidence about the incident",
+	"discover_log_fields": "lists log field names, which is no evidence about the incident",
+	"incident_timeline":   "fuses whichever sources are wired; its name does not say which answered",
 }
 
 // SourceGroups returns every data-source group a scenario may name, sorted.

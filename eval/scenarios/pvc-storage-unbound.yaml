@@ -6,6 +6,7 @@ setup:
   - kubectl apply -f eval/scenarios/manifests/eval-victim-bad-pvc.yaml
   - sleep 15
 trigger:
+  alert_title: KubePodPending
   mode: cli
   symptom: pod eval-pvc-consumer stuck Pending in namespace runlore-eval (volume not bound)
   namespace: runlore-eval
