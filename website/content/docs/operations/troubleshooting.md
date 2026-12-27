@@ -50,6 +50,11 @@ msg=incident alert=<name> severity=<sev> namespace=<ns> investigate=<bool> reaso
 
 **2. No `incident` line at all?** The alert never reached the trigger pipeline:
 
+- **It was sent while RunLore was down.** On taking the lead, RunLore asks Alertmanager what is
+  firing and logs `msg="caught up with Alertmanager" firing=<n> already_answered=<n> submitted=<n>`.
+  If you see `alerts firing at startup are not picked up`, set `sources.alertmanager.url`. If you see
+  `could not ask Alertmanager what is firing`, check the URL and the NetworkPolicy egress to
+  Alertmanager's port. PagerDuty, Grafana and custom webhooks are not covered.
 - **Source not enabled.** The webhook only mounts when `sources.alertmanager: {}` is set. A typo such
   as `alertmanagr:` now **fails startup** with
   `unknown source(s) [alertmanagr] under \`sources:\` — known sources are [alertmanager gitops pagerduty]`

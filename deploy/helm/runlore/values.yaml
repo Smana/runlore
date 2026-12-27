@@ -47,6 +47,11 @@ config:
   # The webhook auth token stays server-level (server.webhook_token_env).
   sources:
     alertmanager: {}            # enable the Alertmanager/VMAlert webhook source
+    # To pick up the alerts that are firing when RunLore starts, replace the line above with
+    # this block. Also open Alertmanager's port in networkPolicy.extraEgress (default: 443/6443).
+    # alertmanager:
+    #   url: http://alertmanager.monitoring.svc.cluster.local:9093  # empty: factory.verify.alertmanager_url
+    #   receiver: runlore       # optional: only the alerts routed to this receiver
     gitops:
       enabled: true             # also react to Flux/Argo CD Ready=False
     # pagerduty:                # enable the PagerDuty V3 incident webhook (POST /webhook/pagerduty)
