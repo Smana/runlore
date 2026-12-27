@@ -57,7 +57,7 @@ When a resolved alert drops a waiting investigation, or a held one:
 2. its group's cooldown ends;
 3. the alerts the coalescer had set aside for that group, and that have not resolved, are submitted again.
 
-The coalescer keeps at most 20 set-aside alerts per group, for the length of the cooldown. An alert that resolves leaves that list. When RunLore gives up on an alert, step 2 applies but not step 3: the others would meet the same failure.
+The coalescer keeps at most 20 set-aside alerts per group, for two hours: an investigation can wait longer than the cooldown, for its next try or for a slot. An alert that resolves leaves that list. When RunLore gives up on an alert, step 2 applies but not step 3: the others would meet the same failure.
 
 ### 3. The "Not investigated" message
 

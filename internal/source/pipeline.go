@@ -28,6 +28,12 @@ type Canceller interface {
 	CancelByFingerprint(fingerprint string) bool
 }
 
+// Group is the coalescer's side of a resolved alert. *coalesce.Coalescer implements
+// it; see its Resolved for the contract.
+type Group interface {
+	Resolved(fingerprint string, dropped bool) bool
+}
+
 // Pipeline admits inbound events from all source adapters, applies the
 // configured gate policy (MatchGated or EnableGated), deduplicates within the
 // configured window, and forwards survivors to the investigation enqueuer.
@@ -36,6 +42,7 @@ type Pipeline struct {
 	enq      investigate.Enqueuer
 	resolve  ResolveFunc
 	cancel   Canceller // optional; cancels queued investigations on resolve (opt-in via config)
+	group    Group     // optional; the coalescer, told of resolved alerts
 	firing   func(string)
 	dedup    *trigger.Deduper
 	debounce *incidentDebouncer
@@ -96,32 +103,19 @@ func (p *Pipeline) WithCanceller(c Canceller) *Pipeline {
 	return p
 }
 
+// WithGroup wires the coalescer, so that dropping a resolved alert does not hide the
+// rest of its group. It is only used when cancel_queued_on_resolve is on. Chains off
+// NewPipeline; a nil g leaves it off.
+func (p *Pipeline) WithGroup(g Group) *Pipeline {
+	p.group = g
+	return p
+}
+
 // Ingest admits each Request per the admission mode and invokes resolve for each
 // Resolution. Cascade-suppression and debounce for EnableGated sources are
 // applied at the watcher edge (see Task 6) during Phase 1.
 func (p *Pipeline) Ingest(ctx context.Context, adm Admission, res DecodeResult) {
-	for _, r := range res.Resolved {
-		// Drop any firing alert still held in the debounce window: it self-resolved
-		// before its investigation began, so it never reaches the enqueuer.
-		p.debounce.Cancel(r.Fingerprint)
-		// triggers.incidents.cancel_queued_on_resolve (ON by default): also drop a QUEUED
-		// investigation that already passed admission (and any debounce hold) but has
-		// not started — otherwise a fire→resolve sequence still burns a full paid
-		// investigation. This is the ONLY self-resolving filter a CRITICAL alert gets:
-		// criticals are never held by the debounce above (they must not be delayed), so
-		// they arrive here straight from admission. In-flight investigations and coalesced
-		// multi-alert batches are never cancelled (see
-		// investigate.Queue.CancelByFingerprint, which also logs the cancelled incident's
-		// fingerprint + title).
-		if p.cancel != nil && p.cfg.Triggers.Incidents.CancelQueuedOnResolveEnabled() {
-			if p.cancel.CancelByFingerprint(r.Fingerprint) && p.metrics != nil {
-				p.metrics.InvestigationsCancelled.Add(ctx, 1)
-			}
-		}
-		if p.resolve != nil {
-			p.resolve(r.Fingerprint, r.At)
-		}
-	}
+	p.resolveAll(ctx, res.Resolved)
 	for _, req := range res.Requests {
 		if p.firing != nil && req.Fingerprint != "" {
 			p.firing(req.Fingerprint)
@@ -151,6 +145,57 @@ func (p *Pipeline) Ingest(ctx context.Context, adm Admission, res DecodeResult) 
 		// within the window. The hold runs on baseCtx, not the request ctx (the webhook
 		// handler returns before the window elapses).
 		p.debounce.Hold(p.baseCtx, req, p.enq)
+	}
+}
+
+// resolveAll handles the resolved alerts of one webhook. An alert that was never looked
+// at leaves the dedup window, so that its return is new. One whose investigation ran,
+// or is running, stays deduplicated.
+func (p *Pipeline) resolveAll(ctx context.Context, resolved []Resolution) {
+	cancelOn := p.cfg.Triggers.Incidents.CancelQueuedOnResolveEnabled()
+	group := p.group
+	if !cancelOn {
+		group = nil // nothing is cancelled, so no group needs a second look
+	}
+	// The group hears of every resolved alert before any investigation is cancelled: a
+	// cancellation submits the rest of the group again, and an alert that resolved in
+	// the same webhook must not be part of it.
+	if group != nil {
+		for _, r := range resolved {
+			if group.Resolved(r.Fingerprint, false) {
+				p.dedup.Forget(r.Fingerprint)
+			}
+		}
+	}
+	for _, r := range resolved {
+		// Drop any firing alert still held in the debounce window: it self-resolved
+		// before its investigation began, so it never reaches the enqueuer.
+		held := p.debounce.Cancel(r.Fingerprint)
+		// triggers.incidents.cancel_queued_on_resolve (ON by default): also drop a QUEUED
+		// investigation that already passed admission (and any debounce hold) but has
+		// not started — otherwise a fire→resolve sequence still burns a full paid
+		// investigation. This is the ONLY self-resolving filter a CRITICAL alert gets:
+		// criticals are never held by the debounce above (they must not be delayed), so
+		// they arrive here straight from admission. In-flight investigations and coalesced
+		// multi-alert batches are never cancelled (see
+		// investigate.Queue.CancelByFingerprint, which also logs the cancelled incident's
+		// fingerprint + title).
+		dropped := false
+		if p.cancel != nil && cancelOn {
+			dropped = p.cancel.CancelByFingerprint(r.Fingerprint)
+			if dropped && p.metrics != nil {
+				p.metrics.InvestigationsCancelled.Add(ctx, 1)
+			}
+		}
+		if held || dropped {
+			p.dedup.Forget(r.Fingerprint) // it was never looked at: a return is new
+		}
+		if dropped && group != nil {
+			group.Resolved(r.Fingerprint, true)
+		}
+		if p.resolve != nil {
+			p.resolve(r.Fingerprint, r.At)
+		}
 	}
 }
 

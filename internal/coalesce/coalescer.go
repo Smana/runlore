@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -38,9 +39,61 @@ type batch struct {
 // new critical problem (an unseen alertname sharing the key) bypass the
 // cooldown, while same-alertname repeats — the storm noise the cooldown exists
 // to quash — stay suppressed. Evicted by sweep once aged past Cooldown.
+//
+// It also records who started it and what it has suppressed since, so that the
+// suppressed alerts can be looked at when the investigation they were folded into
+// is dropped (see Resolved).
 type cooldown struct {
 	last time.Time
 	seen map[string]struct{} // alertnames already flushed under this key
+	// started holds the fingerprints of every batch flushed during this cooldown.
+	started map[string]struct{}
+	// aside holds the suppressed alerts, at most maxAside, one per fingerprint. They
+	// outlive the cooldown, see asideKeep.
+	aside []asideAlert
+}
+
+// asideAlert is an alert suppressed at a given time.
+type asideAlert struct {
+	investigate.Request
+	at time.Time
+}
+
+const (
+	// maxAside bounds the alerts set aside for one group.
+	maxAside = 20
+	// asideKeep is how long a suppressed alert is remembered. It is longer than a
+	// cooldown because the investigation it was folded into can wait longer: for its
+	// next try, or for a free slot under the hourly cap.
+	asideKeep = 2 * time.Hour
+)
+
+// setAside keeps a suppressed alert, replacing an earlier one with its fingerprint.
+func (cd *cooldown) setAside(r investigate.Request, now time.Time) {
+	if i := cd.asideIndex(r.Fingerprint); i >= 0 {
+		cd.aside[i] = asideAlert{r, now}
+		return
+	}
+	if len(cd.aside) < maxAside {
+		cd.aside = append(cd.aside, asideAlert{r, now})
+	}
+}
+
+// asideIndex returns the position of fingerprint among the set-aside alerts, or -1.
+func (cd *cooldown) asideIndex(fingerprint string) int {
+	if fingerprint == "" {
+		return -1
+	}
+	return slices.IndexFunc(cd.aside, func(a asideAlert) bool { return a.Fingerprint == fingerprint })
+}
+
+// indexOf returns the position of fingerprint in reqs, or -1. An empty fingerprint
+// matches nothing: no resolve can name it.
+func indexOf(reqs []investigate.Request, fingerprint string) int {
+	if fingerprint == "" {
+		return -1
+	}
+	return slices.IndexFunc(reqs, func(r investigate.Request) bool { return r.Fingerprint == fingerprint })
 }
 
 // Coalescer buffers correlated incidents and flushes one investigation per key.
@@ -184,6 +237,7 @@ func (c *Coalescer) Add(r investigate.Request) {
 	bypass := suppress && c.contested(r)
 	switch {
 	case suppress && !bypass:
+		c.recent[k].setAside(r, now)
 		c.mu.Unlock()
 		if l := c.Log; l != nil {
 			l.Info("coalesce cooldown: suppressing alert",
@@ -235,6 +289,76 @@ func (c *Coalescer) Add(r investigate.Request) {
 	}
 	if flush != nil {
 		c.emit(flush)
+	}
+}
+
+// Resolved tells the coalescer that an alert resolved. The alert leaves the batch it
+// waits in and the list of set-aside alerts, and the result reports whether it was in
+// either: nobody has looked at it then. With dropped, its waiting investigation was
+// cancelled: the group's cooldown ends and the alerts set aside for it are added
+// again, critical ones first. Safe on a nil Coalescer.
+//
+// When several alerts resolve at once, call it for all of them without dropped before
+// any call with dropped, so that none of them is added again.
+func (c *Coalescer) Resolved(fingerprint string, dropped bool) bool {
+	if c == nil || fingerprint == "" {
+		return false
+	}
+	var again []investigate.Request
+	waited := false
+	c.mu.Lock()
+	for k, b := range c.pending {
+		if i := indexOf(b.incidents, fingerprint); i >= 0 {
+			waited = true
+			b.incidents = slices.DeleteFunc(b.incidents,
+				func(r investigate.Request) bool { return r.Fingerprint == fingerprint })
+			if len(b.incidents) == 0 {
+				delete(c.pending, k)
+			}
+		}
+	}
+	for k, cd := range c.recent {
+		if i := cd.asideIndex(fingerprint); i >= 0 {
+			waited = true
+			cd.aside = slices.Delete(cd.aside, i, i+1)
+		}
+		if _, ok := cd.started[fingerprint]; ok && dropped {
+			for _, a := range cd.aside {
+				again = append(again, a.Request)
+			}
+			delete(c.recent, k)
+		}
+	}
+	c.mu.Unlock()
+	// A warning added before a critical would lead their batch, and the batch would
+	// then not count as critical.
+	slices.SortStableFunc(again, func(a, b investigate.Request) int {
+		switch {
+		case a.IsCritical() == b.IsCritical():
+			return 0
+		case a.IsCritical():
+			return -1
+		}
+		return 1
+	})
+	for _, r := range again {
+		c.Add(r) // outside the lock: Add takes it, and flushes into the queue
+	}
+	return waited
+}
+
+// Release ends the cooldown of the groups that fingerprints started, without adding
+// anything: what was set aside would meet the same failure. Safe on a nil Coalescer.
+func (c *Coalescer) Release(fingerprints []string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, cd := range c.recent {
+		if slices.ContainsFunc(fingerprints, func(fp string) bool { _, ok := cd.started[fp]; return ok }) {
+			delete(c.recent, k)
+		}
 	}
 }
 
@@ -292,12 +416,21 @@ func (c *Coalescer) newCriticalDuringCooldown(k string, r investigate.Request) b
 func (c *Coalescer) markFlushed(k string, now time.Time, batch []investigate.Request) {
 	cd := c.recent[k]
 	if cd == nil {
-		cd = &cooldown{seen: map[string]struct{}{}}
+		cd = &cooldown{seen: map[string]struct{}{}, started: map[string]struct{}{}}
 		c.recent[k] = cd
+	} else if !c.withinCooldown(k, now) {
+		// A new cooldown: the previous one is only kept for its set-aside alerts.
+		cd.seen = map[string]struct{}{}
 	}
 	cd.last = now
 	for _, r := range batch {
 		cd.seen[r.Title] = struct{}{}
+		if r.Fingerprint != "" {
+			cd.started[r.Fingerprint] = struct{}{}
+			if i := cd.asideIndex(r.Fingerprint); i >= 0 { // it is being looked at now
+				cd.aside = slices.Delete(cd.aside, i, i+1)
+			}
+		}
 	}
 }
 
@@ -325,11 +458,13 @@ func (c *Coalescer) sweep() {
 
 // evictExpiredCooldowns drops recent records that can no longer suppress
 // anything, keeping the map bounded over a long serve with churning keys. An
-// entry is dead once aged past Cooldown; when Cooldown <= 0, withinCooldown
-// never consults recent, so every entry is dead weight. Caller holds mu.
+// entry is dead once aged past Cooldown with no set-aside alert left; when Cooldown
+// <= 0, withinCooldown never consults recent, so every entry is dead weight. Caller
+// holds mu.
 func (c *Coalescer) evictExpiredCooldowns(now time.Time) {
 	for k, cd := range c.recent {
-		if c.cfg.Cooldown <= 0 || now.Sub(cd.last) >= c.cfg.Cooldown {
+		cd.aside = slices.DeleteFunc(cd.aside, func(a asideAlert) bool { return now.Sub(a.at) >= asideKeep })
+		if c.cfg.Cooldown <= 0 || (len(cd.aside) == 0 && now.Sub(cd.last) >= c.cfg.Cooldown) {
 			delete(c.recent, k)
 		}
 	}

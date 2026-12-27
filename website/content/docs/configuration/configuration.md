@@ -104,8 +104,18 @@ incident webhook. Known keys: `alertmanager`, `gitops`, `pagerduty`, `custom`.
   latency** (nothing is waited on; the cancel merely races an investigation that has not begun). Set
   `false` if you want the post-hoc answer to "why did it fire?" even after self-resolution. Boundaries:
   an **in-flight** investigation is never cancelled (it completes and delivers), and a **coalesced
-  multi-alert batch** is not cancelled on one member's resolve (partial resolution is ambiguous — the
-  rest may still be firing). Cancellations count in `runlore_investigations_cancelled_total`.
+  multi-alert batch** already queued is not cancelled on one member's resolve (partial resolution is
+  ambiguous, the rest may still be firing). Cancellations count in
+  `runlore_investigations_cancelled_total`.
+
+  Dropping one alert does not hide the others:
+
+  - An alert dropped this way, or during the `debounce` hold, leaves `dedup`. If it fires again, it
+    is new. An alert that was investigated stays deduplicated.
+  - With `coalesce`, the group's `cooldown` ends. The alerts it set aside that have not resolved are
+    submitted again, critical ones first. It keeps at most 20 per group, for two
+    hours: longer than the `cooldown`, because an investigation can wait for its next try or for a slot.
+  - A resolved alert leaves the batch it waits in and the set-aside list. It leaves `dedup` too.
 - `gitops_failures.debounce` — require a failure to persist this long before investigating. **Default
   60s**; explicit `0` fires immediately on every `Ready=False`.
 
@@ -113,7 +123,10 @@ incident webhook. Known keys: `alertmanager`, `gitops`, `pagerduty`, `custom`.
 - `coalesce` — fold an alert storm into one investigation. **Code default: disabled**; the **chart
   ships `enabled: true`** (see `deploy/helm/runlore/values.yaml`) — same chart-vs-code split as
   `incidents.dedup.window`. Defaults when enabled: `debounce` **30s**, `max_wait` **2m**, `max_batch`
-  **50**, `cooldown` **10m**; `correlation_labels` group related alerts. Two escape hatches open the
+  **50**, `cooldown` **10m**; `correlation_labels` group related alerts. The `cooldown` also ends when
+  the group's investigation is dropped because its alert resolved (see
+  `incidents.cancel_queued_on_resolve`), or when RunLore gives up on it. After a give up, the alerts
+  set aside are not submitted again. Two escape hatches open the
   `cooldown`: an unseen critical alertname (a new problem — flushes immediately) and a **standing 👎
   on the trigger** (the feedback re-arm, see [learning-loop]({{< relref "learning-loop.md" >}}) — batched on the
   normal `debounce`, so a contested storm still collapses to one re-investigation). Suppressions log
