@@ -177,6 +177,18 @@ func TestAutoRedactsTheExecutorError(t *testing.T) {
 }
 
 // The gate reads ActionConfidence alone: the delivered score may be the higher one.
+// With no minimum set, a confidence of 0 passes the threshold: the label must stop it.
+func TestAutoNeverActsOnAnUnreviewedFinding(t *testing.T) {
+	exec := &fakeExec{}
+	a := NewAuto(exec, config.AutoPolicy{MinConfidence: 0}, autoPolicy(), nil, discardLog())
+	a.Resume()
+	inv := autoInv(0.9, revAction)
+	inv.RootCauses = []providers.Hypothesis{{Summary: "x", Unreviewed: true}}
+	if out := a.Run(context.Background(), inv); !strings.HasPrefix(out[0].Description, "[auto: skipped — not reviewed") {
+		t.Fatalf("acted on a finding nobody reviewed: %q", out[0].Description)
+	}
+}
+
 func TestAutoReadsActionConfidence(t *testing.T) {
 	exec := &fakeExec{}
 	a := NewAuto(exec, config.AutoPolicy{MinConfidence: 0.8}, autoPolicy(), nil, discardLog())
