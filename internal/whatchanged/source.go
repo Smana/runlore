@@ -3,7 +3,6 @@
 package whatchanged
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,10 +13,10 @@ import (
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/go-git/go-git/v5/plumbing/format/diff"
 	"github.com/go-git/go-git/v5/plumbing/object"
 
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 )
 
 // SourceCommit is one commit in a source-repo range: enough for the model to
@@ -96,6 +95,9 @@ func (d *Differ) Source(ctx context.Context, url, fromRef, toRef string, maxComm
 	if out.Diff, out.FilesOmitted, err = cappedDiff(ctx, from, to); err != nil {
 		return SourceChanges{}, err
 	}
+	for i := range out.Commits {
+		out.Commits[i].Subject = out.Diff.Masked.Scrub(out.Commits[i].Subject)
+	}
 	return out, nil
 }
 
@@ -112,20 +114,26 @@ func cappedDiff(ctx context.Context, from, to *object.Commit) (providers.Diff, i
 	}
 	var (
 		out     = coveredBy(from, to)
+		files   []maskedFile
 		total   int
 		omitted int
 	)
+	out.Masked = &redact.Learned{}
+	// Omitted files are masked too: their values may show in the ones kept.
 	for _, fp := range patch.FilePatches() {
+		files = append(files, maskFile(fp, out.Masked))
+	}
+	for _, f := range files {
 		if len(out.Files) >= sourceMaxDiffFiles || total >= sourceMaxDiffBytes {
 			omitted++
 			continue
 		}
-		var buf bytes.Buffer
-		if err := diff.NewUnifiedEncoder(&buf, diff.DefaultContextLines).Encode(singleFilePatch{fp}); err != nil {
-			return providers.Diff{}, 0, fmt.Errorf("encode %s: %w", filePatchPath(fp), err)
+		text, err := f.render(out.Masked)
+		if err != nil {
+			return providers.Diff{}, 0, err
 		}
-		out.Files = append(out.Files, providers.FileDiff{Path: filePatchPath(fp), Patch: buf.String()})
-		total += buf.Len()
+		out.Files = append(out.Files, providers.FileDiff{Path: f.path, Patch: text})
+		total += len(text)
 	}
 	return out, omitted, nil
 }

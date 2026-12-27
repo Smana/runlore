@@ -6,7 +6,6 @@
 package whatchanged
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -27,6 +26,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport/http"
 
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 )
 
 // providersFileDiff aliases the contract type for readable call sites/tests.
@@ -52,6 +52,9 @@ type Differ struct {
 	// only for a Differ with no credential at all; a caller that sets TokenSource
 	// and leaves this empty has an unconfined credential.
 	TokenHost string
+	// TokenOverHTTP lets the credential travel unencrypted. Set only when the
+	// operator's own forge URL is http: a GitOps repoURL alone never decides it.
+	TokenOverHTTP bool
 	// SSHRewriteHost names the ONE host whose SSH clone URLs may be rewritten to
 	// their HTTPS equivalent (see effectiveCloneURL). It must be the host the
 	// TokenSource credential belongs to. Empty (the default) disables the rewrite
@@ -108,16 +111,21 @@ func diffCommits(ctx context.Context, from, to *object.Commit, scope string) (pr
 	}
 	scope = cleanScope(scope)
 	out := coveredBy(from, to)
+	out.Masked = &redact.Learned{}
+	// Every file is masked before any is rendered: a value learned from the last
+	// one is removed from the first.
+	var files []maskedFile
 	for _, fp := range patch.FilePatches() {
-		path := filePatchPath(fp)
-		if !underScope(path, scope) {
-			continue
+		if underScope(filePatchPath(fp), scope) {
+			files = append(files, maskFile(fp, out.Masked))
 		}
-		var buf bytes.Buffer
-		if err := diff.NewUnifiedEncoder(&buf, diff.DefaultContextLines).Encode(singleFilePatch{fp}); err != nil {
-			return providers.Diff{}, fmt.Errorf("encode %s: %w", path, err)
+	}
+	for _, f := range files {
+		text, err := f.render(out.Masked)
+		if err != nil {
+			return providers.Diff{}, err
 		}
-		out.Files = append(out.Files, providers.FileDiff{Path: path, Patch: buf.String()})
+		out.Files = append(out.Files, providers.FileDiff{Path: f.path, Patch: text})
 	}
 	return out, nil
 }
@@ -177,8 +185,8 @@ func (p singleFilePatch) Message() string               { return "" }
 
 // auth builds the clone auth method for cloneURL from a freshly-minted forge
 // credential. Returns (nil, nil) when no token source is configured, it yields
-// an empty token (public/local repos), or TokenHost is set and cloneURL's host
-// does not match it — in which case the clone proceeds unauthenticated so the
+// an empty token (public/local repos), cloneURL is http and TokenOverHTTP is not
+// set, or TokenHost is set and cloneURL's host does not match it — in which case the clone proceeds unauthenticated so the
 // credential is never transmitted to a host it is not valid for. A token-source
 // error is surfaced so a private same-host clone fails loudly instead of
 // silently attempting unauthenticated access.
@@ -193,6 +201,9 @@ func (d *Differ) auth(ctx context.Context, cloneURL string) (transport.AuthMetho
 	}
 	if d.TokenHost != "" && hostOf(cloneURL) != d.TokenHost {
 		return nil, nil // token is scoped to TokenHost; do not leak it elsewhere
+	}
+	if u, err := url.Parse(cloneURL); err == nil && u.Scheme == "http" && !d.TokenOverHTTP {
+		return nil, nil
 	}
 	tok, err := d.TokenSource(ctx)
 	if err != nil {

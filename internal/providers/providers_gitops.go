@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/Smana/runlore/internal/redact"
 )
 
 // SourceRef points at the Git source + path backing a change.
@@ -44,6 +46,9 @@ type Diff struct {
 	// Single reports that FromRev is the only parent of ToRev, so the patch is
 	// that one commit's own change and nothing else.
 	Single bool
+	// Masked holds the Secret values replaced in Files, for a tool to remove from
+	// the rest of its result. It prints and serialises as a count, never a value.
+	Masked *redact.Learned `json:"-"`
 }
 
 // FileDiff is the unified-diff patch for a single file.

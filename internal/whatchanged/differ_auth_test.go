@@ -91,3 +91,17 @@ func TestDifferRemoteTokenError(t *testing.T) {
 		t.Fatalf("want token error surfaced from Remote, got %v", err)
 	}
 }
+
+func TestTokenNeedsHTTPS(t *testing.T) {
+	token := func(context.Context) (string, error) { return "ghs_tok", nil }
+	for _, url := range []string{"http://github.com/acme/x", "HTTP://github.com/acme/x"} {
+		d := &Differ{TokenHost: "github.com", TokenSource: token}
+		if m, err := d.auth(context.Background(), url); err != nil || m != nil {
+			t.Fatalf("%s: want no credential, got (%v, %v)", url, m, err)
+		}
+		d.TokenOverHTTP = true // the operator's own forge URL is http
+		if m, err := d.auth(context.Background(), url); err != nil || m == nil {
+			t.Fatalf("%s with an http forge: want the credential, got (%v, %v)", url, m, err)
+		}
+	}
+}

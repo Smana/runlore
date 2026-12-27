@@ -73,9 +73,10 @@ Tool output and incident text flow to a model provider and, for findings, into y
    before it's copied into the KB PR body and chat.
 
 Coverage (high-precision, masks the value while keeping structure): PEM private keys, JWTs,
-GitHub / Slack / AWS / Google / Stripe keys, `user:pass@host` URLs, `Authorization` headers,
-generic `*(password|secret|api_key|token|…): <value>` pairs, and the values under a `kind: Secret`
-manifest's `data:`/`stringData:` block — including one surfaced inside a git diff. A masked
+GitHub / Slack / AWS / Google / Stripe keys, `user:pass@host` and `redis://:pass@host` URLs,
+`Authorization` headers, generic `*(password|secret|api_key|token|…): <value>` pairs (quoted values
+with spaces and escaped JSON included), `--password <value>` flags, and the values under a
+`kind: Secret` object's `data:`/`stringData:` (YAML, `List` or JSON, in any key order). A masked
 Secret value is also **learned**: its base64 blob is decoded and both forms are scrubbed from the
 **whole payload**, so the same secret quoted decoded in a log line or encoded in an event does not
 outlive the manifest that names it. One shape is masked **structurally** rather than textually: a
@@ -111,6 +112,30 @@ names and entry text. The forge clients do this themselves, so no feature can sk
 - **Not covered:** addresses already in your repository or its history, and addresses written without
   an `@` (`jane at example.com`). The masking is a mitigation: review a pull request before you merge
   it into a public repository.
+
+
+## Kubernetes Secrets in Git changes
+
+`what_changed` and `source_diff` decide what is a Secret from the **whole file**, before and after
+the change, not from the lines the diff happens to show.
+
+- The model sees **key names, never values**. A changed key reads `[REDACTED, changed]` on its new
+  side.
+- This covers Secrets inside a `List`, JSON, merge keys and anchors, a manifest written as a string
+  (a patch), and annotations that copy the Secret (`last-applied-configuration`).
+- Comments are removed from a document that holds a Secret. Other documents are shown unchanged.
+- A file that names `kind: Secret` and cannot be parsed (a Helm template, for example), or is over
+  1 MiB, is shown as `content withheld`.
+- The masked values are also removed from the rest of the same result, commit subjects included.
+  Values under 6 characters and very common words (`default`, `production`, …) are not, nor are
+  names shown anyway: a user called `grafana` does not blank the name of the `grafana` workload.
+- Source and Markdown files (`.go`, `.py`, `.ts`, `.md`, …) are not read as manifests. Only the
+  text rules above apply to them.
+- Not covered: a value in a file with no `kind: Secret`, such as a `secretGenerator` literal or a
+  JSON patch.
+
+The forge token is sent only over HTTPS, unless your own forge URL (`forge.github_api_url` or
+`forge.gitlab.base_url`) is `http`. An `http` repository is otherwise cloned without it.
 
 ## Least-privilege RBAC
 
