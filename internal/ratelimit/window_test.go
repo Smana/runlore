@@ -111,3 +111,32 @@ func TestWindowRefundIsANoOpWhenUnlimited(t *testing.T) {
 		t.Fatalf("Count = %d, want 0", got)
 	}
 }
+
+func TestNextFree(t *testing.T) {
+	now := time.Unix(0, 0)
+	w := NewWithClock(2, time.Minute, func() time.Time { return now })
+	if got := w.NextFree(); got != 0 {
+		t.Fatalf("empty window: NextFree = %s, want 0", got)
+	}
+	w.Allow()
+	now = now.Add(10 * time.Second)
+	if got := w.NextFree(); got != 0 {
+		t.Fatalf("room left: NextFree = %s, want 0", got)
+	}
+	w.Allow()
+	if got := w.NextFree(); got != 50*time.Second {
+		t.Fatalf("full: NextFree = %s, want the 50s until the oldest leaves", got)
+	}
+	now = now.Add(50 * time.Second)
+	if got := w.NextFree(); got != 0 || !w.Allow() {
+		t.Fatalf("the oldest left: NextFree = %s", got)
+	}
+}
+
+func TestNextFreeUnlimited(t *testing.T) {
+	w := New(0, time.Minute)
+	w.Allow()
+	if got := w.NextFree(); got != 0 {
+		t.Fatalf("NextFree = %s, want 0", got)
+	}
+}

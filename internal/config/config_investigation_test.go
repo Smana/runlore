@@ -543,3 +543,38 @@ func TestValidateRejectsNegativeMaxCost(t *testing.T) {
 		t.Fatalf("a positive ceiling must be accepted: %v", err)
 	}
 }
+
+// An unset max_wait is one hour; an explicit 0 stays 0 (give up at once).
+func TestRateLimitMaxWait(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		yaml string
+		want time.Duration
+	}{
+		{"unset", "investigation: {}\n", time.Hour},
+		{"zero", "investigation:\n  rate_limit:\n    max_wait: 0s\n", 0},
+		{"set", "investigation:\n  rate_limit:\n    max_wait: 5m\n", 5 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var c Config
+			if err := yaml.Unmarshal([]byte(tc.yaml), &c); err != nil {
+				t.Fatal(err)
+			}
+			ApplyDefaults(&c)
+			got := c.Investigation.RateLimit.MaxWait
+			if got == nil || got.Std() != tc.want {
+				t.Fatalf("max_wait = %v, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRateLimitNegativeMaxWaitRefused(t *testing.T) {
+	var c Config
+	ApplyDefaults(&c)
+	d := Duration(-time.Second)
+	c.Investigation.RateLimit.MaxWait = &d
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "max_wait") {
+		t.Fatalf("Validate = %v, want an error naming max_wait", err)
+	}
+}

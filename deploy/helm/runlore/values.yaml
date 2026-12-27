@@ -193,7 +193,7 @@ config:
       max_per_window: 20        # cap investigations per window (window defaults to 1h);
                                 #   explicit 0 = unlimited; UNSET now defaults to 30
       # window: 1h
-      # max_requeues: 3
+      # max_wait: 1h            # a request held back this long by the cap is given up; 0 = at once
     # recurrence_cooldown: 30m  # OPT-IN: skip re-investigating a trigger looked at less than this long
     #                           #   ago that already has a conclusive answer on record (a still-firing
     #                           #   alert otherwise re-investigates every repeat_interval; a failing

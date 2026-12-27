@@ -103,8 +103,8 @@ distributions — keep the SDK defaults and are read as heatmaps, not percentile
 | `runlore_investigations_completed_total` | counter | `result` | investigations finished (`resolved`/`unresolved`/`recall`/`timeout`/`error`/`max_steps`/`max_steps_degraded`/`budget_exceeded`/`inconclusive`/`recurrence_suppressed`/`silenced`). `recurrence_suppressed` includes looks held back by the longer quiet time of [`recurrence_cooldown_max`]({{< relref "/docs/configuration/configuration.md#investigation--loop-bounds--noise-control" >}}); the log line carries `streak` and `quiet_for` |
 | `runlore_investigation_duration_seconds` | histogram | `result` | wall-clock per investigation |
 | `runlore_investigation_grounding_ratio` | histogram | `recalled` | fraction of cited evidence bullets traced to tool output during the adversarial verify pass (`0`–`1`, buckets `0, 0.25, 0.5, 0.75, 0.9, 1.0`); omitted when verify did not run or had no tool transcript |
-| `runlore_investigations_throttled_total` | counter | — | starts requeued by the rate limiter |
-| `runlore_investigations_dropped_total` | counter | — | dropped (rate-limiter max-requeues or token-budget kill) |
+| `runlore_investigations_throttled_total` | counter | — | requests held back because the hourly cap had no free slot, each counted once |
+| `runlore_investigations_dropped_total` | counter | — | requests given up (model failed, refused, no free slot) and runs stopped by a spend ceiling |
 | `runlore_investigations_cancelled_total` | counter | — | queued (not yet started) investigations cancelled because the incident resolved first (`triggers.incidents.cancel_queued_on_resolve`) |
 | `runlore_gitops_failures_debounced_total` | counter | — | GitOps failures dropped as transient: the failure cleared within the debounce window before an investigation started |
 | `runlore_coalesce_batch_size` | histogram | — | incidents per flushed batch (heatmap; SDK default buckets) |
@@ -375,18 +375,19 @@ duration tuned shorter than your API-server latency.
 
 ### RunloreInvestigationsDropped
 
-`runlore_investigations_dropped_total` increased: an incident was discarded without
-being investigated — the rate limiter exhausted its requeues, or a spend ceiling
-hard-killed the run. Split the two before reacting: a token-budget kill also shows on
+`runlore_investigations_dropped_total` increased: an incident will get no full
+investigation. RunLore gave the request up, or a spend ceiling hard-killed the run.
+A request given up logs `alert will not be investigated` with a `reason`. Split the two before reacting: a token-budget kill also shows on
 `runlore_investigation_budget_trips_total{stage="kill"}` and on
-`runlore_investigations_completed_total{result="budget_exceeded"}`. Rate-limiter drops
-mean `investigation.rate_limit` is too tight for your alert volume; budget kills mean
-`max_tokens_per_investigation` is.
+`runlore_investigations_completed_total{result="budget_exceeded"}`. The reason `no_slot`
+means `investigation.rate_limit` is too tight for your alert volume. `model_failed` and
+`refused` point at the model endpoint. Budget kills mean `max_tokens_per_investigation`
+is too low.
 
 ### RunloreInvestigationThrottlingSustained
 
-Throttling continuously for 30m. Brief throttling under a burst is the rate limiter
-working; half an hour of it means RunLore is structurally under-provisioned for its
+New requests found the hourly cap full for 30m. Each waiting request counts once.
+Brief throttling under a burst is the rate limiter working; half an hour of it means RunLore is structurally under-provisioned for its
 load. Either raise `investigation.rate_limit.max_per_window` and accept the spend, or
 reduce intake at the trigger gate. Check `RunloreInvestigationsDropped` alongside — a
 throttle that never becomes a drop is only latency.

@@ -131,7 +131,15 @@ incident webhook. Known keys: `alertmanager`, `gitops`, `pagerduty`, `custom`.
   Flush decisions are made on a sweep tick of `debounce / 2`, so both deadlines are approximate — a
   batch flushes up to half a `debounce` after the deadline it crossed.
 - `rate_limit` — `max_per_window` (**default 30**; an explicit **0 = unlimited**), `window` (default **1h**),
-  `max_requeues`.
+  `max_wait` (default **1h**). When the window is full, requests wait for a slot, critical alerts first.
+  A request that the cap has held back for `max_wait` is given up. `max_wait: 0` gives it up at once. Time
+  spent behind another investigation does not count. `max_requeues` is still accepted, has no effect and
+  logs a warning.
+
+  A failed investigation is tried four times: at once, then after 1, 5 and 15 more minutes. A permanent
+  error, such as a 400 from the model, is not tried again. A new firing of a waiting alert replaces its
+  content. It resets neither the tries nor the waiting time. A try cut short by shutdown or lost
+  leadership does not count. These rules have no setting.
 - `recurrence_cooldown` — **opt-in (default 0 = off)** per-trigger suppression: skip re-investigating a
   trigger that was **looked at** less than this long ago and for which **an answer stands** — some
   prior investigation of it reached a conclusion (verdict ≠ `inconclusive`), **not necessarily the most

@@ -42,7 +42,7 @@ internal/
   config/            config schema + trigger policy
   trigger/           incident parsing, policy decision, dedup
   server/            HTTP: /webhook/alertmanager, /healthz, /readyz
-  investigate/       the workqueue + the ReAct loop + tools (what_changed, kb_search)
+  investigate/       the queue + the ReAct loop + tools (what_changed, kb_search)
   catalog/           OKF load + bleve index + Search (the Learn read half)
   curator/           confidence-routed curation (the Learn write half)
   forge/github/      GitHub IssueProvider (issues/PRs) + App token source

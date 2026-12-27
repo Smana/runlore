@@ -124,6 +124,12 @@ func ApplyDefaults(c *Config) {
 	if *c.Investigation.RateLimit.MaxPerWindow > 0 && c.Investigation.RateLimit.Window == 0 {
 		c.Investigation.RateLimit.Window = Duration(time.Hour)
 	}
+	// How long a request waits for a slot when the cap is full: unset is 1h, an
+	// explicit 0 is kept (give up at once).
+	if c.Investigation.RateLimit.MaxWait == nil {
+		d := Duration(time.Hour)
+		c.Investigation.RateLimit.MaxWait = &d
+	}
 	// Per-investigation deadline: bound a whole investigation (recall + every model/
 	// tool call, incl. a hung git clone) so one stuck investigation can't starve the
 	// single-worker queue. Default 10m when unset.
