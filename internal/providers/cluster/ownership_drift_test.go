@@ -66,7 +66,7 @@ func TestLastAppliedDriftIgnoresServerDefaults(t *testing.T) {
 			if err := json.Unmarshal([]byte(strings.Replace(liveDeployment, tt.old, tt.new, 1)), &live); err != nil {
 				t.Fatal(err)
 			}
-			v := lastAppliedDrift(ownerMeta{
+			v, _ := lastAppliedDrift(ownerMeta{
 				kind: "Deployment", name: "web",
 				annotations: map[string]string{lastAppliedAnnotation: appliedDeployment},
 				spec:        live.Spec,

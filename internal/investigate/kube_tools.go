@@ -5,6 +5,7 @@ package investigate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -71,6 +72,8 @@ func (t PodStatusTool) Call(ctx context.Context, args string) (string, error) {
 	for i, p := range pods {
 		if i >= maxToolRows {
 			fmt.Fprintf(&b, "… (%d more)\n", len(pods)-i)
+			recordGap(ctx, t.Name(), "pods of namespace "+in.Namespace+selectorSuffix(in.Selector),
+				fmt.Sprintf("list cut at %d", maxToolRows))
 			break
 		}
 		fmt.Fprintf(&b, "%s  %s ready=%s%s%s\n", p.Name, p.Phase, p.Ready, podTimes(p), podNet(p))
@@ -95,9 +98,11 @@ func (t KubeEventsTool) Name() string { return "kube_events" }
 func (t KubeEventsTool) Description() string {
 	return "List recent Kubernetes Events in a namespace (Warning-only by default) — causes that live " +
 		"in the event stream, not logs or status: FailedScheduling (Insufficient cpu/memory), " +
-		"FailedMount, FailedAttachVolume, BackOff, Unhealthy probes. Events are most-recent-first " +
-		"with last-seen timestamps and repeat counts — use the times to correlate with change/deploy " +
-		"times. Optionally scope to one object's name."
+		"FailedMount, FailedAttachVolume, BackOff, Unhealthy probes. Events are grouped by reason, type " +
+		"and kind of object, failures first and policy reports after other warnings: each line gives the " +
+		"event count, the number of objects, the newest time and one example. To list the events of one " +
+		"object one by one, newest first, pass object=<name> (the name in the example). Use the times " +
+		"to correlate with change/deploy times."
 }
 
 // Schema returns the JSON schema for the arguments.
@@ -129,16 +134,38 @@ func (t KubeEventsTool) Call(ctx context.Context, args string) (string, error) {
 	} else {
 		events, err = t.Kube.Events(ctx, in.Namespace, in.Object, !in.AllTypes)
 	}
+	var unread string
+	if errors.Is(err, providers.ErrEventsCapped) {
+		unread, err = err.Error(), nil
+		recordGap(ctx, t.Name(), "events of namespace "+in.Namespace, unread)
+		unread = "(" + unread + "; newer events may be missing)\n"
+	}
 	if err != nil {
 		return "", err
 	}
 	if len(events) == 0 {
-		return fmt.Sprintf("no %s events in namespace %q", warnLabel(in.AllTypes), in.Namespace), nil
+		return fmt.Sprintf("%sno %s events in namespace %q", unread, warnLabel(in.AllTypes), in.Namespace), nil
 	}
 	var b strings.Builder
+	b.WriteString(unread)
+	cut := func(n int, noun string) {
+		fmt.Fprintf(&b, "… (%d more %s)\n", n-maxToolRows, noun)
+		recordGap(ctx, t.Name(), "events of namespace "+in.Namespace, fmt.Sprintf("list cut at %d", maxToolRows))
+	}
+	if in.Object == "" {
+		groups := groupEvents(events)
+		for i, g := range groups {
+			if i >= maxToolRows {
+				cut(len(groups), "groups; pass object=<name> to read one object's events")
+				break
+			}
+			writeEventGroup(&b, g)
+		}
+		return b.String(), nil
+	}
 	for i, e := range events {
 		if i >= maxToolRows {
-			fmt.Fprintf(&b, "… (%d more)\n", len(events)-i)
+			cut(len(events), "events")
 			break
 		}
 		count := ""
@@ -154,6 +181,23 @@ func (t KubeEventsTool) Call(ctx context.Context, args string) (string, error) {
 		fmt.Fprintf(&b, "%s%s %s %s%s: %s\n", when, e.Type, e.Object, e.Reason, count, e.Message)
 	}
 	return b.String(), nil
+}
+
+// writeEventGroup renders one group as one line, led by its newest time.
+func writeEventGroup(b *strings.Builder, g eventGroup) {
+	if at := g.newest(); !at.IsZero() {
+		b.WriteString(at.UTC().Format(time.RFC3339) + " ")
+	}
+	fmt.Fprintf(b, "%s %s %s: %s, %s; e.g. %s: %s\n", g.etype, g.reason, g.kind,
+		plural(g.count, "event"), plural(len(g.objects), "object"),
+		g.example.Object, strings.Join(strings.Fields(g.example.Message), " "))
+}
+
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // podTimes renders the pod's time anchor (K1) compactly and only when present: the

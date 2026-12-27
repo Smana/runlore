@@ -5,7 +5,9 @@ package investigate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -42,7 +44,7 @@ type IncidentTimelineTool struct {
 
 const (
 	// maxTimelineRows caps how many chronological rows a single incident_timeline
-	// call renders before summarizing the tail. A busy namespace can produce many
+	// call renders; the oldest are left out first. A busy namespace can produce many
 	// events + changes; the cap keeps the fused view from flooding the context.
 	maxTimelineRows = 60
 	// maxTimelineBytes hard-caps the rendered timeline size so a single pathological
@@ -143,13 +145,24 @@ func (t IncidentTimelineTool) Call(ctx context.Context, args string) (string, er
 	wg.Wait()
 	var rows []timelineRow
 	var notes []string
-	for _, f := range facts {
+	unread := false
+	for i, f := range facts {
 		rows, notes = append(rows, f.rows...), append(notes, f.notes...)
+		if f.unread != nil {
+			unread = true
+			recordGap(ctx, t.Name(), []string{"GitOps changes", "cloud changes", "Kubernetes events"}[i]+
+				" of namespace "+in.Namespace, f.unread.Error())
+		}
 	}
 
 	if len(rows) == 0 {
-		msg := fmt.Sprintf("no timestamped facts to build a timeline for namespace %q in the last %dm "+
-			"(no dated GitOps/cloud changes and no Warning events)", in.Namespace, since)
+		// "No facts" is only true of the sources that answered.
+		empty := "(no dated GitOps/cloud changes and no Warning events)"
+		if unread {
+			empty = "(some sources could not be read in full)"
+		}
+		msg := fmt.Sprintf("no timestamped facts to build a timeline for namespace %q in the last %dm %s",
+			in.Namespace, since, empty)
 		if len(notes) > 0 {
 			msg += "\n" + strings.Join(notes, "\n")
 		}
@@ -159,34 +172,41 @@ func (t IncidentTimelineTool) Call(ctx context.Context, args string) (string, er
 	// Oldest → newest: reading top-to-bottom IS the incident sequence.
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].when.Before(rows[j].when) })
 
-	var b strings.Builder
+	layout := "15:04:05"
+	if since > 24*60 {
+		layout = "2006-01-02 15:04:05"
+	}
+	var head strings.Builder
 	for _, n := range notes {
-		b.WriteString(n + "\n")
+		head.WriteString(n + "\n")
 	}
-	rendered := 0
-	for _, r := range rows {
-		if rendered >= maxTimelineRows {
-			fmt.Fprintf(&b, "… and %d more (narrow the window with since_minutes)\n", len(rows)-rendered)
+	// Fill from the newest row back, so that both limits drop the oldest: the crash
+	// is at the end. The newest row is kept whatever the notes take.
+	const leftOut = "… %d older rows left out (narrow the window with since_minutes)\n"
+	size := head.Len() + len(leftOut) + 8
+	var lines []string
+	for i := len(rows) - 1; i >= 0 && len(lines) < maxTimelineRows; i-- {
+		line := fmt.Sprintf("%s [%s] %s\n", rows[i].when.UTC().Format(layout), rows[i].tag, rows[i].text)
+		if size += len(line); size > maxTimelineBytes && len(lines) > 0 {
 			break
 		}
-		line := fmt.Sprintf("%s [%s] %s\n", r.when.UTC().Format("15:04:05"), r.tag, r.text)
-		// Byte backstop: stop before this line would push the view past the cap, and
-		// say how many rows were dropped so the truncation is honest.
-		if b.Len()+len(line) > maxTimelineBytes {
-			fmt.Fprintf(&b, "… and %d more (timeline truncated at %d bytes; narrow since_minutes)\n", len(rows)-rendered, maxTimelineBytes)
-			break
-		}
-		b.WriteString(line)
-		rendered++
+		lines = append(lines, line)
 	}
-	return b.String(), nil
+	if older := len(rows) - len(lines); older > 0 {
+		fmt.Fprintf(&head, leftOut, older)
+		recordGap(ctx, t.Name(), "timeline of namespace "+in.Namespace,
+			fmt.Sprintf("only the newest %d rows shown", len(lines)))
+	}
+	slices.Reverse(lines)
+	return head.String() + strings.Join(lines, ""), nil
 }
 
 // timelineFacts is what one source adds to the timeline: its dated rows, and the notes that say
 // what it could not answer.
 type timelineFacts struct {
-	rows  []timelineRow
-	notes []string
+	rows   []timelineRow
+	notes  []string
+	unread error // why this source was not read in full; nil when it was
 }
 
 // gitopsFacts returns the GitOps changes (the deploy/reconcile spine). Each carries an engine-specific
@@ -197,7 +217,8 @@ func (t IncidentTimelineTool) gitopsFacts(ctx context.Context, namespace string,
 	changes, lk, err := changesWithLookup(ctx, t.GitOps, window, sel)
 	switch {
 	case err != nil:
-		f.notes = append(f.notes, fmt.Sprintf("(gitops changes error: %v)", err))
+		f.unread = err
+		f.notes = append(f.notes, trimRow(fmt.Sprintf("(gitops changes error: %v", err))+")")
 	case len(changes) == 0:
 		// The empty message below says "no dated GitOps changes", which is a claim about
 		// the world. It is only true if the enumeration actually resolved something; when
@@ -234,7 +255,8 @@ func (t IncidentTimelineTool) gitopsFacts(ctx context.Context, namespace string,
 func (t IncidentTimelineTool) cloudFacts(ctx context.Context, window providers.TimeWindow) (f timelineFacts) {
 	changes, err := t.Cloud.CloudChanges(ctx, providers.Selector{}, window, providers.CloudChangeFilter{})
 	if err != nil {
-		f.notes = append(f.notes, fmt.Sprintf("(cloud changes error: %v)", err))
+		f.unread = err
+		f.notes = append(f.notes, trimRow(fmt.Sprintf("(cloud changes error: %v", err))+")")
 	} else {
 		for _, c := range changes {
 			if c.When.IsZero() {
@@ -250,15 +272,20 @@ func (t IncidentTimelineTool) cloudFacts(ctx context.Context, window providers.T
 // kube_events) so a busy namespace still yields the newest in-window events.
 func (t IncidentTimelineTool) eventFacts(ctx context.Context, namespace string, since int) (f timelineFacts) {
 	events, err := t.timelineEvents(ctx, namespace, since)
-	if err != nil {
-		f.notes = append(f.notes, fmt.Sprintf("(kube events error: %v)", err))
-	} else {
-		for _, e := range events {
-			if e.LastSeen.IsZero() {
-				continue
-			}
-			f.rows = append(f.rows, timelineRow{when: e.LastSeen, tag: "event", text: renderEventRow(e)})
+	switch {
+	case errors.Is(err, providers.ErrEventsCapped):
+		f.unread = err
+		f.notes = append(f.notes, fmt.Sprintf("(kube events: %v; newer events may be missing)", err))
+	case err != nil:
+		f.unread = err
+		f.notes = append(f.notes, trimRow(fmt.Sprintf("(kube events error: %v", err))+")")
+		return f
+	}
+	for _, e := range events {
+		if e.LastSeen.IsZero() {
+			continue
 		}
+		f.rows = append(f.rows, timelineRow{when: e.LastSeen, tag: "event", text: renderEventRow(e)})
 	}
 	return f
 }

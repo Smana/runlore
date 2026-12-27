@@ -91,6 +91,8 @@ func (t PodLogsTool) Call(ctx context.Context, args string) (string, error) {
 	// Return an explanatory, NON-fatal string (so the model can retry an allowed
 	// namespace) and do NOT touch the cluster.
 	if !t.namespaceAllowed(in.Namespace) {
+		// The operator's choice, but the evidence is missing all the same.
+		recordGap(ctx, t.Name(), "pod logs of namespace "+in.Namespace, "namespace not permitted")
 		return fmt.Sprintf("namespace %q is not permitted for pod_logs (allowed: the incident namespace plus the configured pod_log_namespaces allowlist)", in.Namespace), nil
 	}
 	since := in.SinceMinutes
@@ -109,6 +111,7 @@ func (t PodLogsTool) Call(ctx context.Context, args string) (string, error) {
 		// tooling namespace", which reads to an operator like a misconfiguration to
 		// chase rather than a policy with a named lever. Say which lever.
 		if apierrors.IsForbidden(err) {
+			recordGap(ctx, t.Name(), "pod logs of namespace "+in.Namespace, "access denied")
 			return fmt.Sprintf("pod logs for namespace %q are not readable: pods/log RBAC is granted only "+
 				"over the configured controller-log namespaces, because pod logs may carry secrets and are "+
 				"sent to the model. This is a deliberate boundary, not a fault — an operator widens it by "+
@@ -120,7 +123,17 @@ func (t PodLogsTool) Call(ctx context.Context, args string) (string, error) {
 	if len(lines) == 0 {
 		return "no log lines matched", nil
 	}
+	recordLogGaps(ctx, t.Name(), "pod logs of namespace "+in.Namespace, lines)
 	var b strings.Builder
 	renderLogLines(&b, lines, "more lines")
 	return b.String(), nil
+}
+
+// recordLogGaps records what the reader marked as unread among the lines.
+func recordLogGaps(ctx context.Context, tool, what string, lines providers.LogResult) {
+	for _, l := range lines {
+		if l.Gap != "" {
+			recordGap(ctx, tool, what, l.Gap)
+		}
+	}
 }

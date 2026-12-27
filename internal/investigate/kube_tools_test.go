@@ -123,7 +123,7 @@ func TestKubeEventsTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
-	if !strings.Contains(out, "FailedScheduling") || !strings.Contains(out, "Insufficient cpu") || !strings.Contains(out, "x13") {
+	if !strings.Contains(out, "FailedScheduling") || !strings.Contains(out, "Insufficient cpu") || !strings.Contains(out, "13 events") {
 		t.Fatalf("kube_events must surface reason + message + count, got:\n%s", out)
 	}
 	// The last-seen timestamp is what lets the model correlate an event to a

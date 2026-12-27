@@ -51,7 +51,7 @@ func TestWorkloadOwnershipToolRendersChain(t *testing.T) {
 	if !strings.Contains(out, "Deployment/harbor-core") || !strings.Contains(out, "managed by Kustomization flux-system/harbor") {
 		t.Fatalf("chain not rendered as expected:\n%s", out)
 	}
-	if !strings.Contains(out, "drift: none detected") {
+	if !strings.Contains(out, "drift: no drift found") {
 		t.Fatalf("expected no-drift for a Ready owner, got:\n%s", out)
 	}
 }
@@ -80,9 +80,9 @@ func TestWorkloadOwnershipToolArgoOutOfSync(t *testing.T) {
 	}
 }
 
-// TestWorkloadOwnershipToolFluxNotReadyDrift: a Flux Kustomization not-Ready with a
-// drift/reconcile reason surfaces as the flux-not-ready-drift verdict.
-func TestWorkloadOwnershipToolFluxNotReadyDrift(t *testing.T) {
+// TestWorkloadOwnershipToolFluxNotReady: a Flux Kustomization not-Ready, even with a
+// message that mentions drift, compared nothing: it is not a drift verdict.
+func TestWorkloadOwnershipToolFluxNotReady(t *testing.T) {
 	tool := WorkloadOwnershipTool{
 		Kube: fakeOwnerWalker{oc: chainToKustomization()},
 		Inspector: fakeInspector{status: providers.ResourceStatus{
@@ -96,8 +96,8 @@ func TestWorkloadOwnershipToolFluxNotReadyDrift(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
-	if !strings.Contains(out, "DRIFTED") || !strings.Contains(out, "flux-not-ready-drift") {
-		t.Fatalf("expected Flux not-Ready drift, got:\n%s", out)
+	if !strings.Contains(out, "owner not Ready: ReconciliationFailed") || strings.Contains(out, "DRIFTED") {
+		t.Fatalf("expected owner not Ready, got:\n%s", out)
 	}
 }
 
@@ -135,8 +135,8 @@ func TestWorkloadOwnershipToolNoInspector(t *testing.T) {
 	if !strings.Contains(out, "managed by Kustomization flux-system/harbor") {
 		t.Fatalf("chain should render without an inspector, got:\n%s", out)
 	}
-	if !strings.Contains(out, "drift: none detected") {
-		t.Fatalf("expected clean no-drift without inspector, got:\n%s", out)
+	if !strings.Contains(out, "drift: not assessed") {
+		t.Fatalf("expected not assessed without inspector, got:\n%s", out)
 	}
 }
 

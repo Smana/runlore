@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+
 	"github.com/Smana/runlore/internal/providers"
 )
 
@@ -18,13 +20,14 @@ import (
 // the workload's LIVE state has DRIFTED from what GitOps applied (the classic
 // "someone kubectl-edited it" cause).
 //
-// Drift is surfaced by the most authoritative, cheapest signal available, in
-// priority order:
-//  1. the GitOps engine's OWN verdict for the owning object (via GitOpsInspector):
-//     ArgoCD sync == OutOfSync, or a Flux object not-Ready with a drift/reconcile
-//     reason — the engine already computes this, so it is authoritative and cheap;
-//  2. the generic kubectl.kubernetes.io/last-applied-configuration fallback computed
-//     during the ownership walk (catches a manual kubectl-apply edit even off-GitOps).
+// The drift line is one of four answers, and each says only what was checked:
+//   - DRIFTED: Argo CD computes OutOfSync, or the live spec differs from the
+//     kubectl.kubernetes.io/last-applied-configuration snapshot;
+//   - owner not Ready, with its reason: a failed build or health check compares
+//     nothing with the live state;
+//   - no drift found: the owner reports Ready (Flux) or Synced (Argo CD), plus the
+//     last-applied comparison when that snapshot exists;
+//   - not assessed, with why.
 //
 // A full live-spec-vs-Git-render diff is deliberately OUT OF SCOPE (too heavy); this
 // tool surfaces the drift VERDICT and which signal produced it, not the diff.
@@ -42,7 +45,8 @@ func (t WorkloadOwnershipTool) Description() string {
 		"ownerReferences (Pod → ReplicaSet → Deployment/StatefulSet/DaemonSet, Job → CronJob) to find (a) WHICH " +
 		"GitOps object owns it (Flux Kustomization/HelmRelease or Argo CD Application — resolved from the " +
 		"controller's tracking labels, not guessed by name) and (b) whether the LIVE state has DRIFTED " +
-		"from what GitOps applied (a manual `kubectl edit`/scale). Use this when a workload is failing and " +
+		"from what GitOps applied (a manual `kubectl edit`/scale). The drift line answers DRIFTED, " +
+		"no drift found, owner not Ready or not assessed: only the first two are verdicts. Use this when a workload is failing and " +
 		"you need to know its GitOps owner and whether an out-of-band change caused it — what_changed only " +
 		"sees Git, not live drift."
 }
@@ -67,6 +71,12 @@ func (t WorkloadOwnershipTool) Call(ctx context.Context, args string) (string, e
 		return "", err
 	}
 
+	if oc.WalkStopped != "" {
+		recordGap(ctx, t.Name(), "owner chain of pods in namespace "+in.Namespace, oc.WalkStopped)
+	}
+	// Read before rendering: an owner that is only a guess is named once it is confirmed.
+	owner := t.readOwner(ctx, &oc)
+
 	var b strings.Builder
 	// The owner chain, engine-agnostic: "pod → Deployment/harbor-core → managed by
 	// Kustomization flux-system/harbor".
@@ -77,22 +87,119 @@ func (t WorkloadOwnershipTool) Call(ctx context.Context, args string) (string, e
 	if oc.Top.Kind != "" {
 		recordObserved(ctx, providers.Workload{Kind: oc.Top.Kind, Name: oc.Top.Name, Namespace: oc.Top.Namespace})
 	}
-
-	// Drift: prefer the GitOps engine's OWN verdict for the owning object (authoritative),
-	// then fall back to the last-applied-configuration signal from the walk.
-	switch v := t.engineDrift(ctx, oc); {
-	case v != nil:
-		fmt.Fprintf(&b, "drift: DRIFTED — signal=%s; %s\n", v.Signal, v.Detail)
-	case oc.Drift != nil && oc.Drift.Drifted:
-		fmt.Fprintf(&b, "drift: DRIFTED — signal=%s; %s\n", oc.Drift.Signal, oc.Drift.Detail)
-	case oc.ManagedByKind != "":
-		b.WriteString("drift: none detected — the owning GitOps object reports in-sync/Ready and the live " +
-			"spec matches its last-applied configuration (no out-of-band edit found).\n")
-	default:
-		b.WriteString("drift: not assessed — no GitOps owner was resolved from the controller's tracking " +
-			"labels, so there is no applied baseline to compare against.\n")
-	}
+	fmt.Fprintf(&b, "drift: %s\n", driftLine(oc, owner))
 	return b.String(), nil
+}
+
+// ownerState is what reading the owning GitOps object established.
+type ownerState struct {
+	status providers.ResourceStatus
+	unread string // why the status could not be read; "" when it was
+}
+
+// readOwner reads the status of the object the chain names, recording a gap when it
+// could not. An owner named only by the shared instance label is removed from oc
+// unless that read confirms it exists.
+func (t WorkloadOwnershipTool) readOwner(ctx context.Context, oc *providers.OwnerChain) ownerState {
+	if oc.ManagedByKind == "" {
+		return ownerState{}
+	}
+	named := oc.ManagedByKind + " " + nsName(oc.ManagedByNamespace, oc.ManagedByName)
+	var st ownerState
+	gap := false
+	if t.Inspector == nil {
+		st.unread, gap = "no GitOps provider is wired to read it", !oc.OwnerUnconfirmed
+	} else {
+		rs, err := t.Inspector.ResourceStatus(ctx, providers.Workload{
+			Kind: oc.ManagedByKind, Name: oc.ManagedByName, Namespace: oc.ManagedByNamespace,
+		})
+		lk, isLookup := providers.LookupOf(err)
+		if err == nil && rs.NotFound {
+			lk, isLookup = rs.Lookup, true
+		}
+		switch {
+		case isLookup && lk.Reason == providers.LookupAbsent:
+			st.unread = "it does not exist"
+		case isLookup && (lk.Reason == providers.LookupUnresolvable || lk.Reason == providers.LookupKindNotServed):
+			// A guessed Application on a cluster with no Argo CD is not missing evidence.
+			st.unread, gap = "this cluster's GitOps provider cannot read it", !oc.OwnerUnconfirmed
+		case apierrors.IsForbidden(err) || isLookup && lk.Reason == providers.LookupDenied:
+			st.unread, gap = "access denied", true
+		case err != nil:
+			st.unread, gap = "reading it failed: "+err.Error(), true
+		case rs.NotFound:
+			st.unread, gap = "it could not be read", true
+		default:
+			st.status = rs
+			// The owning GitOps object exists server-side — record it observed.
+			recordObserved(ctx, rs.Workload)
+		}
+	}
+	if gap {
+		recordGap(ctx, t.Name(), "status of "+named, st.unread)
+	}
+	if oc.OwnerUnconfirmed && st.unread != "" {
+		oc.Engine, oc.ManagedByKind, oc.ManagedByNamespace, oc.ManagedByName = "", "", "", ""
+		return ownerState{unread: fmt.Sprintf("the %s label could not be confirmed as %s: %s",
+			"app.kubernetes.io/instance", named, st.unread)}
+	}
+	if st.unread != "" {
+		st.unread = "the status of " + named + " is unknown: " + st.unread
+	}
+	return st
+}
+
+// driftLine is the tool's answer on drift. It claims nothing that was not read.
+func driftLine(oc providers.OwnerChain, owner ownerState) string {
+	rs := owner.status
+	sync := rs.Refs["sync"]
+	argo := oc.Engine == providers.EngineArgoCD
+	applied := ""
+	if oc.DriftAssessed {
+		applied = "; the live spec matches its last-applied configuration"
+	}
+	switch {
+	case argo && strings.EqualFold(sync, "OutOfSync"):
+		// Argo CD already computes drift.
+		return fmt.Sprintf("DRIFTED — signal=argocd-outofsync; Argo CD Application %s is OutOfSync — the engine "+
+			"computed that live state diverged from Git%s", nsName(oc.ManagedByNamespace, oc.ManagedByName), readyDetail(rs))
+	case oc.Drift != nil && oc.Drift.Drifted:
+		also := ""
+		if rs.Ready == "False" {
+			also = fmt.Sprintf(" (owner not Ready: %s%s)", emptyDash(rs.Reason), readyDetail(rs))
+		}
+		return fmt.Sprintf("DRIFTED — signal=%s; %s%s", oc.Drift.Signal, oc.Drift.Detail, also)
+	case oc.ManagedByKind == "":
+		why := owner.unread
+		if why == "" {
+			why = "no GitOps owner was resolved from the controller's tracking labels"
+		}
+		return "not assessed — " + why + applied
+	case owner.unread != "":
+		return "not assessed — " + owner.unread + applied
+	case rs.Ready == "False":
+		if argo && strings.EqualFold(sync, "Synced") {
+			applied = "; Argo CD reports it Synced" + applied
+		} else if applied == "" {
+			applied = "; the live state was not compared"
+		}
+		return fmt.Sprintf("owner not Ready: %s%s%s", emptyDash(rs.Reason), readyDetail(rs), applied)
+	}
+	report := ""
+	switch {
+	case argo && strings.EqualFold(sync, "Synced"):
+		report = "Argo CD reports " + oc.ManagedByKind + " " + oc.ManagedByName + " Synced"
+	case !argo && rs.Ready == "True":
+		report = oc.ManagedByKind + " " + oc.ManagedByName + " reports Ready"
+		if applied == "" {
+			applied = "; the live spec was not compared (no kubectl last-applied baseline)"
+		}
+	case argo:
+		return "not assessed — Argo CD reports sync status " + emptyDash(sync) + applied
+	default:
+		return fmt.Sprintf("not assessed — the owner reports Ready=%s (%s)%s", emptyDash(rs.Ready), emptyDash(rs.Reason), applied)
+	}
+	return "no drift found — " + report + applied
 }
 
 // renderChain renders the ownerReferences walk plus the resolved GitOps owner as one
@@ -105,11 +212,17 @@ func renderChain(oc providers.OwnerChain) string {
 		hops = append(hops, l.Kind+"/"+l.Name)
 	}
 	chain := strings.Join(hops, " → ")
+	if oc.WalkStopped != "" {
+		chain += " (" + oc.WalkStopped + ")"
+	}
 	if oc.ManagedByKind == "" {
-		if oc.Top.Kind == "" {
+		switch {
+		case oc.WalkStopped != "":
+			return chain + " — owner unresolved"
+		case oc.Top.Kind == "":
 			return chain + " (no controller owner — a bare pod; no GitOps object owns it)"
 		}
-		return chain + " (no GitOps tracking label on the top controller — owner unresolved)"
+		return chain + " (no confirmed GitOps tracking label on the top controller — owner unresolved)"
 	}
 	owner := oc.ManagedByKind + " "
 	if oc.ManagedByNamespace != "" {
@@ -117,66 +230,6 @@ func renderChain(oc providers.OwnerChain) string {
 	}
 	owner += oc.ManagedByName
 	return fmt.Sprintf("%s → managed by %s (%s)", chain, owner, oc.Engine)
-}
-
-// engineDrift asks the GitOps engine for its OWN drift verdict on the owning object —
-// the authoritative signal. ArgoCD: Application status.sync.status == OutOfSync (Argo
-// already computes drift). Flux: the Kustomization/HelmRelease is not-Ready with a
-// reason that names drift/reconciliation. Returns nil when no inspector is wired, no
-// owner was resolved, or the engine reports no drift.
-func (t WorkloadOwnershipTool) engineDrift(ctx context.Context, oc providers.OwnerChain) *providers.DriftVerdict {
-	if t.Inspector == nil || oc.ManagedByKind == "" {
-		return nil
-	}
-	rs, err := t.Inspector.ResourceStatus(ctx, providers.Workload{
-		Kind:      oc.ManagedByKind,
-		Name:      oc.ManagedByName,
-		Namespace: oc.ManagedByNamespace,
-	})
-	if err != nil || rs.NotFound {
-		return nil // can't confirm drift — let the last-applied fallback speak instead
-	}
-	// The owning GitOps object exists server-side — record it observed.
-	recordObserved(ctx, rs.Workload)
-
-	switch oc.Engine {
-	case providers.EngineArgoCD:
-		// Argo CD surfaces its computed sync verdict via the "sync" ref (see argocd
-		// inspector). OutOfSync == the engine's own drift finding.
-		if strings.EqualFold(rs.Refs["sync"], "OutOfSync") {
-			return &providers.DriftVerdict{
-				Drifted: true,
-				Signal:  "argocd-outofsync",
-				Detail: fmt.Sprintf("Argo CD Application %s is OutOfSync — the engine computed that live "+
-					"state diverged from Git%s", nsName(oc.ManagedByNamespace, oc.ManagedByName), readyDetail(rs)),
-			}
-		}
-	case providers.EngineFlux:
-		// Flux marks a drift-triggered reconcile / a failed reconcile via a not-Ready
-		// condition whose reason names drift or reconciliation.
-		if rs.Ready == "False" && driftyReason(rs.Reason, rs.Message) {
-			return &providers.DriftVerdict{
-				Drifted: true,
-				Signal:  "flux-not-ready-drift",
-				Detail: fmt.Sprintf("Flux %s %s is not Ready (%s) — reconciliation/drift correction is failing%s",
-					oc.ManagedByKind, nsName(oc.ManagedByNamespace, oc.ManagedByName), emptyDash(rs.Reason), readyDetail(rs)),
-			}
-		}
-	}
-	return nil
-}
-
-// driftyReason reports whether a Flux not-Ready reason/message names drift or a
-// (failed) reconcile — the signal that the live object diverged from the applied
-// revision and Flux is trying (or failing) to correct it.
-func driftyReason(reason, message string) bool {
-	hay := strings.ToLower(reason + " " + message)
-	for _, kw := range []string{"drift", "reconcil", "diff", "not applied", "healthcheck"} {
-		if strings.Contains(hay, kw) {
-			return true
-		}
-	}
-	return false
 }
 
 // readyDetail appends the owning object's Ready message when present, for context.

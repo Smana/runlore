@@ -80,6 +80,11 @@ func (k KubeCulprit) Signs(ctx context.Context, ref string) ([]string, error) {
 	} else {
 		events, err = k.Kube.Events(ctx, ns, "", true)
 	}
+	// Events read only in part can still show a fault, but never that there is none.
+	var capped error
+	if errors.Is(err, providers.ErrEventsCapped) {
+		capped, err = fmt.Errorf("culprit check: events of %s: %w", ref, err), nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("culprit check: events of %s: %w", ref, err)
 	}
@@ -91,6 +96,9 @@ func (k KubeCulprit) Signs(ctx context.Context, ref string) ([]string, error) {
 		}
 		signs = append(signs, fmt.Sprintf("%s %s: %s: %s (count %d, last seen %s)",
 			e.Type, e.Object, e.Reason, e.Message, e.Count, e.LastSeen.UTC().Format(time.RFC3339)))
+	}
+	if len(signs) == 0 {
+		return nil, capped
 	}
 	return signs, nil
 }

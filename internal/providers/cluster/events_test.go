@@ -4,6 +4,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -14,6 +15,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+
+	"github.com/Smana/runlore/internal/providers"
 )
 
 // TestEventsWarnOnlyOrdersByOwnTimestamp guards against a filtered-slice /
@@ -157,7 +160,7 @@ func TestEventsStopsAtThePageCap(t *testing.T) {
 		return true, &corev1.EventList{ListMeta: metav1.ListMeta{Continue: "more"}}, nil
 	})
 
-	if _, err := New(cs).Events(context.Background(), "apps", "", true); err != nil {
+	if _, err := New(cs).Events(context.Background(), "apps", "", true); !errors.Is(err, providers.ErrEventsCapped) {
 		t.Fatalf("Events: %v", err)
 	}
 	if calls != eventMaxPages {
