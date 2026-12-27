@@ -90,6 +90,14 @@ func (e *auditedExecutor) Execute(ctx context.Context, a providers.Action) error
 	return err
 }
 
+// Preflight asks the wrapped executor, when it can tell (Preflighter).
+func (e *auditedExecutor) Preflight(ctx context.Context, a providers.Action) error {
+	if p, ok := e.inner.(Preflighter); ok {
+		return p.Preflight(ctx, a)
+	}
+	return nil
+}
+
 func (e *auditedExecutor) countFailure(ctx context.Context) {
 	if e.metrics != nil {
 		e.metrics.AuditWriteFailures.Add(context.WithoutCancel(ctx), 1)

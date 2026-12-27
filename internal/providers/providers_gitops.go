@@ -105,6 +105,12 @@ type Action struct {
 	Cause       *int   `json:"cause,omitempty"`
 	BlastRadius int    // number of workloads affected
 	ApprovalID  string // runtime: set when registered for approval; drives Slack approve/reject buttons
+	// ServerNote is what RunLore says about this action: a warning on its target, or what
+	// auto mode did with it. Kept apart from Description, which is the model's words.
+	ServerNote string `json:",omitempty"`
+	// NotOffered is why the server offers no approval for this action, redacted and on
+	// one line. Never set by the model.
+	NotOffered string `json:"-"`
 }
 
 // OpSafety is the server-derived safety metadata for an executable action op.

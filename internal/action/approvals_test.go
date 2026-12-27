@@ -122,7 +122,7 @@ func TestApproveRejectsUnknownOp(t *testing.T) {
 func TestReject(t *testing.T) {
 	a := newApprovals(&fakeExec{})
 	id := a.Register(allowedAction())
-	if err := a.Reject(id); err != nil {
+	if _, err := a.Reject(id, "test"); err != nil {
 		t.Fatalf("Reject: %v", err)
 	}
 	if _, err := a.Approve(context.Background(), id, "test"); err == nil {

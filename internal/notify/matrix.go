@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Smana/runlore/internal/action"
 	"github.com/Smana/runlore/internal/httpx"
 	"github.com/Smana/runlore/internal/provenance"
 	"github.com/Smana/runlore/internal/providers"
@@ -302,6 +303,11 @@ func matrixProvenanceHTML(inv providers.Investigation) map[string]string {
 			plainLine := fmt.Sprintf("📚 Matches known runbook: %s — %s", mk.Title, u)
 			htmlLine := fmt.Sprintf(`📚 Matches known runbook: <a href="%s">%s</a>`, html.EscapeString(u), html.EscapeString(mk.Title))
 			set(plainLine, htmlLine)
+		}
+	}
+	for _, a := range inv.Actions {
+		if u := action.CommitURL(a); u != "" {
+			set(commitLine(u), fmt.Sprintf(`   <a href="%s">commit</a>`, html.EscapeString(u)))
 		}
 	}
 	for _, rc := range inv.RootCauses {

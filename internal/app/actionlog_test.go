@@ -197,20 +197,22 @@ func (s served) alert() {
 	}
 }
 
-// act drives the proposed action the way the mode does and returns RunLore's answer.
-func (s served) act(mode string) string {
+// act drives the proposed action the way the mode does.
+func (s served) act(mode string, edited bool) {
 	s.t.Helper()
-	if mode == "auto" {
+	// Auto runs it by itself; with an unusable log, approve mode offers nothing to approve.
+	if mode == "auto" || edited {
 		waitFor(s.t, "the findings", func() bool { return s.slack.count("web rollout is broken") > 0 })
-		return ""
+		return
 	}
 	var pending []struct{ ID string }
 	waitFor(s.t, "a pending action", func() bool {
 		_, body := s.do(http.MethodGet, "/actions", "")
 		return json.Unmarshal([]byte(body), &pending) == nil && len(pending) > 0
 	})
-	_, body := s.do(http.MethodPost, "/actions/"+pending[0].ID+"/approve", "")
-	return body
+	if code, body := s.do(http.MethodPost, "/actions/"+pending[0].ID+"/approve", ""); code != http.StatusOK {
+		s.t.Errorf("approve = %d %s", code, body)
+	}
 }
 
 func TestEditedLogStartsWithoutActions(t *testing.T) {
@@ -232,7 +234,7 @@ func TestEditedLogStartsWithoutActions(t *testing.T) {
 					}
 				}
 				s.alert()
-				answer := s.act(mode)
+				s.act(mode, edited)
 
 				after, err := os.ReadFile(path)
 				if err != nil {
@@ -248,8 +250,16 @@ func TestEditedLogStartsWithoutActions(t *testing.T) {
 				if n := s.writes.count("kustomizations/web"); n != 0 {
 					t.Errorf("an action ran against an edited log: %d writes", n)
 				}
-				if mode == "approve" && !strings.Contains(answer, "action refused") {
-					t.Errorf("approve answered %q", answer)
+				if mode == "approve" {
+					if s.slack.count("Not offered for approval: the action log cannot be used") == 0 {
+						t.Error("the card does not say why no approval is offered")
+					}
+					if s.slack.count("runlore_approve") != 0 {
+						t.Error("the card offers a button")
+					}
+					if _, body := s.do(http.MethodGet, "/actions", ""); strings.TrimSpace(body) != "[]" {
+						t.Errorf("pending = %s", body)
+					}
 				}
 				if mode == "auto" && s.slack.count("action refused") == 0 {
 					t.Error("the findings do not say that the action was refused")

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Smana/runlore/internal/action"
 	"github.com/Smana/runlore/internal/provenance"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/thread"
@@ -266,7 +267,7 @@ func Format(inv providers.Investigation) string {
 	var b strings.Builder
 	// The title anchors the message the same way the Slack header does — without
 	// it, a CLI/Matrix reader has no idea which incident this text describes.
-	fmt.Fprintf(&b, "🔍 %s\n", displayTitle(inv.Title))
+	fmt.Fprintf(&b, "🔍 %s\n", displayTitle(thread.SingleLine(inv.Title)))
 	// The model verdict is the headline actionability call, alone — the title
 	// line above already named the incident.
 	if emoji, label := verdictBadge(inv.Verdict); label != "" {
@@ -347,6 +348,7 @@ func Format(inv providers.Investigation) string {
 			fmt.Fprintf(&b, "📚 Matches known runbook: %s\n", mk.Title)
 		}
 	}
+	writeOperations(&b, inv.Actions)
 	for i, rc := range inv.RootCauses {
 		// An unstated per-cause confidence renders as nothing rather than "(0%)" —
 		// same reason as the headline; see confidenceText.
@@ -421,10 +423,12 @@ func Format(inv providers.Investigation) string {
 			fmt.Fprintf(&b, "   • %s\n", d)
 		}
 	}
-	if len(inv.Actions) > 0 {
+	if slices.ContainsFunc(inv.Actions, func(a providers.Action) bool { return a.Op == "" }) {
 		b.WriteString("*Suggested actions* (not executed — apply manually):\n")
 		for _, a := range inv.Actions {
-			fmt.Fprintf(&b, "   • %s%s\n", a.Description, providers.SuggestionRisk(a.Op, a.Description).Label())
+			if a.Op == "" {
+				fmt.Fprintf(&b, "   • %s%s\n", noted(a), providers.SuggestionRisk(a.Op, a.Description).Label())
+			}
 		}
 	}
 	// Trigger-time metadata — resource, alert facts, incident start. Orienting
@@ -471,6 +475,48 @@ func Format(inv providers.Investigation) string {
 	}
 	return b.String()
 }
+
+// writeOperations lists the actions that name an operation, above the model's account:
+// a transport that cuts a long message keeps its head. The operation line is RunLore's
+// (action.Describe); the description is the model's, marked and held to one line.
+func writeOperations(b *strings.Builder, actions []providers.Action) {
+	for _, a := range actions {
+		if a.Op == "" {
+			continue
+		}
+		heading := "Action"
+		if a.ApprovalID != "" {
+			heading = "Proposed action"
+		}
+		fmt.Fprintf(b, "*%s:* %s%s\n", heading, action.Describe(a), providers.SuggestionRisk(a.Op, a.Description).Label())
+		if note := thread.SingleLine(a.ServerNote); note != "" {
+			fmt.Fprintf(b, "   %s\n", note)
+		}
+		if u := action.CommitURL(a); u != "" {
+			b.WriteString(commitLine(u) + "\n")
+		}
+		if a.ApprovalID != "" {
+			fmt.Fprintf(b, "   approve: POST /actions/%s/approve\n", a.ApprovalID)
+		}
+		if a.NotOffered != "" {
+			fmt.Fprintf(b, "   ⚠️ Not offered for approval: %s\n", thread.SingleLine(a.NotOffered))
+		}
+		if words := modelWords(a.Description); words != "" {
+			fmt.Fprintf(b, "   model's words: %s\n", words)
+		}
+	}
+}
+
+// noted is a suggestion with what RunLore says about it in front.
+func noted(a providers.Action) string {
+	return strings.TrimSpace(thread.SingleLine(a.ServerNote) + " " + a.Description)
+}
+
+// commitLine is shared with the Matrix renderer, which turns this exact line into a link.
+func commitLine(url string) string { return "   commit: " + url }
+
+// modelWords flattens model text, so that it cannot start a line of its own.
+func modelWords(s string) string { return strings.TrimSpace(thread.SingleLine(s)) }
 
 // groundingBadge renders "3/3 evidence traced" or "2/3 evidence traced — 1 unverified",
 // returning "" when inv.Grounding == nil or inv.Grounding.Total == 0. Shared by Format,

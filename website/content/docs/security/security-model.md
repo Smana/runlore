@@ -42,6 +42,9 @@ registry and **discards the model's own metadata**:
   server-side (the triggering workload + everything the GitOps read tools returned). An unobserved
   target **never auto-executes** (the action is downgraded to a suggestion); under `approve` it stays
   in the queue but carries an explicit possible-injection warning for the human approver.
+- The approver sees what will run in RunLore's own words (operation and target), before the model's
+  description, which is marked as the model's. What runs at approval is exactly the registered
+  action, checked again.
 - `auto` mode starts **paused** (kill-switch engaged, fail-closed) and is gated behind
   confidence/rate/blast limits. It exists but is **not recommended on real clusters**.
 
@@ -254,7 +257,8 @@ MCP tools.
 Every action attempt — gate result, op, target, actor, outcome — is appended to a **hash-chained**
 JSON log (`internal/audit`): each record carries the previous record's hash, and the file is `0600`
 and **fsync'd after every write**. Outcomes recorded: `attempting` / `executed` / `failed` /
-`interrupted` / `dry-run` / `skipped` / `denied`, plus `note` when RunLore changes the log itself.
+`interrupted` / `dry-run` / `skipped` / `denied` / `rejected`, plus `note` when RunLore changes the
+log itself. A rejection and a refused click (`denied`) name the person.
 
 **No action without its record.** An `attempting` record is written before an action runs. If it
 cannot be written (full disk, read-only volume), the action is refused. The result is recorded after.

@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/Smana/runlore/internal/action"
 	"github.com/Smana/runlore/internal/config"
 	"github.com/Smana/runlore/internal/httpx"
 	"github.com/Smana/runlore/internal/provenance"
@@ -915,13 +916,18 @@ func summaryBlocks(inv providers.Investigation) []map[string]any {
 			{"type": "mrkdwn", "text": truncate(strings.Join(foot, "  ·  "), 2900)}}})
 	}
 
-	// 9. Interactive Approve/Reject for any action awaiting approval (rung-2).
+	// 9. Each action that names an operation, with Approve/Reject when it awaits a
+	// decision (rung-2).
 	for _, a := range inv.Actions {
+		if a.Op == "" {
+			continue
+		}
+		blocks = append(blocks, map[string]any{"type": "section",
+			"text": map[string]any{"type": "mrkdwn", "text": operationText(a)}})
 		if a.ApprovalID == "" {
 			continue
 		}
 		blocks = append(blocks,
-			map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": "*Proposed action:* " + escapeMrkdwn(a.Description) + riskSuffix(a.Op, a.Description)}},
 			map[string]any{"type": "actions", "elements": []map[string]any{
 				{"type": "button", "style": "primary", "action_id": approveActionID, "value": a.ApprovalID,
 					"text": map[string]any{"type": "plain_text", "text": "Approve"}},
@@ -931,6 +937,34 @@ func summaryBlocks(inv providers.Investigation) []map[string]any {
 		)
 	}
 	return blocks
+}
+
+// operationText is the section above an action's buttons: RunLore's own line saying what
+// will run (action.Describe), then the model's description, marked as its words. Only
+// the latter is cut to fit the block.
+func operationText(a providers.Action) string {
+	heading := "Action"
+	if a.ApprovalID != "" {
+		heading = "Proposed action"
+	}
+	text := fmt.Sprintf("*%s:* `%s`%s", heading, escapeMrkdwn(action.Describe(a)), riskSuffix(a.Op, a.Description))
+	if u := action.CommitURL(a); u != "" {
+		text += "  " + slackLink(u, "view commit")
+	}
+	if a.ServerNote != "" {
+		text += "\n" + escapeMrkdwn(thread.SingleLine(a.ServerNote))
+	}
+	if a.NotOffered != "" {
+		text += "\n⚠️ Not offered for approval: " + escapeMrkdwn(thread.SingleLine(a.NotOffered))
+	}
+	const label = "\n_Model's words:_ "
+	words := escapeMrkdwn(strings.ReplaceAll(modelWords(a.Description), "`", "'"))
+	if room := 2900 - len([]rune(text)) - len(label); words != "" && room > 1 {
+		text += label + truncate(words, room)
+	}
+	// A target too long to show gets no button (Approvals.Offer); Slack rejects the
+	// whole message past 3000, so such a section is cut.
+	return truncate(text, 2900)
 }
 
 // metadataFields renders the trigger-time facts as a Block Kit fields array (two
@@ -1279,8 +1313,11 @@ func nextSteps(inv providers.Investigation) []string {
 	for _, rc := range inv.RootCauses {
 		add("", rc.SuggestedAction)
 	}
+	// An action with an operation has a section of its own (operationText).
 	for _, a := range inv.Actions {
-		add(a.Op, a.Description)
+		if a.Op == "" {
+			add(a.Op, noted(a))
+		}
 	}
 	return steps
 }

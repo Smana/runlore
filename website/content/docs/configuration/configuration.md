@@ -672,7 +672,8 @@ limitations, kept distinct from human-only open questions):
 
 - **Slack, bot token (`bot_token_env`).** Posts a compact verdict-first summary to `channel`, then the
   full analysis as a **threaded reply**. When `signing_secret_env` is set and action mode is `approve`,
-  the summary carries Approve/Reject buttons on any suggested remediation (see below).
+  the summary carries Approve/Reject buttons on each action that can run (see
+  [Approve an action]({{< relref "slack.md#approve-an-action" >}})).
 - **Slack incoming webhook (`webhook_url_env`).** Delivers the same content as a **single** message
   (incoming webhooks cannot thread). Interactive buttons *do* render and dispatch on this path —
   incoming webhooks follow the same rules as `chat.postMessage`, and a click is answered through the

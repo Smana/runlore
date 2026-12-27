@@ -43,6 +43,7 @@ const (
 	DecisionSkipped  Decision = "skipped"  // a safety gate withheld it (paused, low confidence, rate-limited…)
 	DecisionDenied   Decision = "denied"   // outside the policy envelope
 	DecisionFailed   Decision = "failed"   // execution was attempted and errored
+	DecisionRejected Decision = "rejected" // a person turned the action down
 )
 
 // DecisionAttempting is written before an action runs. An action whose attempt cannot be

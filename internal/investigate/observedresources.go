@@ -142,7 +142,7 @@ func guardUnobservedTargets(ctx context.Context, actions []providers.Action, aut
 			log.Warn("action target not observed during investigation; flagging for the human approver (possible prompt injection)",
 				"op", a.Op, "target", a.Target.Namespace+"/"+a.Target.Name)
 		}
-		a.Description = unobservedTargetWarning + " " + a.Description
+		a.ServerNote = unobservedTargetWarning
 	}
 	return actions
 }
