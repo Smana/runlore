@@ -43,6 +43,9 @@ the resource sits `Ready=False` past the debounce window.
 - `gitops_failures.debounce` (default **60s**) requires the failure to persist before investigating;
   `0s` fires immediately on every `Ready=False`. This is separate from `incidents.debounce`, which
   governs the Alertmanager path.
+- **Argo CD sync failures** — the phase of a failed sync operation stays `Failed` until another
+  operation runs, so an `Application` that is `Synced` and `Healthy` is not treated as failing because
+  of it.
 - Any conformant Flux or Argo CD install works — EKS, GKE, AKS, or local k3d/kind; RunLore only needs
   the engine running, selected via `config.gitops.engine`.
 

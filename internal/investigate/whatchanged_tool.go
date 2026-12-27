@@ -102,6 +102,9 @@ func (t WhatChangedTool) Call(ctx context.Context, args string) (string, error) 
 			fmt.Fprintf(&b, " at %s", c.When.UTC().Format(time.RFC3339))
 		}
 		b.WriteString("\n")
+		for _, n := range c.Notes {
+			fmt.Fprintf(&b, "  note: %s\n", n)
+		}
 		d, derr := t.GitOps.Diff(ctx, c)
 		if derr != nil {
 			recordObservedGitOpsChange(ctx, c.Source.RepoURL, c.FromRev, c.ToRev, providers.Diff{})

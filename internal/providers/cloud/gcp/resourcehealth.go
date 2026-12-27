@@ -82,8 +82,8 @@ const maxMIGsExamined = 48
 
 // describeCluster reports cluster and node-pool state and returns the instance-group
 // URLs the pools name, so the MIG sub-query is HANDED the groups belonging to this
-// cluster — where the AWS side has to guess them from an ASG name substring
-// (asgInCluster in cloud/aws/resourcehealth.go).
+// cluster — where the AWS side has to search for them by cluster tag
+// (describeASGs in cloud/aws/resourcehealth.go).
 //
 // autopilot comes back alongside because cluster.autopilot.enabled is only readable
 // here, and it decides whether the node-level sub-queries run at all.

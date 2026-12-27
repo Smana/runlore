@@ -76,8 +76,9 @@ func TestArgoResourceStatusHealthy(t *testing.T) {
 }
 
 func TestArgoResourceStatusSyncFailedForcesNotReady(t *testing.T) {
-	// Health hasn't flipped (still Healthy) but the sync operation Failed → not ready.
-	p := New(fakeReader{obj: appObj("Healthy", "Synced", "Failed", nil, nil)}, &whatchanged.Differ{})
+	// Health has not flipped (still Healthy) but the sync operation Failed and left the
+	// app OutOfSync → not ready.
+	p := New(fakeReader{obj: appObj("Healthy", "OutOfSync", "Failed", nil, nil)}, &whatchanged.Differ{})
 	rs, _ := p.ResourceStatus(context.Background(), providers.Workload{Kind: "Application", Name: "x", Namespace: "argocd"})
 	if rs.Ready != "False" {
 		t.Fatalf("failed sync → Ready False, got %q", rs.Ready)

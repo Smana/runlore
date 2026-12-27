@@ -4,6 +4,7 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -58,37 +59,34 @@ func (c *Client) ResourceHealth(ctx context.Context, sel providers.Selector, w p
 	// cluster filter — the honest statement is "stopped scanning at N").
 	asgs, more, err := c.describeASGs(ctx)
 	if err != nil {
-		add("asg: describe failed: %v", err)
-	} else {
-		for i := range asgs {
-			g := asgs[i]
-			name := deref(g.AutoScalingGroupName)
-			if c.clusterName != "" && !asgInCluster(g.AutoScalingGroupName, c.clusterName) {
-				// Best-effort cluster scoping by name substring; keep it if it matches.
+		add("asg: describe failed: %v", err) // groups another query returned are still shown
+	}
+	for i := range asgs {
+		g := asgs[i]
+		add("ASG %s: desired=%d instances=%d", deref(g.AutoScalingGroupName), derefInt32(g.DesiredCapacity), len(g.Instances))
+		act, err := c.asg.DescribeScalingActivities(ctx, &autoscaling.DescribeScalingActivitiesInput{AutoScalingGroupName: g.AutoScalingGroupName, MaxRecords: ptr(int32(maxActivities))})
+		if err != nil {
+			add("  activities not read: %v", err)
+			continue
+		}
+		shown := 0
+		for _, a := range act.Activities {
+			// Honor the incident window (P3): a scaling activity that ended before
+			// w.Start is stale context — scope the lookback to the window so
+			// cloud_resource_health is consistent with the other windowed
+			// providers. A zero/unset window keeps today's behaviour (show all).
+			if activityBeforeWindow(a, w.Start) {
 				continue
 			}
-			add("ASG %s: desired=%d instances=%d", name, derefInt32(g.DesiredCapacity), len(g.Instances))
-			if act, err := c.asg.DescribeScalingActivities(ctx, &autoscaling.DescribeScalingActivitiesInput{AutoScalingGroupName: g.AutoScalingGroupName, MaxRecords: ptr(int32(maxActivities))}); err == nil {
-				shown := 0
-				for _, a := range act.Activities {
-					// Honor the incident window (P3): a scaling activity that ended before
-					// w.Start is stale context — scope the lookback to the window so
-					// cloud_resource_health is consistent with the other windowed
-					// providers. A zero/unset window keeps today's behaviour (show all).
-					if activityBeforeWindow(a, w.Start) {
-						continue
-					}
-					add("  activity: %s %s — %s", string(a.StatusCode), deref(a.Description), deref(a.StatusMessage))
-					shown++
-				}
-				if shown == 0 && !w.Start.IsZero() && len(act.Activities) > 0 {
-					add("  (no scaling activity in the last %s)", windowAge(w))
-				}
-			}
+			add("  activity: %s %s — %s", string(a.StatusCode), deref(a.Description), deref(a.StatusMessage))
+			shown++
 		}
-		if more {
-			add("… ASGs truncated at %d (more exist)", c.maxEvents)
+		if shown == 0 && !w.Start.IsZero() && len(act.Activities) > 0 {
+			add("  (no scaling activity in the last %s)", windowAge(w))
 		}
+	}
+	if more {
+		add("… ASGs truncated at %d (more exist)", c.maxEvents)
 	}
 
 	// Karpenter-managed EC2 capacity (instances tagged karpenter.sh/nodepool).
@@ -134,36 +132,53 @@ func (c *Client) listNodegroups(ctx context.Context) (names []string, more bool,
 	return names, more, nil
 }
 
-// describeASGs returns up to c.maxEvents Auto Scaling Groups, paging via the SDK
-// paginator. more is true when the cap was reached with further pages available.
-// When clusterName is set the request carries a server-side tag filter for the
-// EKS-managed tag (eks:cluster-name=<cluster>) so the cap counts only
-// cluster-relevant groups and large shared accounts with many unrelated ASGs
-// do not exhaust the cap before cluster groups are seen. The caller still
-// applies the asgInCluster substring check as a fallback for self-managed groups
-// that carry the cluster name in their ASG name but not that tag.
+// describeASGs returns up to c.maxEvents Auto Scaling Groups. With a clusterName
+// the groups are found by cluster tag, never by name: eks:cluster-name (managed
+// node groups, named eks-<nodegroup>-<id>) and kubernetes.io/cluster/<name>
+// (self-managed ones), merged by group name. Both filters run server-side, so the
+// cap counts only this cluster's groups. more is true when the cap hid some. On a
+// failed query err is set and groups holds what was read anyway.
 func (c *Client) describeASGs(ctx context.Context) (groups []asgtypes.AutoScalingGroup, more bool, err error) {
-	in := &autoscaling.DescribeAutoScalingGroupsInput{}
-	if c.clusterName != "" {
-		// "tag:<key>" filter: matches ASGs that have the tag with the given value.
-		// EKS-managed nodegroup ASGs always carry this tag; it is the canonical
-		// server-side scope. Self-managed groups lacking the tag survive via the
-		// asgInCluster substring fallback applied by the caller.
-		in.Filters = []asgtypes.Filter{{
-			Name:   ptr("tag:eks:cluster-name"),
-			Values: []string{c.clusterName},
-		}}
+	if c.clusterName == "" {
+		return c.pageASGs(ctx, nil)
 	}
-	p := autoscaling.NewDescribeAutoScalingGroupsPaginator(c.asg, in)
+	seen := map[string]bool{}
+	var errs []error
+	for _, filter := range []asgtypes.Filter{
+		{Name: ptr("tag:eks:cluster-name"), Values: []string{c.clusterName}},
+		{Name: ptr("tag-key"), Values: []string{"kubernetes.io/cluster/" + c.clusterName}},
+	} {
+		found, cut, err := c.pageASGs(ctx, []asgtypes.Filter{filter})
+		if err != nil {
+			errs = append(errs, err)
+		}
+		more = more || cut
+		for _, g := range found {
+			if name := deref(g.AutoScalingGroupName); !seen[name] {
+				seen[name] = true
+				groups = append(groups, g)
+			}
+		}
+	}
+	if len(groups) > c.maxEvents {
+		groups, more = groups[:c.maxEvents], true
+	}
+	return groups, more, errors.Join(errs...)
+}
+
+// pageASGs returns up to c.maxEvents groups matching filters, paging via the SDK
+// paginator. more is true when the cap was reached with further groups available.
+func (c *Client) pageASGs(ctx context.Context, filters []asgtypes.Filter) (groups []asgtypes.AutoScalingGroup, more bool, err error) {
+	p := autoscaling.NewDescribeAutoScalingGroupsPaginator(c.asg, &autoscaling.DescribeAutoScalingGroupsInput{Filters: filters})
 	for p.HasMorePages() {
 		out, err := p.NextPage(ctx)
 		if err != nil {
-			return nil, false, fmt.Errorf("describe auto scaling groups: %w", err)
+			return groups, false, fmt.Errorf("describe auto scaling groups: %w", err)
 		}
 		groups = append(groups, out.AutoScalingGroups...)
 		if len(groups) >= c.maxEvents {
+			more = p.HasMorePages() || len(groups) > c.maxEvents
 			groups = groups[:c.maxEvents]
-			more = p.HasMorePages()
 			break
 		}
 	}
@@ -330,10 +345,6 @@ func nodegroupHealth(d *eks.DescribeNodegroupOutput) string {
 		parts = append(parts, string(iss.Code)+": "+deref(iss.Message))
 	}
 	return " health=[" + strings.Join(parts, "; ") + "]"
-}
-
-func asgInCluster(name *string, cluster string) bool {
-	return name != nil && strings.Contains(*name, cluster)
 }
 
 func derefInt32(p *int32) int32 {

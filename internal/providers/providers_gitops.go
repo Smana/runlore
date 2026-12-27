@@ -27,6 +27,9 @@ type Change struct {
 	ManagedBy   string     // the Kustomization/Application/ResourceSet that owns it
 	BlastRadius []Workload // resources affected by the change
 	DiffRef     string     // opaque handle resolvable via GitOpsProvider.Diff
+	// Notes are what this change alone does not say: a newer revision that is pending
+	// and not deployed, or a source that was not examined. One sentence each.
+	Notes []string
 }
 
 // Diff is a unified diff scoped to a workload's path.

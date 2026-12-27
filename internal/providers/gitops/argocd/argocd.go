@@ -7,6 +7,7 @@ package argocd
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -18,21 +19,16 @@ import (
 	"github.com/Smana/runlore/internal/whatchanged"
 )
 
-// application is the minimal Argo CD Application data the provider needs. Source
-// fields hold the FIRST source for a multi-source app (spec.sources[]), falling
-// back from the singular spec.source — see applicationFromUnstructured.
+// application is the minimal Argo CD Application data the provider needs.
 type application struct {
 	Name, Namespace string
-	DestNamespace   string    // spec.destination.namespace (where the workloads land)
-	RepoURL         string    // spec.source.repoURL (or spec.sources[0].repoURL)
-	Path            string    // spec.source.path (or spec.sources[0].path)
-	Revision        string    // status.sync.revision (or status.sync.revisions[0])
-	PrevRevision    string    // previous status.history revision (diff range start)
-	DeployedAt      time.Time // status.history[last].deployedAt (the change→symptom time anchor)
-	HealthStatus    string    // status.health.status
-	SyncStatus      string    // status.sync.status
-	OperationPhase  string    // status.operationState.phase (Failed/Error => sync failed)
-	Message         string    // status.operationState.message (failure context)
+	DestNamespace   string      // spec.destination.namespace (where the workloads land)
+	Sources         []appSource // every source, with its deployed and pending revisions
+	DeployedAt      time.Time   // status.history[last].deployedAt
+	HealthStatus    string      // status.health.status
+	SyncStatus      string      // status.sync.status
+	OperationPhase  string      // status.operationState.phase (Failed/Error => sync failed)
+	Message         string      // status.operationState.message (failure context)
 }
 
 // ApplicationEvent is a single watch event for an Application.
@@ -64,13 +60,12 @@ func New(reader Reader, differ *whatchanged.Differ) *Provider {
 	return &Provider{reader: reader, differ: differ}
 }
 
-// Changes lists Argo CD Applications and emits a Change per app: its source repo +
+// Changes lists Argo CD Applications and emits a Change per Git source: its repo +
 // path, the deployed revision (ToRev), and the previously deployed revision
-// (FromRev, from the rollout history) when available.
+// (FromRev), both from status.history. A newer revision that is not synced, and a
+// Helm source, are said in Change.Notes and never become a revision of a Change.
 //
-// Multi-source Applications (spec.sources[]) are supported: the first source +
-// first revision back the Change (see applicationFromUnstructured). An app that
-// still resolves no diffable source is logged at Debug and skipped, so the blind
+// An app with no deployed Git source is logged at Debug and skipped, so the blind
 // spot is observable rather than silent.
 //
 // Namespace resolution (B2): an Application lives in the argocd namespace but
@@ -134,39 +129,68 @@ func (p *Provider) changesFor(ctx context.Context, w providers.TimeWindow, apps 
 		if !keep(a) {
 			continue
 		}
-		if a.RepoURL == "" || a.Revision == "" {
-			slog.Debug("argocd: skipping application with no diffable source",
-				"application", a.Namespace+"/"+a.Name,
-				"hasRepoURL", a.RepoURL != "", "hasRevision", a.Revision != "")
+		appChanges := p.appChanges(ctx, w, a)
+		if len(appChanges) == 0 {
+			slog.Debug("argocd: skipping application with no deployed Git source",
+				"application", a.Namespace+"/"+a.Name)
 			lk.Reason = providers.LookupUndiffable
 			continue // not enough to locate a source diff
 		}
-		if wchanges := p.windowChanges(ctx, w, a); len(wchanges) > 0 {
-			changes = append(changes, wchanges...)
-			continue
-		}
-		changes = append(changes, mapApplication(a))
+		changes = append(changes, appChanges...)
 	}
 	return changes, lk
 }
 
-// windowChanges expands an Application into one Change per source revision that landed
+// appChanges maps one Application: a Change (or a window of them) per deployed Git
+// source. What no Change of its own can say is noted on the first one.
+func (p *Provider) appChanges(ctx context.Context, w providers.TimeWindow, a application) []providers.Change {
+	var (
+		out  []providers.Change
+		rest []string
+	)
+	for _, s := range a.Sources {
+		var notes []string
+		if s.Pending != "" {
+			notes = append(notes, fmt.Sprintf("revision %s of %s is pending, not deployed", s.Pending, s.name()))
+		}
+		switch {
+		case !s.git():
+			rest = append(rest, s.name()+" is not a Git source: not examined")
+			rest = append(rest, notes...)
+		case s.RepoURL == "" || s.Revision == "":
+			rest = append(rest, notes...)
+		default:
+			changes := p.windowChanges(ctx, w, a, s)
+			if len(changes) == 0 {
+				changes = []providers.Change{mapApplication(a, s)}
+			}
+			changes[0].Notes = notes
+			out = append(out, changes...)
+		}
+	}
+	if len(out) > 0 {
+		out[0].Notes = append(out[0].Notes, rest...)
+	}
+	return out
+}
+
+// windowChanges expands a source into one Change per revision up to the deployed one that landed
 // within w (newest-first, capped by whatchanged.MaxWindowRevisions), each diffing the revision
 // against its parent so the model sees the whole in-window timeline instead of only
 // the current synced revision (G3). It returns nil — so the caller keeps today's
 // single-revision behavior — when the window is zero, no Differ is wired, or the
 // enumeration finds/resolves nothing.
-func (p *Provider) windowChanges(ctx context.Context, w providers.TimeWindow, a application) []providers.Change {
+func (p *Provider) windowChanges(ctx context.Context, w providers.TimeWindow, a application, s appSource) []providers.Change {
 	if p.differ == nil || (w.Start.IsZero() && w.End.IsZero()) {
 		return nil
 	}
-	revs, err := p.differ.RevisionsInWindow(ctx, a.RepoURL, parseRevision(a.Revision), a.Path, w, whatchanged.MaxWindowRevisions)
+	revs, err := p.differ.RevisionsInWindow(ctx, s.RepoURL, s.Revision, s.Path, w, whatchanged.MaxWindowRevisions)
 	if err != nil || len(revs) == 0 {
 		return nil // clone/log failure or nothing in window — fall back to current revision
 	}
 	out := make([]providers.Change, 0, len(revs))
 	for _, r := range revs {
-		c := mapApplication(a)
+		c := mapApplication(a, s)
 		c.FromRev = ""
 		c.ToRev = r.SHA
 		c.When = r.When
@@ -230,9 +254,15 @@ func (p *Provider) WatchFailures(ctx context.Context) (<-chan providers.FailureE
 	return out, nil
 }
 
+// failedOperation reports whether the last sync operation failed and still matters.
+// The phase stays Failed until another operation runs, so an app that is Synced and
+// Healthy today is not failing because of it.
+func failedOperation(phase, sync, health string) bool {
+	return (phase == "Failed" || phase == "Error") && (sync != "Synced" || health != "Healthy")
+}
+
 // failureReason classifies an Application as failing or not. It fires on
-// health-Degraded and on a failed sync operation (operationState.phase ∈
-// {Failed, Error}); the returned reason names which condition fired (health takes
+// health-Degraded and on a failed sync operation (see failedOperation); the returned reason names which condition fired (health takes
 // precedence in the reason string). It deliberately does NOT fire on OutOfSync,
 // which is the steady state of any app with auto-sync off or mid-drift, not a
 // failure.
@@ -240,24 +270,24 @@ func failureReason(a application) (reason string, failed bool) {
 	if a.HealthStatus == "Degraded" {
 		return a.HealthStatus, true
 	}
-	if a.OperationPhase == "Failed" || a.OperationPhase == "Error" {
+	if failedOperation(a.OperationPhase, a.SyncStatus, a.HealthStatus) {
 		return "Sync" + a.OperationPhase, true
 	}
 	return "", false
 }
 
-// mapApplication builds an engine-agnostic Change from an Application. When carries
-// the last deploy time (status.history[last].deployedAt) so the change can be
-// aligned against symptom timestamps (B1).
-func mapApplication(a application) providers.Change {
+// mapApplication builds an engine-agnostic Change from one source of an Application.
+// When carries the deploy time of the revision so the change can be aligned against
+// symptom timestamps (B1).
+func mapApplication(a application, s appSource) providers.Change {
 	return providers.Change{
 		Workload: providers.Workload{Kind: "Application", Name: a.Name, Namespace: a.Namespace},
 		Engine:   providers.EngineArgoCD,
 		Type:     providers.ChangeSync,
-		When:     a.DeployedAt,
-		Source:   providers.SourceRef{RepoURL: a.RepoURL, Path: a.Path},
-		FromRev:  parseRevision(a.PrevRevision),
-		ToRev:    parseRevision(a.Revision),
+		When:     s.DeployedAt,
+		Source:   providers.SourceRef{RepoURL: s.RepoURL, Path: s.Path},
+		FromRev:  s.PrevRevision,
+		ToRev:    s.Revision,
 	}
 }
 
