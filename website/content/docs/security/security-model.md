@@ -95,6 +95,23 @@ and masks it before anything is rendered.
 > as a gating concern — and prefer **self-hosting the model** (in-cluster vLLM/Ollama), which keeps
 > data in-boundary regardless.
 
+## Email addresses stay out of Git
+
+A cloud audit log names a person by their email address. The model and your chat keep it, because a
+team needs to know whom to ask. Everything RunLore writes to the knowledge base, on GitHub or
+GitLab, shows `[email]` instead: titles, descriptions, comments, commit messages, labels, branch
+names and entry text. The forge clients do this themselves, so no feature can skip it.
+
+- **Kept, because they name a machine:** `git@host:…` and other URL or `scp` logins, service accounts
+  (`…gserviceaccount.com`), the accounts `git`, `root`, `ubuntu`, `ec2-user` and `noreply`, private
+  and cluster domains (`.local`, `.internal`, `.svc`, …), image digests, package versions and
+  systemd units.
+- **Existing text is not rewritten.** When RunLore edits an entry or a pull request description, only
+  what it adds is masked. A revert restores files byte for byte.
+- **Not covered:** addresses already in your repository or its history, and addresses written without
+  an `@` (`jane at example.com`). The masking is a mitigation: review a pull request before you merge
+  it into a public repository.
+
 ## Least-privilege RBAC
 
 The chart's RBAC is scoped tightly (`deploy/helm/runlore/templates/rbac.yaml`):

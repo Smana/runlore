@@ -41,6 +41,7 @@ import (
 
 	"github.com/Smana/runlore/internal/okf"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 )
 
 // maxChangedPaths is the ceiling on how large a merge request this will commit
@@ -212,6 +213,7 @@ func (c *Client) editEntryOnPR(ctx context.Context, number int, ownOnly bool, me
 	if !okf.HasFrontmatter(raw) {
 		return false, fmt.Errorf("gitlab MR %d: %s on branch %s does not read as a catalog entry; refusing to rewrite it", number, entry, mr.SourceBranch)
 	}
+	edit = redact.EmailsEdit(edit)
 	out, edited, err := edit(raw)
 	if err != nil || !edited {
 		return false, err

@@ -623,3 +623,12 @@ func TestQueuePromoteOne(t *testing.T) {
 		}
 	})
 }
+
+// The forge hides an address in the PR title; the ledger keeps it.
+func TestResolvedWhenTheTitleWasMasked(t *testing.T) {
+	c := LedgerResolutionChecker{Ledger: fakeLedger{eps: []outcome.Episode{{Title: "login refused for jane@example.com", Resolved: true}}}}
+	got, err := c.IsResolved(context.Background(), providers.CuratedIssue{Title: "KB: login refused for [email]"})
+	if err != nil || !got {
+		t.Fatalf("resolved=%v err=%v", got, err)
+	}
+}

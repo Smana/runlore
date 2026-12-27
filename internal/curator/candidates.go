@@ -12,6 +12,7 @@ import (
 	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 	"github.com/Smana/runlore/internal/samecause"
 )
 
@@ -70,12 +71,13 @@ type record struct {
 	seen      time.Time              // when an unfiled cause was recorded
 }
 
-// identityRefs drops the empty refs and reduces the rest to what they are compared by.
+// identityRefs drops the empty refs and reduces the rest to what they are compared by. The
+// forge publishes no email address, so a name that holds one is compared as it was written.
 func identityRefs(refs ...string) []string {
 	var out []string
 	for _, r := range refs {
 		if r != "" {
-			out = append(out, providers.ResourceIdentityRef(r))
+			out = append(out, redact.Emails(providers.ResourceIdentityRef(r)))
 		}
 	}
 	return out
