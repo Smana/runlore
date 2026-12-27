@@ -202,6 +202,9 @@ incident webhook. Known keys: `alertmanager`, `gitops`, `pagerduty`, `custom`.
   whole per-investigation budget; on expiry the tool result is a non-fatal "timed out" note and the
   investigation continues.
 - `max_steps` (**default 20**) — model turns one investigation may take.
+- `confidence` (**default `model`**) — which score a finding delivers: `model`, the model's own, or
+  `rules`, [computed from facts]({{< relref "/docs/concepts/design.md#the-score" >}}). Both are logged
+  and automatic actions use the lower one, whatever this says. Any other value fails at startup.
 - `max_tool_output_bytes` (**default 32768**; `-1` = unlimited) — each tool result is truncated to
   this many bytes before it is fed back to the model.
 

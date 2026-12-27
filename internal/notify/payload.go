@@ -40,6 +40,7 @@ import (
 type Payload struct {
 	Title            string          `json:"title"`
 	Confidence       float64         `json:"confidence"`
+	NotReviewed      bool            `json:"not_reviewed,omitempty"` // the review failed: confidence is 0 and means nothing
 	Namespace        string          `json:"namespace,omitempty"`
 	Resource         string          `json:"resource,omitempty"`
 	ResourceRef      string          `json:"resource_ref,omitempty"`
@@ -97,8 +98,12 @@ func NewPayload(inv providers.Investigation) Payload {
 	if mk := inv.MatchedKnowledge; mk != nil && inv.Prior == nil {
 		matched = &MatchedPayload{Path: mk.Path, Title: mk.Title, URL: mk.URL, Score: mk.Score}
 	}
+	confidence := inv.Confidence
+	if inv.NotReviewed() {
+		confidence = 0
+	}
 	return Payload{
-		Title: inv.Title, Confidence: inv.Confidence,
+		Title: inv.Title, Confidence: confidence, NotReviewed: inv.NotReviewed(),
 		Namespace: scopedNamespace(inv.Resource), Resource: inv.Resource.Name,
 		ResourceRef: resourceRef(inv.Resource),
 		CuratedURL:  inv.CuratedURL, Text: Format(inv), Verdict: string(inv.Verdict),

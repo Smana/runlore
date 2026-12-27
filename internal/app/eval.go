@@ -182,6 +182,8 @@ func RunEval(args []string) error {
 	jModel := flags.String("judge-model", "", "judge model name")
 	jKeyEnv := flags.String("judge-api-key-env", "", "env var holding the judge API key")
 	compare := flags.String("compare", "", "path to a model-comparison spec (benchmark several models over the replay suite)")
+	confReport := flags.Bool("confidence-report", false,
+		"compare the model's confidence with the rules' over the replay cases (-n defaults to 5)")
 	maxTotalTokens := flags.Int("max-total-tokens", 0,
 		"ceiling on the WHOLE campaign's model tokens across every model it drives (0 = no ceiling); "+
 			"investigation.max_tokens_per_investigation still bounds each case")
@@ -253,6 +255,10 @@ func RunEval(args []string) error {
 		Log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Spend:  evalSpend(cfg),
 		Hybrid: evalHybridRecall(cfg),
+		Rules:  cfg.Investigation.Confidence == config.ConfidenceRules,
+	}
+	if *confReport && !nExplicit {
+		*n = 5
 	}
 	// Progress to STDERR (stdout carries the result table the report/scorecard read):
 	// a nightly campaign is ~30 sequential live investigations and used to print
@@ -274,6 +280,14 @@ func RunEval(args []string) error {
 		for _, claim := range a.FailedClaims {
 			fmt.Fprintf(os.Stderr, "eval:      claimed: %s\n", claim)
 		}
+	}
+	if *confReport {
+		runs := runner.ConfidenceRuns(ctx, cases, max(*n, 1), cfg.Forge.MinConfidence)
+		reportCampaignHalt(budget, len(runs)/max(*n, 1), len(cases))
+		fmt.Printf("model: %s/%s\n\n%s", cfg.Model.Provider, cfg.Model.Model,
+			eval.NewConfidenceReport(runs, cfg.Forge.MinConfidence))
+		fmt.Fprintln(os.Stderr, ModelSpendLine(cfg, "eval", counting.Total()))
+		return nil
 	}
 	camp := runner.RunN(ctx, cases, *n)
 	reportCampaignHalt(budget, len(camp.Aggregates), len(cases))

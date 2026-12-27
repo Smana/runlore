@@ -116,7 +116,7 @@ func TestConfirmRecallToolErrorTolerated(t *testing.T) {
 	if got := len(transcript[0].ToolCalls); got != len(transcript)-1 {
 		t.Fatalf("calls must match results: %d calls for %d results", got, len(transcript)-1)
 	}
-	if !strings.Contains(renderForReview(req, inv, transcript), "[kube_events] Warning FailedMount") {
+	if !strings.Contains(renderForReview(req, inv, transcript, nil), "[kube_events] Warning FailedMount") {
 		t.Fatal("the surviving tool's result must be attributed to kube_events in the excerpt")
 	}
 }
@@ -144,7 +144,7 @@ func TestConfirmRecallRedactsBeforeTheModelSeesIt(t *testing.T) {
 	if joined := strings.Join(inv.RootCauses[0].Evidence, "\n"); strings.Contains(joined, secret) {
 		t.Errorf("evidence bullet leaks the token: %q", joined)
 	}
-	if review := renderForReview(req, inv, transcript); strings.Contains(review, secret) {
+	if review := renderForReview(req, inv, transcript, nil); strings.Contains(review, secret) {
 		t.Errorf("the message sent to the verify model leaks the token:\n%s", review)
 	}
 	// The surrounding diagnostic text must survive — masking, not dropping.
@@ -212,7 +212,7 @@ func TestConfirmRecallGroundsTheReview(t *testing.T) {
 
 	// The property that actually matters: the review the model sees now CONTAINS a
 	// transcript excerpt, with each result attributed to the tool that produced it.
-	review := renderForReview(req, inv, transcript)
+	review := renderForReview(req, inv, transcript, nil)
 	if !strings.Contains(review, "Tool transcript excerpt") {
 		t.Fatalf("the review must carry a transcript excerpt, else the prompt's groundedness "+
 			"rule is unsatisfiable and every recall is downgraded on principle:\n%s", review)
@@ -236,7 +236,7 @@ func TestConfirmRecallNoTranscriptWhenNothingGathered(t *testing.T) {
 		t.Fatalf("blank tool output must not count as gathered, got %+v", transcript)
 	}
 	// And a nil transcript must still render a reviewable message (no excerpt section).
-	if review := renderForReview(req, recalledInv(), nil); strings.Contains(review, "Tool transcript excerpt") {
+	if review := renderForReview(req, recalledInv(), nil, nil); strings.Contains(review, "Tool transcript excerpt") {
 		t.Fatalf("a nil transcript must not render an empty excerpt section:\n%s", review)
 	}
 }

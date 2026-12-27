@@ -90,12 +90,20 @@ func (r *Reinvestigator) pollOnce(ctx context.Context) {
 // reinvestComment renders the fresh findings for an issue comment.
 func reinvestComment(inv providers.Investigation) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "🔁 **RunLore re-investigation** — confidence %.0f%%\n\n", inv.Confidence*100)
+	headline := fmt.Sprintf("confidence %.0f%%", inv.Confidence*100)
+	if inv.NotReviewed() {
+		headline = "not reviewed"
+	}
+	fmt.Fprintf(&b, "🔁 **RunLore re-investigation** — %s\n\n", headline)
 	if len(inv.RootCauses) == 0 {
 		b.WriteString("_No root cause could be verified this run._\n")
 	}
 	for i, rc := range inv.RootCauses {
-		fmt.Fprintf(&b, "%d. **%s** (%.0f%%)\n", i+1, rc.Summary, rc.Confidence*100)
+		score := fmt.Sprintf("%.0f%%", rc.Confidence*100)
+		if rc.Unreviewed {
+			score = "not reviewed"
+		}
+		fmt.Fprintf(&b, "%d. **%s** (%s)\n", i+1, rc.Summary, score)
 		for _, e := range rc.Evidence {
 			fmt.Fprintf(&b, "   - %s\n", e)
 		}

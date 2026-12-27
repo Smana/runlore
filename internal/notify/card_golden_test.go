@@ -323,6 +323,25 @@ func cardGoldenFixtures() []struct {
 				ModelCalls: 7, InputTokens: 164082, OutputTokens: 10628,
 			},
 		}},
+
+		// The review failed twice: "not reviewed" in place of every percentage.
+		{"not_reviewed", providers.Investigation{
+			Title:   "payments-api returns 502",
+			Verdict: providers.VerdictActionRequired,
+			RootCauses: []providers.Hypothesis{
+				{Summary: "the readiness probe path changed", Confidence: 0.8, Unreviewed: true},
+				{Summary: "the database is out of connections", Confidence: 0.3, Unreviewed: true},
+			},
+		}},
+
+		// investigation.confidence: rules — the facts behind the score, under it.
+		{"scored_by_rules", providers.Investigation{
+			Title:           "payments-api returns 502",
+			Verdict:         providers.VerdictActionRequired,
+			Confidence:      0.8,
+			ConfidenceFacts: "failure seen, link seen, 4 of 5 citations found",
+			RootCauses:      []providers.Hypothesis{{Summary: "the readiness probe path changed", Confidence: 0.8}},
+		}},
 	}
 }
 
@@ -434,6 +453,8 @@ func TestCardGoldenCoversEveryRenderedBranch(t *testing.T) {
 		"🔕 Silence",                            // feedbackBlocks' silence static_select
 		"…1 more",                              // evidence / next-step overflow
 		"<!date^",                              // slackDate, which is why the fixtures fix their times
+		"not reviewed",                         // a finding the review could not judge
+		"4 of 5 citations found",               // Investigation.ConfidenceFacts
 	} {
 		if !contains(rendered, want) {
 			t.Errorf("no fixture reaches the branch that renders %q — the golden's digest "+

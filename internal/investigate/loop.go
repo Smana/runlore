@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -204,6 +205,10 @@ type LoopInvestigator struct {
 	Recall     *Recall                       // optional: short-circuit on a high-confidence catalog hit
 	Recurrence *RecurrenceGate               // optional: suppress re-investigating a just-answered trigger
 	Verify     bool                          // run an adversarial review of root causes before delivery
+	// RulesConfidence delivers the score the rules compute from facts (see Facts) instead
+	// of the model's own (investigation.confidence: rules). Both are computed and logged
+	// either way, and automatic actions use the lower one.
+	RulesConfidence bool
 
 	// KindScope asks the cluster's own discovery whether the delivered resource's kind
 	// is namespaced, so the answer travels with the workload (providers.Workload.Scope)
@@ -434,7 +439,8 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 		// kill, max-steps) routes through it, so no delivered investigation can miss it.
 		inv.InvestigationStartedAt = start
 		// Every exit names what it could not check, synthetic results included.
-		inv.Unchecked = renderGaps(gapsFrom(ctx))
+		inv.Unchecked = dependedFirst(renderGaps(gapsFrom(ctx)), inv.RootCauses)
+		li.logConfidence(req, &inv)
 		// Stamp what the cluster itself says about the delivered resource's kind, here
 		// for the same reason as the line above: finish is the single terminal-delivery
 		// chokepoint, so the recall short-circuit and every synthetic result carry the
@@ -598,6 +604,7 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 	truncationNudged := false  // set when the output-truncation nudge has fired once
 	compactionLogged := false  // set when the one-time compaction log has fired
 	used := map[string]int{}   // tool-call counts, logged so investigation breadth is observable
+	var diffs []string         // results of the diff tools, kept whole: compaction may elide them from messages
 	sys := li.system()         // constant for the investigation; build once, not per step
 	var calib tokenCalibration // anchors the chars/4 heuristic to provider-reported usage
 	for step := 0; step < maxSteps; step++ {
@@ -789,6 +796,9 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 				li.Metrics.ToolOutputTruncatedBytes.Add(ctx, int64(tr.trimmed))
 			}
 			messages = append(messages, providers.Message{Role: "tool", ToolCallID: run[i].ID, Content: tr.content})
+			if isDiffTool(run[i].Name) {
+				diffs = append(diffs, tr.content)
+			}
 		}
 		// Interim progress ping (opt-in, off by default): a lightweight status update
 		// on this turn's boundary so a long investigation isn't silent until the end.
@@ -844,7 +854,10 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 				// rather than discarding it — unlike the recall short-circuit path
 				// (tryRecall, below), where verify is the ONLY check and this signal is
 				// load-bearing (see verifyFindings' doc comment for why the two differ).
-				inv, _ = li.verifyFindings(ctx, req, inv, messages, &verifyTotals)
+				inv, _ = li.verifyFindings(ctx, req, inv, messages, &verifyTotals, reviewContext{diffs: diffs,
+					afford: func(est int) bool {
+						return li.budgetTrip(est, li.aggregateUsage(loopTotals, verifyTotals, embedSpend(ctx))) == ""
+					}})
 			}
 			resolveRevertTargets(&inv, observedChangesFrom(ctx), li.HostStyles, li.Log)
 			inv.Actions = li.reviewActions(ctx, inv.Actions)
@@ -969,7 +982,8 @@ func (li *LoopInvestigator) tryRecall(ctx context.Context, req Request, result *
 		// reviewer may treat as verified. It is nil only when confirm gathered nothing,
 		// the case recallUnconfirmedCap above has already de-rated; see confirmRecall
 		// for why passing nil to a path that DID gather evidence downgrades it.
-		rec, verified = li.verifyFindings(ctx, req, rec, confirmTranscript, verifyTotals)
+		rec, verified = li.verifyFindings(ctx, req, rec, confirmTranscript, verifyTotals,
+			reviewContext{afford: func(est int) bool { return spend.afford(est) == "" }})
 	}
 	if !verified {
 		// verifyFindings could not run (model error, or no usable verdicts) rather than
@@ -1429,6 +1443,53 @@ func (li *LoopInvestigator) emitRecall(d RecallDecision) {
 	if li.OnRecall != nil {
 		li.OnRecall(d)
 	}
+}
+
+// logConfidence writes both scores of an investigation on one line. A finding no review
+// scored (review off, recall, synthetic result) keeps its confidence for automatic
+// actions; one the review could not judge keeps none.
+func (li *LoopInvestigator) logConfidence(req Request, inv *providers.Investigation) {
+	if !inv.Reviewed {
+		inv.ModelConfidence = inv.Confidence
+		if !inv.NotReviewed() {
+			inv.ActionConfidence = inv.Confidence
+		}
+	}
+	rules, facts := any("none"), "not scored"
+	switch {
+	case inv.NotReviewed():
+		facts = "not reviewed"
+	case inv.Recalled:
+		facts = "recalled"
+	case inv.Reviewed && len(inv.RootCauses) > 0:
+		best := 0.0
+		for _, rc := range inv.RootCauses {
+			if !rc.Unreviewed {
+				best = max(best, rc.RuleConfidence)
+			}
+		}
+		rules, facts = best, inv.RootCauses[0].Facts
+	}
+	li.Log.Info("confidence", "title", req.Title, "model", inv.ModelConfidence, "rules", rules, "facts", facts)
+}
+
+// dependedFirst moves the gaps a cause rests on to the front of the list, in the order
+// of the causes: only the first few are shown.
+func dependedFirst(gaps []string, causes []providers.Hypothesis) []string {
+	var first []string
+	for _, rc := range causes {
+		for _, g := range rc.Gaps {
+			if slices.Contains(gaps, g) && !slices.Contains(first, g) {
+				first = append(first, g)
+			}
+		}
+	}
+	for _, g := range gaps {
+		if !slices.Contains(first, g) {
+			first = append(first, g)
+		}
+	}
+	return first
 }
 
 func (li *LoopInvestigator) deliver(req Request, inv providers.Investigation) {

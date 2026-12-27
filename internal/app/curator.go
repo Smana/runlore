@@ -275,6 +275,7 @@ func reinvestigateRun(cfg *config.Config, deps *Deps, metrics *telemetry.Metrics
 		// the prompt.
 		li := &investigate.LoopInvestigator{
 			Model: model, Tools: tools, Recall: recall, Verify: true, Log: log,
+			RulesConfidence:           cfg.Investigation.Confidence == config.ConfidenceRules,
 			Metrics:                   metrics,
 			ModelProvider:             cfg.Model.Provider,
 			Pricing:                   loopPricing,

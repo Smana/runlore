@@ -44,6 +44,8 @@ type Result struct {
 	// runner differencing its cumulative counter. Zero means the provider reported
 	// nothing — treated downstream as unknown, never as free.
 	Usage providers.Usage
+
+	finding *providers.Investigation // what the run delivered, for the confidence report
 }
 
 // GroundingRatio returns GroundingTraced / GroundingTotal and true when

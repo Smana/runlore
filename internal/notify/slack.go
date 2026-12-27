@@ -721,6 +721,9 @@ func summaryBlocks(inv providers.Investigation) []map[string]any {
 	if note := recallConfidenceNote(inv, pct); note != "" {
 		confText += "\n_" + note + "_"
 	}
+	if inv.ConfidenceFacts != "" {
+		confText += "\n_" + escapeMrkdwn(inv.ConfidenceFacts) + "_"
+	}
 	blocks = append(blocks, map[string]any{"type": "context", "elements": []map[string]any{
 		{"type": "mrkdwn", "text": confText}}})
 
@@ -1032,9 +1035,12 @@ func detailBlocks(inv providers.Investigation) []map[string]any {
 		var s strings.Builder
 		// An unstated per-cause confidence renders as nothing rather than a `0%`
 		// chip — same reason as the headline; see confidenceText.
-		if rc.Confidence > 0 {
+		switch {
+		case rc.Unreviewed:
+			fmt.Fprintf(&s, "*%d. %s*  `not reviewed`", i+1, escapeMrkdwn(rc.Summary))
+		case rc.Confidence > 0:
 			fmt.Fprintf(&s, "*%d. %s*  `%.0f%%`", i+1, escapeMrkdwn(rc.Summary), rc.Confidence*100)
-		} else {
+		default:
 			fmt.Fprintf(&s, "*%d. %s*", i+1, escapeMrkdwn(rc.Summary))
 		}
 		if rc.ChangeRef != "" {
@@ -1140,10 +1146,15 @@ func appendListSection(blocks []map[string]any, header string, items []string) [
 // "the model assessed nothing at all" — see confidenceText for why those two must not
 // render alike.
 func confidenceBadge(inv providers.Investigation) (emoji, level string, pct int, stated bool) {
+	if inv.NotReviewed() {
+		return "⚪", notReviewedLevel, 0, false
+	}
 	c := inv.Confidence
 	if !inv.Recalled {
 		for _, rc := range inv.RootCauses {
-			c = max(c, rc.Confidence)
+			if !rc.Unreviewed {
+				c = max(c, rc.Confidence)
+			}
 		}
 	}
 	// A recalled investigation's confidence is derived by the recall pipeline, never
@@ -1162,6 +1173,10 @@ func confidenceBadge(inv providers.Investigation) (emoji, level string, pct int,
 	}
 }
 
+// notReviewedLevel is the badge of a finding the review could not judge. Every channel
+// then says "not reviewed" where the percentage was.
+const notReviewedLevel = "Not reviewed"
+
 // confidenceText renders the confidence fragment every delivery path headlines, so the
 // four of them can never disagree about the same investigation.
 //
@@ -1174,6 +1189,9 @@ func confidenceBadge(inv providers.Investigation) (emoji, level string, pct int,
 // shipped as "🔴 Low confidence · 0%". Per-root-cause confidence is now required in the
 // schema; this is the honest fallback for a model that ignores it.
 func confidenceText(level string, pct int, stated bool) string {
+	if level == notReviewedLevel {
+		return "not reviewed"
+	}
 	if !stated {
 		return "confidence not stated"
 	}

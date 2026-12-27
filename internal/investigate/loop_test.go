@@ -183,7 +183,7 @@ func TestOnRecallReportsDecision(t *testing.T) {
 			// the fall-through loop's own verify pass (working again)
 			{ToolCalls: []providers.ToolCall{{ID: "v2", Name: submitVerdictsName, Args: `{"verdicts":[{"index":0,"verdict":"keep","confidence":0.8}]}`}}},
 		}}
-		model := &errThenScriptModel{n: 1, err: errors.New("401 authentication_error: invalid x-api-key"), inner: inner}
+		model := &errThenScriptModel{n: 2, err: errors.New("401 authentication_error: invalid x-api-key"), inner: inner} // the review and its retry
 		var got *providers.Investigation
 		var d RecallDecision
 		li := &LoopInvestigator{
@@ -257,7 +257,7 @@ func TestRecallVerifyUnavailableIncrementsRecallHits(t *testing.T) {
 		{ToolCalls: []providers.ToolCall{{ID: "f1", Name: submitFindingsName, Args: `{"confidence":0.8,"root_causes":[{"summary":"freshly investigated","confidence":0.8}]}`}}},
 		{ToolCalls: []providers.ToolCall{{ID: "v2", Name: submitVerdictsName, Args: `{"verdicts":[{"index":0,"verdict":"keep","confidence":0.8}]}`}}},
 	}}
-	model := &errThenScriptModel{n: 1, err: errors.New("401 authentication_error: invalid x-api-key"), inner: inner}
+	model := &errThenScriptModel{n: 2, err: errors.New("401 authentication_error: invalid x-api-key"), inner: inner} // the review and its retry
 
 	li := &LoopInvestigator{
 		Model:      model,
@@ -919,7 +919,8 @@ func TestVerifyErrorFullInvestigationKeepsFindingsAsIs(t *testing.T) {
 		// step 0: the loop concludes with a real finding.
 		{resp: providers.CompletionResponse{ToolCalls: []providers.ToolCall{
 			{ID: "1", Name: submitFindingsName, Args: `{"confidence":0.8,"root_causes":[{"summary":"oom","confidence":0.8,"evidence":["OOMKilled"]}]}`}}}},
-		// step 1: the verify pass — the model is down.
+		// steps 1 and 2: the verify pass and its retry — the model is down.
+		{err: errors.New("401 authentication_error: invalid x-api-key")},
 		{err: errors.New("401 authentication_error: invalid x-api-key")},
 	}}
 	var got *providers.Investigation
@@ -938,8 +939,8 @@ func TestVerifyErrorFullInvestigationKeepsFindingsAsIs(t *testing.T) {
 	if len(got.RootCauses) != 1 || got.RootCauses[0].Summary != "oom" || got.Confidence != 0.8 {
 		t.Fatalf("a verify error on the full-investigation path must keep findings unchanged, got %+v", got)
 	}
-	if model.i != 2 {
-		t.Fatalf("expected 2 model calls (findings + failed verify), got %d", model.i)
+	if model.i != 3 {
+		t.Fatalf("expected 3 model calls (findings + failed verify + retry), got %d", model.i)
 	}
 }
 

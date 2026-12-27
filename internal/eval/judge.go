@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Smana/runlore/internal/investigate"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/redact"
 	"github.com/Smana/runlore/internal/untrusted"
@@ -105,9 +106,8 @@ func submitGradeSpec() providers.ToolSpec {
 }
 
 // maxJudgeTranscriptBytes hard-caps the tool-transcript excerpt appended to the
-// judge prompt, mirroring the verify pass. Kept small so grounding context never
-// dominates the grading prompt or its cost.
-const maxJudgeTranscriptBytes = 4000
+// judge prompt. It is the verify pass's bound, so the judge sees what the review saw.
+const maxJudgeTranscriptBytes = investigate.MaxTranscriptExcerptBytes
 
 // Grade builds a blind grading prompt and parses the JSON verdict. An optional
 // transcript excerpt (first variadic arg) is appended, bounded, so the judge can

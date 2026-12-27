@@ -700,7 +700,7 @@ func TestOnCompleteDeliversNothingUnredacted(t *testing.T) {
 	// The investigation itself arrives CLEAN: it has been through the chokepoint, so
 	// anything secret-shaped in the delivered result came from a seam above.
 	found := providers.Investigation{
-		Title: "disk pressure", Fingerprint: "fp1", TriggerKey: "k", Confidence: 0.9,
+		Title: "disk pressure", Fingerprint: "fp1", TriggerKey: "k", Confidence: 0.9, ActionConfidence: 0.9,
 		Actions: []providers.Action{{
 			Name: "suspend web", Description: "suspend the Kustomization", Op: "suspend",
 			Reversible: true,
@@ -840,7 +840,7 @@ func TestOnCompleteWithCurationFilesOnceAndDraftsNothing(t *testing.T) {
 		Ledger: fl, Log: discardLog()}
 
 	found := providers.Investigation{
-		Title: "disk pressure", Fingerprints: []string{"fp1", "fp2"}, TriggerKey: "k1", Verified: true, Confidence: 0.9,
+		Title: "disk pressure", Fingerprints: []string{"fp1", "fp2"}, TriggerKey: "k1", Verified: true, Confidence: 0.9, ActionConfidence: 0.9,
 		Verdict: providers.VerdictActionRequired,
 		Usage:   providers.UsageTotals{InputTokens: 1200, OutputTokens: 300},
 	}

@@ -205,6 +205,7 @@ func RunInvestigate(args []string) error {
 	var result *providers.Investigation
 	li := &investigate.LoopInvestigator{
 		Model: model, Tools: tools, Recall: recall, Actions: action.New(cfg.Actions), Log: log, Verify: true,
+		RulesConfidence:           cfg.Investigation.Confidence == config.ConfidenceRules,
 		ModelProvider:             cfg.Model.Provider,
 		Pricing:                   loopPricing,
 		Verifier:                  investigate.VerifyOn(BuildVerifyModel(cfg), verifyPricing),

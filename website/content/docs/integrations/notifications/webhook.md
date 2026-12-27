@@ -39,6 +39,8 @@ watch the echoed JSON body land in terminal 1.
   `data_gaps` and `unchecked`, alongside `title`/`confidence`/`curated_url`/`text` (all `omitempty`).
   `data_gaps` is what the model wrote; `unchecked` is what RunLore's own tools could not read, each
   as `<what> (<why>)`, and is not capped here (the `text` field shows five).
+- **`not_reviewed: true`** means the review of the finding failed. `confidence` is then `0` and means
+  nothing: show "not reviewed", not a percentage. A template can test `{{.NotReviewed}}`.
 - **The three resource fields say three different things.** `resource` is the object's name,
   verbatim. `namespace` is the namespace the finding is **scoped to** — the one the object is in, or
   the namespace itself when the finding is *about* a namespace — and is **omitted when the object is

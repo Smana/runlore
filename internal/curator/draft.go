@@ -57,7 +57,11 @@ func draftKBEntry(inv providers.Investigation) providers.KBEntry {
 	// --- Cause (ranked root causes) ---
 	b.WriteString("\n## Cause\n\n")
 	for i, rc := range inv.RootCauses {
-		fmt.Fprintf(&b, "%d. **%s** (%.0f%%)", i+1, rc.Summary, rc.Confidence*100)
+		score := fmt.Sprintf("%.0f%%", rc.Confidence*100)
+		if rc.Unreviewed {
+			score = "not reviewed"
+		}
+		fmt.Fprintf(&b, "%d. **%s** (%s)", i+1, rc.Summary, score)
 		if rc.ChangeRef != "" {
 			fmt.Fprintf(&b, " — change: %s", formatChangeRefMarkdown(rc.ChangeRef, rc.ChangeURL))
 		}

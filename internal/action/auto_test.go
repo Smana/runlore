@@ -24,7 +24,7 @@ func autoPolicy() *Policy {
 var revAction = providers.Action{Op: "suspend", Reversible: true, Target: providers.Workload{Kind: "Kustomization", Name: "web", Namespace: "apps"}}
 
 func autoInv(conf float64, acts ...providers.Action) providers.Investigation {
-	return providers.Investigation{Confidence: conf, Actions: acts}
+	return providers.Investigation{Confidence: conf, ActionConfidence: conf, Actions: acts}
 }
 
 func TestAutoExecutes(t *testing.T) {
@@ -173,5 +173,17 @@ func TestAutoRedactsTheExecutorError(t *testing.T) {
 	// Masking the credential must not cost the operator the diagnosis.
 	if !strings.Contains(out[0].Description, "apiserver rejected the patch") {
 		t.Errorf("redaction ate the non-secret part of the reason: %q", out[0].Description)
+	}
+}
+
+// The gate reads ActionConfidence alone: the delivered score may be the higher one.
+func TestAutoReadsActionConfidence(t *testing.T) {
+	exec := &fakeExec{}
+	a := NewAuto(exec, config.AutoPolicy{MinConfidence: 0.8}, autoPolicy(), nil, discardLog())
+	a.Resume()
+	inv := autoInv(0.9, revAction)
+	inv.ActionConfidence = 0.55
+	if out := a.Run(context.Background(), inv); !strings.HasPrefix(out[0].Description, "[auto: skipped — confidence 0.55") {
+		t.Fatalf("ran above the lower score: %q", out[0].Description)
 	}
 }

@@ -599,6 +599,11 @@ func (c *Config) Validate() error {
 	}
 	// Reject an unknown compaction mode at startup rather than silently defaulting a
 	// typo to lossy elision. Empty means the default (elide).
+	switch c.Investigation.Confidence {
+	case "", ConfidenceModel, ConfidenceRules:
+	default:
+		return fmt.Errorf("investigation.confidence %q is invalid (want model|rules; empty = model)", c.Investigation.Confidence)
+	}
 	switch c.Investigation.Compaction {
 	case "", "elide", "summarize":
 	default:

@@ -91,7 +91,7 @@ func twoCauses() providers.Investigation {
 
 func TestActionOfRejectedCauseDropped(t *testing.T) {
 	in := twoCauses()
-	out := applyVerdicts(reviewLoop(), Request{}, in, []verdict{{Index: 0, Verdict: "reject"}}, false)
+	out := applyVerdicts(reviewLoop(), Request{}, in, []verdict{{Index: 0, Verdict: "reject"}}, false, reviewContext{})
 	if len(out.Actions) != 1 || out.Actions[0].Description != "fix second" {
 		t.Fatalf("actions = %+v", out.Actions)
 	}
@@ -106,11 +106,11 @@ func TestActionOfRejectedCauseDropped(t *testing.T) {
 func TestUnnumberedActionDroppedAfterReject(t *testing.T) {
 	in := twoCauses()
 	in.Actions = []providers.Action{{Description: "restart"}}
-	out := applyVerdicts(reviewLoop(), Request{}, in, []verdict{{Index: 0, Verdict: "reject"}}, false)
+	out := applyVerdicts(reviewLoop(), Request{}, in, []verdict{{Index: 0, Verdict: "reject"}}, false, reviewContext{})
 	if len(out.Actions) != 0 {
 		t.Fatalf("an unnumbered action must go when a cause is rejected: %+v", out.Actions)
 	}
-	out = applyVerdicts(reviewLoop(), Request{}, in, []verdict{{Index: 0, Verdict: "keep"}}, false)
+	out = applyVerdicts(reviewLoop(), Request{}, in, []verdict{{Index: 0, Verdict: "keep"}}, false, reviewContext{})
 	if len(out.Actions) != 1 {
 		t.Fatalf("an unnumbered action stays when nothing is rejected: %+v", out.Actions)
 	}
@@ -118,7 +118,7 @@ func TestUnnumberedActionDroppedAfterReject(t *testing.T) {
 
 func TestCausesSortedAfterReview(t *testing.T) {
 	out := applyVerdicts(reviewLoop(), Request{}, twoCauses(),
-		[]verdict{{Index: 0, Verdict: "downgrade", Confidence: 0.2}, {Index: 1, Verdict: "keep"}}, false)
+		[]verdict{{Index: 0, Verdict: "downgrade", Confidence: 0.2}, {Index: 1, Verdict: "keep"}}, false, reviewContext{})
 	if out.RootCauses[0].Summary != "second" || out.RootCauses[1].Summary != "first" {
 		t.Fatalf("order = %+v", out.RootCauses)
 	}
@@ -146,7 +146,7 @@ func TestRevertKeepsItsCauseAfterSort(t *testing.T) {
 				t.Fatalf("parseFindings: %v", err)
 			}
 			out := applyVerdicts(reviewLoop(), Request{}, inv,
-				[]verdict{{Index: 0, Verdict: "downgrade", Confidence: 0.2}, {Index: 1, Verdict: "keep"}}, false)
+				[]verdict{{Index: 0, Verdict: "downgrade", Confidence: 0.2}, {Index: 1, Verdict: "keep"}}, false, reviewContext{})
 			obs := &observedChanges{}
 			for _, sha := range []string{shaA, shaB} {
 				obs.changes = append(obs.changes, observedChange{IsGitOps: true, Single: true, ToRev: sha,
