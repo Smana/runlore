@@ -1,7 +1,7 @@
 # Design — KB backlog upkeep: fewer PRs, no lost knowledge
 
 - **Date:** 2026-12-26
-- **Status:** Approved (grilled 2026-12-26), not implemented
+- **Status:** Approved (grilled 2026-12-26), implemented in 0.21.0
 - **Owner:** Smaine Kahlouch
 - **Companion:** [KB identity and recall](2026-12-26-kb-identity-and-recall-design.md) (spec A). Decision numbers run across both specs.
 - **Issue:** [#642](https://github.com/Smana/runlore/issues/642)

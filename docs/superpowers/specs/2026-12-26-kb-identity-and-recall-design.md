@@ -1,7 +1,7 @@
 # Design — KB identity and recall: one entry per blamed resource and cause
 
 - **Date:** 2026-12-26
-- **Status:** Approved (grilled 2026-12-26), not implemented
+- **Status:** Approved (grilled 2026-12-26), implemented in 0.21.0
 - **Owner:** Smaine Kahlouch
 - **Companion:** [KB backlog upkeep](2026-12-26-kb-backlog-upkeep-design.md) (spec B). Decision numbers run across both specs.
 - **Touches:** `internal/samecause` (new), `internal/curator`, `internal/investigate/{recall.go,culprit.go,loop.go}`, `internal/okf`, `internal/catalog`, `internal/kbvalidate`, `internal/providers`, `internal/providers/cluster`, `internal/forge/{github,gitlab}`, `internal/config`
