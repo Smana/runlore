@@ -4,6 +4,7 @@ package eval
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/Smana/runlore/internal/providers"
@@ -11,13 +12,13 @@ import (
 
 // forcedOnlyModel is a non-converging model (issue #234's claude-sonnet-5 shape): it
 // keeps calling a benign investigation tool on every free turn and emits
-// submit_findings ONLY when the request compels it via ToolChoice. It never winds
+// submit_findings ONLY when a message asks for it. It never winds
 // down on its own, so without the loop's step-budget forced-conclusion turn it would
 // exhaust maxSteps and deliver nothing.
 type forcedOnlyModel struct{}
 
 func (forcedOnlyModel) Complete(_ context.Context, req providers.CompletionRequest) (providers.CompletionResponse, error) {
-	if req.ToolChoice == "submit_findings" {
+	if askedForFindings(req) {
 		return providers.CompletionResponse{ToolCalls: []providers.ToolCall{
 			{ID: "f", Name: "submit_findings",
 				Args: `{"confidence":0.3,"root_causes":[{"summary":"best-effort: a bad image tag is the likely cause for eval-victim","confidence":0.3}]}`}}}, nil
@@ -49,4 +50,9 @@ func TestRunOneForcedFinalStepDelivers(t *testing.T) {
 	if !res.Pass {
 		t.Fatalf("the forced degraded finding names the true cause and should score a pass: %+v", res)
 	}
+}
+
+// askedForFindings reports whether the request ends by asking for the findings.
+func askedForFindings(req providers.CompletionRequest) bool {
+	return strings.Contains(req.Messages[len(req.Messages)-1].Content, "Call submit_findings once")
 }

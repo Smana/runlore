@@ -50,6 +50,12 @@ func mockModelServer(t *testing.T) *httptest.Server {
 				return
 			}
 		}
+		for _, tool := range req.Tools {
+			if tool.Function.Name == "submit_frontmatter" {
+				writeSSE(t, w, "submit_frontmatter", `{"title":"","description":"","tags":[],"type":""}`)
+				return
+			}
+		}
 		toolResults := 0
 		for _, m := range req.Messages {
 			if m.Role == "tool" {

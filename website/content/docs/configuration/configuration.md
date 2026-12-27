@@ -210,8 +210,9 @@ incident webhook. Known keys: `alertmanager`, `gitops`, `pagerduty`, `custom`.
 
 - **Spend ceilings** — two knobs bound what one investigation may spend, and both feed the **same
   two-rung ladder**, so there is one behaviour to learn and one result code to watch. On the first
-  crossing RunLore injects a nudge and forces `submit_findings`, so the run **still delivers real
-  findings**; if the model has not concluded by the next step it is **hard-stopped** with
+  crossing RunLore asks the model for `submit_findings`, so the run **still delivers real
+  findings**; no other tool runs after that. A reply without findings is asked for **once more**, the
+  only request made past the ceiling, and then the run is **hard-stopped** with
   `result="budget_exceeded"` and an unresolved stub naming the ceiling it hit. Both rungs are counted
   by `runlore_investigation_budget_trips_total{reason,stage}`.
 - `max_tokens_per_investigation` (**default 400000**; `-1` = unlimited) — a **cumulative** ceiling on
@@ -516,12 +517,10 @@ any other provider, because the client must replay the model's *signed* thinking
 the tool loop (a contract only the Anthropic client implements). Empty = omitted (default; today's
 behavior byte-for-byte). `effort` and `thinking` are independent and may both be set — `effort` is soft
 guidance for how much thinking the model does. Because thinking consumes output tokens, give `max_tokens`
-headroom when you enable it (a too-low cap truncates the answer mid-thought). Caveat: on the one
-budget-forced conclusion step (the loop forces `submit_findings` after the token-budget nudge), adaptive
-thinking is incompatible with a forced tool choice, so the client drops the thinking param **and** strips
-the replayed thinking blocks for that single request (invalidating only the message-level prompt cache
-for that step). `verify.thinking` overrides the parent's value, inheriting it when empty like the other
-verify fields — though the verify pass always forces a tool choice, so thinking is dropped there anyway.
+headroom when you enable it (a too-low cap truncates the answer mid-thought). It applies to every
+request of the model it is set on: RunLore never forces a tool choice, so nothing switches thinking
+off. `verify.thinking` overrides the parent's value, inheriting it when empty like the other verify
+fields.
 
 Optional `pricing` turns the per-investigation token accounting into a cost estimate: `input_usd_per_mtok`,
 `output_usd_per_mtok`, `cached_input_usd_per_mtok` (USD per million tokens; all must be `>= 0`). When set,
@@ -979,24 +978,21 @@ transport to ever fire, and startup **warns** (`… or this is dead config`) whe
 > investigation model happens to be capped.
 
 > [!WARNING]
-> **`thinking` and `pricing` are accepted on `model.chat` and do nothing.** Config load validates
-> both — an invalid `thinking` mode or a negative rate is still rejected — so it is easy to read
-> their acceptance as them taking effect. They do not:
+> **`pricing` is accepted on `model.chat` and does nothing.** Config load validates it, so it is
+> easy to read its acceptance as it taking effect. It does not: cost reporting — the notification
+> footer and `runlore_investigation_cost_usd` — covers the investigation and verify passes only. The
+> chat path emits `runlore_thread_chat_tokens_total` and stops there, so this is not merely "no cost
+> ceiling": there is **no cost report**. You cannot graph what conversational replies spent in
+> dollars; do that conversion yourself from the token counter.
 >
-> - **`model.chat.thinking`** (or a `model.thinking` inherited onto it) takes effect on **no
->   provider**. A chat reply is one call with a forced `submit_thread_reply` tool choice, which is
->   what makes it a single call instead of an agent loop; the Anthropic client gates thinking on an
->   *empty* tool choice, and the Gemini and OpenAI clients are never handed a thinking parameter at
->   all.
-> - **`model.chat.pricing`** is read by **nothing**. Cost reporting — the notification footer and
->   `runlore_investigation_cost_usd` — covers the investigation and verify passes only. The chat path
->   emits `runlore_thread_chat_tokens_total` and stops there, so this is not merely "no cost ceiling":
->   there is **no cost report**. You cannot graph what conversational replies spent in dollars; do
->   that conversion yourself from the token counter.
+> `model.chat.thinking` takes effect on Anthropic, but only when you set it: chat does not inherit
+> `model.thinking`. Thinking uses output tokens, so raise `model.chat.max_tokens` with it, or replies
+> may come back cut off.
 
 **What costs a model call, stated plainly.** With `model.chat` set, **every addressed message that is
-not a recognised command prefix costs exactly one model call** — one, structurally, not on average:
-the model is offered no tool but `submit_thread_reply`, so there is no agent loop and no second call.
+not a recognised command prefix costs one model call, two at most**: the model is offered no tool but
+`submit_thread_reply`, so there is no agent loop. It is asked a second time only when its first reply
+holds no answer, and that call counts against both hourly ceilings like the first.
 Knowledge-base context is pre-fetched in Go and pasted into the prompt rather than exposed as a
 search tool, which is what preserves that bound.
 
@@ -1032,7 +1028,7 @@ and the message falls back to the deterministic reply; `runlore_thread_chat_deni
 `ceiling` label (`calls` / `tokens`) saying which one refused.
 
 **Why the token default is not a round number.** `chat_tokens_per_hour`'s default is *derived*, not
-picked. It is the most a single call can cost — the assembled context's byte caps, the system prompt and
+picked. It is the most a single first call can cost — the assembled context's byte caps, the system prompt and
 the tool spec, all converted to tokens at roughly four bytes per token, plus `model.chat.max_tokens` of output —
 multiplied by `chat_calls_per_hour`, then taken at two thirds. That ordering is the point: a runaway of maximum-size calls trips the token ceiling
 before it exhausts the call budget, so it is stopped by **cost** rather than by count, while ordinary

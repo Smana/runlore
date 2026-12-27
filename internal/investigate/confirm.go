@@ -72,7 +72,7 @@ func (li *LoopInvestigator) confirmRecall(ctx context.Context, req Request, inv 
 			continue
 		}
 		cctx, gc := startGapCall(ctx, providers.ToolCall{Name: name, Args: args})
-		out, err := t.Call(cctx, args)
+		out, err := callTool(cctx, t, args)
 		if err != nil {
 			if ctx.Err() == nil {
 				recordGap(cctx, name, gc.what(), err.Error())

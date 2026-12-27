@@ -224,10 +224,9 @@ func TestApplyVerdictsRejectedGoesToRuledOut(t *testing.T) {
 	}
 }
 
-// TestVerifyForcesSubmitVerdicts asserts the adversarial pass forces the model to
-// call submit_verdicts (ToolChoice) — a reviewer that rambles in prose instead of
-// recording verdicts silently skips the honesty check, so prose is never allowed.
-func TestVerifyForcesSubmitVerdicts(t *testing.T) {
+// TestVerifyOffersOnlySubmitVerdicts asserts the adversarial pass offers the one tool
+// its answer comes through.
+func TestVerifyOffersOnlySubmitVerdicts(t *testing.T) {
 	model := &scriptModel{responses: []providers.CompletionResponse{
 		{ToolCalls: []providers.ToolCall{{ID: "1", Name: submitFindingsName, Args: `{"confidence":0.8,"root_causes":[{"summary":"oom","confidence":0.8,"evidence":["OOMKilled"]}]}`}}},
 		{ToolCalls: []providers.ToolCall{{ID: "2", Name: submitVerdictsName, Args: `{"verdicts":[{"index":0,"verdict":"keep"}]}`}}},
@@ -244,22 +243,15 @@ func TestVerifyForcesSubmitVerdicts(t *testing.T) {
 	if len(model.reqs) != 2 {
 		t.Fatalf("expected 2 model calls (loop + verify), got %d", len(model.reqs))
 	}
-	if model.reqs[0].ToolChoice != "" {
-		t.Fatalf("the investigation step must not force a tool, got ToolChoice=%q", model.reqs[0].ToolChoice)
-	}
-	if model.reqs[1].ToolChoice != submitVerdictsName {
-		t.Fatalf("verify pass must force %q, got ToolChoice=%q", submitVerdictsName, model.reqs[1].ToolChoice)
+	if len(model.reqs[1].Tools) != 1 || model.reqs[1].Tools[0].Name != submitVerdictsName {
+		t.Fatalf("verify pass must offer only %q, got %+v", submitVerdictsName, model.reqs[1].Tools)
 	}
 }
 
 // TestApplyVerdictsClampsConfidence checks that an out-of-range verdict
-// confidence from the verify pass is clamped to [0,1] before it is applied to a
-// root cause's score — on both the keep and downgrade branches — and that the
-// recomputed overall confidence stays in range too. The hypothesis enters at the
-// ceiling (1.0) so the never-raise floor (min with the entering score) does not
-// mask the clamp: min(1.0, clamp01(1.7)) == 1. NaN is not reachable here (the
-// `v.Confidence > 0` guard skips it: NaN > 0 is false); NaN clamping is covered
-// at the model-JSON boundary in tools_test.
+// confidence from the verify pass is read as none given — on both the keep and
+// downgrade branches — and that the recomputed overall confidence stays in range.
+// NaN is covered at the model-JSON boundary in tools_test.
 func TestApplyVerdictsClampsConfidence(t *testing.T) {
 	li := &LoopInvestigator{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	cases := []struct {
@@ -269,7 +261,7 @@ func TestApplyVerdictsClampsConfidence(t *testing.T) {
 		want    float64
 	}{
 		{"keep above one", "keep", 1.7, 1},
-		{"downgrade above one", "downgrade", 1.4, 1},
+		{"downgrade above one", "downgrade", 1.4, 0.5}, // invalid, so as if none was given
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

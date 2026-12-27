@@ -52,9 +52,6 @@ type chatRequest struct {
 	// max_tokens and whose reasoning models reject it.
 	MaxCompletionTokens int  `json:"max_completion_tokens,omitempty"`
 	Stream              bool `json:"stream"`
-	// ToolChoice forces the model to call one named function this turn
-	// ({"type":"function","function":{"name":...}}). Omitted (nil) = auto.
-	ToolChoice *toolChoice `json:"tool_choice,omitempty"`
 	// ReasoningEffort opts into deeper reasoning on models that support it
 	// (minimal|low|medium|high). Empty = omitted; a model that rejects the knob
 	// returns a 400, which Complete classifies permanent.
@@ -62,16 +59,6 @@ type chatRequest struct {
 	// StreamOptions asks the server to emit a trailing usage-only chunk on a streamed
 	// response (omitted otherwise, since a non-streaming request rejects it).
 	StreamOptions *streamOptions `json:"stream_options,omitempty"`
-}
-
-// toolChoice is the forced-function form of the chat-completions tool_choice.
-type toolChoice struct {
-	Type     string             `json:"type"` // "function"
-	Function toolChoiceFunction `json:"function"`
-}
-
-type toolChoiceFunction struct {
-	Name string `json:"name"`
 }
 
 // streamOptions toggles streaming extras; include_usage adds a final chunk whose
@@ -241,9 +228,6 @@ func (c *Client) Complete(ctx context.Context, req providers.CompletionRequest) 
 	}
 	if !c.NoStreamOptions {
 		creq.StreamOptions = &streamOptions{IncludeUsage: true}
-	}
-	if req.ToolChoice != "" {
-		creq.ToolChoice = &toolChoice{Type: "function", Function: toolChoiceFunction{Name: req.ToolChoice}}
 	}
 	return c.Stream(ctx, clientcore.Request{
 		Op:   "chat",

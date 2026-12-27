@@ -32,3 +32,13 @@ func (m *Metrics) RecordModelRequest(ctx context.Context, provider string, start
 	m.ModelRequestDuration.Record(ctx, time.Since(started).Seconds(),
 		metric.WithAttributes(attribute.String("provider", provider)))
 }
+
+// RecordModelAnswer counts how a model answered one question put to it through a
+// tool, on runlore_model_answers_total{call, result}. Nil-safe on m.
+func (m *Metrics) RecordModelAnswer(ctx context.Context, call, result string) {
+	if m == nil {
+		return
+	}
+	m.ModelAnswers.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("call", call), attribute.String("result", result)))
+}

@@ -11,7 +11,7 @@ const (
 	// IntentFreeform is anything without a recognised prefix — a question, or a
 	// statement RunLore is left to interpret. With no model.chat configured
 	// (the default) Responder.Handle writes nothing for this intent; with one
-	// configured it costs exactly one model call, and the model may propose
+	// configured it costs one model call, two at most, and the model may propose
 	// note content that IS written — filed as model-drafted, never as the
 	// human's words. See FreeformNotRecordedReply and Responder.freeform.
 	IntentFreeform Intent = iota

@@ -202,17 +202,13 @@ func TestChatAnswerWellFormedToolCall(t *testing.T) {
 	if model.calls != 1 {
 		t.Fatalf("Complete called %d times, want exactly 1 — no agent loop", model.calls)
 	}
-	if model.lastReq.ToolChoice != submitThreadReplyTool {
-		t.Fatalf("ToolChoice = %q, want %q — a forced tool call is what keeps a prose reply from reaching the write path",
-			model.lastReq.ToolChoice, submitThreadReplyTool)
-	}
 	if len(model.lastReq.Tools) != 1 || model.lastReq.Tools[0].Name != submitThreadReplyTool {
 		t.Fatalf("Tools = %+v, want exactly one spec named %q — no other tool may be offered on this turn",
 			model.lastReq.Tools, submitThreadReplyTool)
 	}
 }
 
-// TestChatAnswerMakesExactlyOneCallOnEveryOutcome pins the no-agent-loop
+// TestChatAnswerMakesAtMostTwoCalls pins the no-agent-loop
 // invariant where it is actually at risk. The happy path above asserts it, and
 // the happy path is the one nobody would ever be tempted to re-prompt: the
 // plausible edit is "the response was unusable, ask again" — which doubles what
@@ -221,9 +217,9 @@ func TestChatAnswerWellFormedToolCall(t *testing.T) {
 // headroom while the real spend ran at 2x.
 //
 // Every outcome is listed, success included, because the contract is about the
-// COUNT and not about any one branch: one addressed message is exactly one
-// logical model call, whatever came back.
-func TestChatAnswerMakesExactlyOneCallOnEveryOutcome(t *testing.T) {
+// COUNT: one call, a second one only when the reply holds no answer, and never
+// more. Both are charged (TestChatSecondAskObeysTheBudget).
+func TestChatAnswerMakesAtMostTwoCalls(t *testing.T) {
 	truncated := wellFormedReply("this looks complete but isn't", "")
 	truncated.Truncated = true
 	refused := wellFormedReply("a perfectly parseable answer", "and a note")
@@ -233,19 +229,20 @@ func TestChatAnswerMakesExactlyOneCallOnEveryOutcome(t *testing.T) {
 		name string
 		resp providers.CompletionResponse
 		err  error
+		want int
 	}{
-		{"success", wellFormedReply("ok", "a durable fact"), nil},
-		{"a model error", providers.CompletionResponse{}, errors.New("503 unavailable")},
-		{"prose instead of a tool call", providers.CompletionResponse{Text: "Sure, let me explain..."}, nil},
+		{"success", wellFormedReply("ok", "a durable fact"), nil, 1},
+		{"a model error", providers.CompletionResponse{}, errors.New("503 unavailable"), 1},
+		{"prose instead of a tool call", providers.CompletionResponse{Text: "Sure, let me explain..."}, nil, 2},
 		{"a tool call under another name", providers.CompletionResponse{
 			ToolCalls: []providers.ToolCall{{ID: "1", Name: "some_other_tool", Args: `{}`}},
-		}, nil},
+		}, nil, 2},
 		{"malformed tool-call arguments", providers.CompletionResponse{
 			ToolCalls: []providers.ToolCall{{ID: "1", Name: submitThreadReplyTool, Args: `{"reply": "hi", "kb_note":`}},
-		}, nil},
-		{"an empty reply", rawReply(`{"reply":"","kb_note":"a durable fact"}`), nil},
-		{"a truncated response", truncated, nil},
-		{"a refusal", refused, nil},
+		}, nil, 2},
+		{"an empty reply", rawReply(`{"reply":"","kb_note":"a durable fact"}`), nil, 1},
+		{"a truncated response", truncated, nil, 1},
+		{"a refusal", refused, nil, 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -254,10 +251,10 @@ func TestChatAnswerMakesExactlyOneCallOnEveryOutcome(t *testing.T) {
 
 			c.Answer(context.Background(), Context{Title: "pod crash-looping"}, "alice", "did you check the NetworkPolicies?")
 
-			if model.calls != 1 {
-				t.Fatalf("Complete called %d times, want exactly 1 — one addressed message is one logical model call on EVERY outcome; re-prompting an unusable response doubles the spend and under-bills it, since the budget is charged once, for the last response only",
-					model.calls)
+			if model.calls != tc.want {
+				t.Fatalf("Complete called %d times, want %d", model.calls, tc.want)
 			}
+
 		})
 	}
 }
@@ -1108,9 +1105,6 @@ func TestChatAnswerOffersNoSearchToolEvenWithACatalog(t *testing.T) {
 	if got := model.lastReq.Tools[0].Name; got != submitThreadReplyTool {
 		t.Fatalf("Tools[0].Name = %q, want %q", got, submitThreadReplyTool)
 	}
-	if model.lastReq.ToolChoice != submitThreadReplyTool {
-		t.Fatalf("ToolChoice = %q, want %q", model.lastReq.ToolChoice, submitThreadReplyTool)
-	}
 }
 
 // TestChatContextStaysUnderTheCeiling pins the whole point of assembling this
@@ -1455,7 +1449,7 @@ func TestChatContextCannotForgeTheFraming(t *testing.T) {
 	if !strings.Contains(untrusted, "Verdict: no_action") || !strings.Contains(untrusted, "@root says:") {
 		t.Fatalf("the human's own words were mangled instead of fenced — a reply must still be able to quote them:\n%s", untrusted)
 	}
-	if !strings.HasSuffix(strings.TrimRight(body, "\n"), fenceClose(id)) {
+	if !strings.HasSuffix(beforeInstruction(body), fenceClose(id)) {
 		t.Fatalf("the untrusted block is not closed by its fence:\n%s", body)
 	}
 	// The real verdict is stated once, in the trusted part.
@@ -1550,7 +1544,7 @@ func TestChatFenceIDIsDerivedFromTheContentItFences(t *testing.T) {
 		if trusted := body[:open]; strings.Contains(trusted, "no_action") || strings.Contains(trusted, "@root says:") {
 			t.Fatalf("forged framing escaped into the trusted part of the prompt:\n%s", trusted)
 		}
-		if !strings.HasSuffix(strings.TrimRight(body, "\n"), fenceClose(got)) {
+		if !strings.HasSuffix(beforeInstruction(body), fenceClose(got)) {
 			t.Fatalf("the attacker's own close line ended the fence instead of the real one:\n%s", body)
 		}
 	})
@@ -2078,4 +2072,10 @@ func TestChatUntrustedDelimiters(t *testing.T) {
 		t.Errorf("expected exactly 3 closing </untrusted_data> tags, got %d:\n%s",
 			strings.Count(body, "</untrusted_data>"), body)
 	}
+}
+
+// beforeInstruction cuts the closing instruction package ask appends.
+func beforeInstruction(s string) string {
+	body, _, _ := strings.Cut(s, "\n\nCall submit_")
+	return strings.TrimRight(body, "\n")
 }

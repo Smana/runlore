@@ -13,12 +13,11 @@ import (
 )
 
 type fakeModel struct {
-	resp          providers.CompletionResponse
-	err           error
-	gotSystem     string
-	gotUser       string
-	gotTools      []string
-	gotToolChoice string
+	resp      providers.CompletionResponse
+	err       error
+	gotSystem string
+	gotUser   string
+	gotTools  []string
 }
 
 func (f *fakeModel) Complete(_ context.Context, req providers.CompletionRequest) (providers.CompletionResponse, error) {
@@ -29,7 +28,6 @@ func (f *fakeModel) Complete(_ context.Context, req providers.CompletionRequest)
 	for _, t := range req.Tools {
 		f.gotTools = append(f.gotTools, t.Name)
 	}
-	f.gotToolChoice = req.ToolChoice
 	return f.resp, f.err
 }
 
@@ -94,9 +92,6 @@ func TestReviewSemanticForcesSubmitReview(t *testing.T) {
 	if _, err := ReviewSemantic(context.Background(), validIncident(), m); err != nil {
 		t.Fatalf("ReviewSemantic: %v", err)
 	}
-	if m.gotToolChoice != submitReviewName {
-		t.Fatalf("semantic review must force %q, got ToolChoice=%q", submitReviewName, m.gotToolChoice)
-	}
 }
 
 func TestReviewSemanticUntrustedDelimiters(t *testing.T) {
@@ -109,10 +104,16 @@ func TestReviewSemanticUntrustedDelimiters(t *testing.T) {
 	if !strings.Contains(m.gotSystem, untrusted.SystemNotice) {
 		t.Fatal("reviewSystemPrompt missing untrusted.SystemNotice")
 	}
-	if !strings.HasPrefix(m.gotUser, "<untrusted_data source=\"kb_entry\">\n") || !strings.HasSuffix(m.gotUser, "\n</untrusted_data>") {
+	if !strings.HasPrefix(m.gotUser, "<untrusted_data source=\"kb_entry\">\n") || !strings.HasSuffix(beforeInstruction(m.gotUser), "\n</untrusted_data>") {
 		t.Fatalf("kb_entry must be wrapped in untrusted_data tags, got:\n%s", m.gotUser)
 	}
 	if strings.Count(m.gotUser, "</untrusted_data>") != 1 {
 		t.Fatalf("embedded closing tag was not neutralized:\n%s", m.gotUser)
 	}
+}
+
+// beforeInstruction cuts the closing instruction package ask appends.
+func beforeInstruction(s string) string {
+	body, _, _ := strings.Cut(s, "\n\nCall submit_")
+	return body
 }

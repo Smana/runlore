@@ -5,8 +5,10 @@ package kbvalidate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
+	"github.com/Smana/runlore/internal/ask"
 	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/redact"
@@ -64,47 +66,41 @@ func submitReviewSpec() providers.ToolSpec {
 }
 
 // ReviewSemantic asks the model to judge cause-explains-symptom and durability.
-// It NEVER gates: a nil model, a model error, or a missing tool-call all return
+// It NEVER gates: a nil model, a model error, or no answer all return
 // an Advisory with Skipped=true. The returned error is for logging only.
 func ReviewSemantic(ctx context.Context, e catalog.Entry, m providers.ModelProvider) (Advisory, error) {
 	if m == nil {
 		return Advisory{Skipped: true}, nil
 	}
-	resp, err := m.Complete(ctx, providers.CompletionRequest{
+	answer, err := ask.Ask(ctx, m, ask.Request{
+		Call:     "kb_review",
 		System:   reviewSystemPrompt,
 		Messages: []providers.Message{{Role: "user", Content: renderEntry(e)}},
-		Tools:    []providers.ToolSpec{submitReviewSpec()},
-		// Force the tool: a prose reply degrades to Skipped (no advisory), so the
-		// model must record its review through submit_review, not text.
-		ToolChoice: submitReviewName,
+		Tool:     submitReviewSpec(),
 	})
+	if errors.Is(err, ask.ErrNoAnswer) {
+		return Advisory{Skipped: true}, nil // nothing to act on
+	}
 	if err != nil {
 		return Advisory{Skipped: true}, fmt.Errorf("semantic review: %w", err)
 	}
-	for _, tc := range resp.ToolCalls {
-		if tc.Name != submitReviewName {
-			continue
-		}
-		var raw struct {
-			CauseExplainsSymptom struct {
-				OK        bool   `json:"ok"`
-				Rationale string `json:"rationale"`
-			} `json:"cause_explains_symptom"`
-			Durable struct {
-				OK        bool   `json:"ok"`
-				Rationale string `json:"rationale"`
-			} `json:"durable"`
-		}
-		if err := json.Unmarshal([]byte(tc.Args), &raw); err != nil {
-			return Advisory{Skipped: true}, fmt.Errorf("parse semantic review: %w", err)
-		}
-		return Advisory{
-			CauseExplainsSymptom: Verdict{OK: raw.CauseExplainsSymptom.OK, Rationale: raw.CauseExplainsSymptom.Rationale},
-			Durable:              Verdict{OK: raw.Durable.OK, Rationale: raw.Durable.Rationale},
-		}, nil
+	var raw struct {
+		CauseExplainsSymptom struct {
+			OK        bool   `json:"ok"`
+			Rationale string `json:"rationale"`
+		} `json:"cause_explains_symptom"`
+		Durable struct {
+			OK        bool   `json:"ok"`
+			Rationale string `json:"rationale"`
+		} `json:"durable"`
 	}
-	// Model answered without calling the tool — nothing to act on.
-	return Advisory{Skipped: true}, nil
+	if err := json.Unmarshal([]byte(answer.Args), &raw); err != nil {
+		return Advisory{Skipped: true}, fmt.Errorf("parse semantic review: %w", err)
+	}
+	return Advisory{
+		CauseExplainsSymptom: Verdict{OK: raw.CauseExplainsSymptom.OK, Rationale: raw.CauseExplainsSymptom.Rationale},
+		Durable:              Verdict{OK: raw.Durable.OK, Rationale: raw.Durable.Rationale},
+	}, nil
 }
 
 // renderEntry presents the entry to the reviewer model, redacted and wrapped as untrusted data.

@@ -89,10 +89,16 @@ func TestEnrichUntrustedDelimiters(t *testing.T) {
 	if !strings.Contains(m.gotSystem, untrusted.SystemNotice) {
 		t.Fatal("enrichSystemPrompt missing untrusted.SystemNotice")
 	}
-	if !strings.HasPrefix(m.gotUser, "<untrusted_data source=\"imported_document\">\n") || !strings.HasSuffix(m.gotUser, "\n</untrusted_data>") {
+	if !strings.HasPrefix(m.gotUser, "<untrusted_data source=\"imported_document\">\n") || !strings.HasSuffix(beforeInstruction(m.gotUser), "\n</untrusted_data>") {
 		t.Fatalf("imported_document must be wrapped in untrusted_data tags, got:\n%s", m.gotUser)
 	}
 	if strings.Count(m.gotUser, "</untrusted_data>") != 1 {
 		t.Fatalf("embedded closing tag was not neutralized:\n%s", m.gotUser)
 	}
+}
+
+// beforeInstruction cuts the closing instruction package ask appends.
+func beforeInstruction(s string) string {
+	body, _, _ := strings.Cut(s, "\n\nCall submit_")
+	return body
 }

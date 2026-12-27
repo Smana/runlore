@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/Smana/runlore/internal/action"
+	"github.com/Smana/runlore/internal/ask"
 	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/embed"
 	"github.com/Smana/runlore/internal/logs"
@@ -194,8 +196,9 @@ type RecallDecision struct {
 }
 
 // LoopInvestigator is the ReAct investigation loop: it drives a ModelProvider with
-// tools, feeds tool results back, and finishes when the model calls submit_findings
-// (or MaxSteps is reached). The completed investigation is handed to OnComplete.
+// tools, feeds tool results back, and finishes when the model calls submit_findings,
+// writes the findings as JSON, or MaxSteps is reached. The completed investigation is
+// handed to OnComplete.
 type LoopInvestigator struct {
 	Model      providers.ModelProvider
 	Tools      []Tool
@@ -602,41 +605,41 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 	// is the nudge's one-shot flag and the kill's reason in one value, so the two rungs
 	// of a single stop can never name different ceilings.
 	budgetStop := ""
-	toolChoice := ""           // forced tool for every remaining request; set (sticky) when the budget nudge fires
-	forcedFinal := false       // set when the final-step nudge forced submit_findings, so a delivery on that turn is labelled degraded
+	asked := false             // RunLore asked for the findings (last step or spend limit): no tool runs any more
+	askAgain := false          // the next request repeats that question, the only one that may follow it
+	finalAsk := false          // the last step is what asked, so a delivery from there on is labelled degraded
 	truncationNudged := false  // set when the output-truncation nudge has fired once
 	compactionLogged := false  // set when the one-time compaction log has fired
 	used := map[string]int{}   // tool-call counts, logged so investigation breadth is observable
 	var shown []changeResult   // results of the tools that show changes, kept whole: compaction may elide them from messages
 	sys := li.system()         // constant for the investigation; build once, not per step
 	var calib tokenCalibration // anchors the chars/4 heuristic to provider-reported usage
-	for step := 0; step < maxSteps; step++ {
+	findingsSchema := submitFindingsSpec().Schema
+	for step := 0; step < maxSteps || askAgain; step++ {
+		// The repeated question skips the guards: it is the one request allowed past a
+		// limit, and compaction, which may make a model call of its own, would be a second.
+		repeat := askAgain
 		// enforceBudget runs the token-budget estimate + mid-loop history compaction +
-		// budget nudge/hard-kill. It mutates the loop-local state it needs (messages,
-		// the sticky toolChoice, the latched budgetStop and the one-shot
-		// compactionLogged flag) through pointers so behaviour is identical to the
-		// inline block, and reports done==true after delivering the hard-kill result —
-		// the caller then returns nil.
-		if li.enforceBudget(ctx, req, sys, specs, &calib, &loopTotals, &verifyTotals, &messages, &budgetStop, &compactionLogged, &toolChoice, &result, finish) {
-			return nil
-		}
-		// Step-budget exhaustion: on the LAST step (only this request remains), force a
-		// terminal submit_findings so a non-converging model records a degraded verdict
-		// rather than exhausting maxSteps in silence (no notification, no KB draft —
-		// issue #234's blast radius). Reuses the token-budget path's ToolChoice
-		// mechanism; skipped when the budget path already forced it (don't double-nudge).
-		// forcedFinal marks the delivery on this turn as degraded, not a genuine resolution.
-		if step == maxSteps-1 && toolChoice != submitFindingsName {
-			messages = append(messages, providers.Message{Role: "user", Content: finalStepNudge})
-			toolChoice = submitFindingsName
-			forcedFinal = true
+		// budget nudge. It mutates the loop-local state it needs (messages, the latched
+		// budgetStop and the one-shot compactionLogged flag) through pointers, and
+		// reports whether it has just asked for the findings.
+		if !repeat {
+			asked = li.enforceBudget(ctx, req, sys, specs, &calib, &loopTotals, &verifyTotals, &messages, &budgetStop, &compactionLogged)
+			// Step-budget exhaustion: on the LAST step (only this request remains), ask
+			// for submit_findings so a non-converging model records a degraded verdict
+			// rather than exhausting maxSteps in silence (no notification, no KB draft —
+			// issue #234's blast radius). Skipped when the budget path already asked.
+			if !asked && step == maxSteps-1 {
+				messages = append(messages, providers.Message{Role: "user", Content: finalStepNudge})
+				asked, finalAsk = true, true
+			}
 		}
 		// Raw heuristic for the request about to be sent (messages may have grown since
 		// est was computed — e.g. the budget nudge); paired with resp.Usage below to
 		// calibrate the next step's estimate.
 		reqHeuristic := estimateTokens(sys, messages, specs)
 		mstart := time.Now()
-		resp, err := li.Model.Complete(ctx, providers.CompletionRequest{System: sys, Messages: messages, Tools: specs, ToolChoice: toolChoice})
+		resp, err := li.Model.Complete(ctx, providers.CompletionRequest{System: sys, Messages: messages, Tools: specs})
 		if li.Metrics != nil {
 			mres := "ok"
 			if err != nil {
@@ -701,6 +704,7 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 				li.Metrics.InvestigationsDropped.Add(ctx, 1)
 			}
 			result = "refused"
+			li.Metrics.RecordModelAnswer(ctx, findingsCall, ask.ResultNone)
 			finish(refusalResult(req))
 			return nil
 		}
@@ -717,71 +721,107 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 				li.Metrics.ModelResponsesTruncated.Add(ctx, 1,
 					metric.WithAttributes(attribute.String("provider", li.ModelProvider)))
 			}
-			if !truncationNudged {
+			// Once the findings are asked for, a cut-off reply without them is handled
+			// below: there is no further request to spend on a nudge.
+			if !asked && !truncationNudged {
 				truncationNudged = true
 				messages = append(messages,
-					providers.Message{Role: "assistant", Content: resp.Text},
+					providers.Message{Role: "assistant", Content: replyText(resp.Text)},
 					providers.Message{Role: "user", Content: "Your previous response was cut off at the output limit. Continue from where you stopped, but be concise: prioritise calling a tool (or submit_findings) over long prose."})
 				continue
 			}
 			// Already nudged once and still truncating: fall through and process what we
 			// got rather than looping forever on truncated turns.
 		}
-		if len(resp.ToolCalls) == 0 {
-			// The model concluded in prose instead of calling submit_findings — a
-			// common ReAct failure (Gemini in particular emits a final text turn).
-			// Nudge it once to use the tool rather than discarding the investigation;
-			// only give up if it still won't after the nudge.
-			if nudged {
-				// Non-convergence, not silence (#234 follow-up): the model answered in
-				// prose and, even after the single-use nudge, still would not call
-				// submit_findings — a common failure on OpenAI-compatible local servers
-				// (vLLM/Ollama) that don't reliably honour forced tool_choice. Deliver a
-				// synthetic inconclusive result so OnComplete still fires (notification,
-				// ledger open, KB draft) after the paid model calls, instead of returning
-				// nil with only a Warn. The reason is a process limitation, so it goes in
-				// data_gaps (not unresolved, which is reserved for questions a human must
-				// answer).
-				li.Log.Warn("investigation inconclusive (no submit_findings after nudge)", "title", req.Title, "tools_used", used)
-				result = "inconclusive"
-				inv := nonConvergenceResult(req, "model concluded in prose without calling submit_findings after a nudge")
-				finish(inv)
-				return nil
-			}
-			nudged = true
-			messages = append(messages,
-				providers.Message{Role: "assistant", Content: resp.Text},
-				providers.Message{Role: "user", Content: "Record your conclusion now by calling the submit_findings tool (ranked root_causes with evidence, plus anything unresolved). Do not answer in prose."})
-			continue
-		}
-		nudged = false
-		// Carry resp.Opaque onto the stored assistant turn: for the Anthropic client it
-		// holds the signed adaptive-thinking blocks that must be replayed verbatim on the
-		// next request of this tool-use conversation. Empty for providers that don't use
-		// it. Compaction protects assistant turns, so this survives history compaction.
-		messages = append(messages, providers.Message{Role: "assistant", Content: resp.Text, ToolCalls: resp.ToolCalls, Opaque: resp.Opaque})
-		// Turn rule for submit_findings (unchanged from the sequential loop, locked by
-		// TestSubmitFindingsMixedTurn / TestMalformedSubmitFindingsAmongCalls): a
-		// turn's calls are honoured in their ORIGINAL order, and the FIRST
-		// submit_findings whose args parse finalizes the investigation — calls before
-		// it run and have their results recorded; calls after it NEVER run. A
-		// submit_findings with malformed args does not end the turn: it is answered
-		// with a parse-error tool result in its slot and the rest of the turn
-		// proceeds. Parsing args is pure, so scanning for the terminal call up front
-		// (before any tool runs) is observably identical to the old in-order walk.
-		terminal := -1
+		// Turn rule for submit_findings (locked by TestSubmitFindingsMixedTurn and
+		// TestMalformedSubmitFindingsAmongCalls): a turn's calls are honoured in their
+		// ORIGINAL order, and the FIRST submit_findings whose args parse finalizes the
+		// investigation — calls before it run and have their results recorded; calls
+		// after it NEVER run. A submit_findings with malformed args does not end the
+		// turn: it is answered with a parse-error tool result in its slot and the rest
+		// of the turn proceeds. Parsing args is pure, so scanning for the terminal call
+		// up front (before any tool runs) is observably identical to an in-order walk.
+		terminal, found, how := -1, false, ask.ResultTool
 		var final providers.Investigation
 		for i, tc := range resp.ToolCalls {
 			if tc.Name != submitFindingsName {
 				continue
 			}
 			if inv, perr := parseFindings(tc.Args); perr == nil {
-				terminal, final = i, inv
+				terminal, found, final = i, true, inv
 				break
 			}
 		}
+		// The findings written as JSON text count as the call: nothing forces the tool,
+		// so a model may answer this way.
+		if !found && !resp.Truncated && (len(resp.ToolCalls) == 0 || asked) {
+			if args, ok := ask.FromText(resp.Text, findingsSchema); ok {
+				if inv, perr := parseFindings(args); perr == nil {
+					found, final, how = true, inv, ask.ResultJSON
+				}
+			}
+		}
+		if !found && asked {
+			// No tool runs any more. The model is asked once more, then RunLore gives up.
+			if repeat {
+				li.Metrics.RecordModelAnswer(ctx, findingsCall, ask.ResultNone)
+				if budgetStop == "" {
+					break // out of steps
+				}
+				li.stopAtBudget(ctx, req, budgetStop, li.aggregateUsage(loopTotals, verifyTotals, embedSpend(ctx)))
+				result = "budget_exceeded"
+				finish(budgetKillResult(req, budgetStop))
+				return nil
+			}
+			messages = append(messages, notRun(resp)...)
+			messages = append(messages, providers.Message{Role: "user", Content: findingsReminder})
+			askAgain = true
+			continue
+		}
+		if !found && len(resp.ToolCalls) == 0 {
+			// The model concluded in prose instead of calling submit_findings — a
+			// common ReAct failure (Gemini in particular emits a final text turn).
+			// Nudge it once to use the tool rather than discarding the investigation;
+			// only give up if it still won't after the nudge.
+			if nudged {
+				// Non-convergence, not silence (#234 follow-up): the model answered in
+				// prose and, even after the single-use nudge, still would not submit.
+				// Deliver a synthetic inconclusive result so OnComplete still fires
+				// (notification, ledger open, KB draft) after the paid model calls,
+				// instead of returning nil with only a Warn. The reason is a process
+				// limitation, so it goes in data_gaps (not unresolved, which is reserved
+				// for questions a human must answer).
+				li.Log.Warn("investigation inconclusive (no submit_findings after nudge)", "title", req.Title, "tools_used", used)
+				result = "inconclusive"
+				li.Metrics.RecordModelAnswer(ctx, findingsCall, ask.ResultNone)
+				inv := nonConvergenceResult(req, "model concluded in prose without calling submit_findings after a nudge")
+				finish(inv)
+				return nil
+			}
+			nudged = true
+			messages = append(messages,
+				providers.Message{Role: "assistant", Content: replyText(resp.Text)},
+				providers.Message{Role: "user", Content: proseNudge})
+			continue
+		}
+		if found && (repeat || nudged) {
+			how = ask.ResultSecondAsk
+		}
+		nudged = false
+		// Carry resp.Opaque onto the stored assistant turn: for the Anthropic client it
+		// holds the signed adaptive-thinking blocks that must be replayed verbatim on the
+		// next request of this tool-use conversation. Empty for providers that don't use
+		// it. Compaction protects assistant turns, so this survives history compaction.
+		turn := providers.Message{Role: "assistant", Content: resp.Text, ToolCalls: resp.ToolCalls, Opaque: resp.Opaque}
+		if len(turn.ToolCalls) == 0 {
+			turn.Content = replyText(turn.Content)
+		}
+		messages = append(messages, turn)
 		run := resp.ToolCalls
-		if terminal >= 0 {
+		switch {
+		case asked:
+			run = nil
+		case terminal >= 0:
 			run = resp.ToolCalls[:terminal]
 		}
 		// used and the truncation metric are updated here, on the loop goroutine, so
@@ -809,7 +849,8 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 		// so it shares no mutable state with the workers. Best-effort — the callback
 		// swallows its own delivery errors and never fails the investigation.
 		li.emitProgress(req, step, maxSteps, used, resp.Text)
-		if terminal >= 0 {
+		if found {
+			li.Metrics.RecordModelAnswer(ctx, findingsCall, how)
 			inv := final
 			if inv.Title == "" {
 				inv.Title = req.Title // default to the triggering incident/failure
@@ -865,12 +906,12 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 			resolveRevertTargets(&inv, observedChangesFrom(ctx), li.HostStyles, li.Log)
 			inv.Actions = li.reviewActions(ctx, inv.Actions)
 			attachProvenance(&inv, observedChangesFrom(ctx), li.HostStyles)
-			// A submission produced only because the final-step nudge forced it is a
+			// A submission produced only because the final step asked for it is a
 			// degraded verdict, not a genuine resolution — label it distinctly (mirrors
 			// the "budget_exceeded" convention) so the completed-total metric separates
-			// forced conclusions from real ones.
+			// those conclusions from unprompted ones.
 			result = "resolved"
-			if forcedFinal {
+			if finalAsk {
 				result = "max_steps_degraded"
 			}
 			finish(inv)
@@ -878,11 +919,10 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 		}
 	}
 	// Step budget exhausted without a conclusion (#234 follow-up): the loop ran every
-	// step and the model never submitted findings even when the final step forced
-	// submit_findings — the shape seen on OpenAI-compatible local servers (vLLM/Ollama)
-	// that don't reliably honour forced tool_choice. Deliver a synthetic inconclusive
-	// result so OnComplete still fires (notification, ledger open, KB draft) after the
-	// paid model calls, rather than returning nil with only a Warn.
+	// step, asked for the findings on the last one and once more, and got none. Deliver
+	// a synthetic inconclusive result so OnComplete still fires (notification, ledger
+	// open, KB draft) after the paid model calls, rather than returning nil with only a
+	// Warn.
 	li.Log.Warn("investigation hit max steps", "title", req.Title, "max", maxSteps, "tools_used", used)
 	result = "max_steps"
 	inv := nonConvergenceResult(req, fmt.Sprintf("investigation exhausted its %d-step budget without concluding", maxSteps))
@@ -1138,9 +1178,8 @@ func (li *LoopInvestigator) projectSpend(spent providers.UsageTotals, est int) p
 
 // enforceBudget runs the per-step spend guard extracted from Investigate: it
 // estimates the request size, compacts old tool outputs mid-loop to stay under budget,
-// and — when a ceiling is crossed — injects the one-time budget nudge and, if that
-// already fired, hard-kills the investigation. It reports done==true after delivering
-// the hard-kill result (through `finish`) so Investigate returns nil.
+// and — when a ceiling is crossed — asks for the findings, reporting true. It is not
+// called again after that: the loop allows one more request, then calls stopAtBudget.
 //
 // `loopTotals`/`verifyTotals` are the investigation's accumulated, provider-reported
 // usage; combining them here makes the ceilings RUNNING TOTALS rather than per-request
@@ -1150,28 +1189,22 @@ func (li *LoopInvestigator) projectSpend(spent providers.UsageTotals, est int) p
 // makes a model call of its own that must land in the same total it is then measured
 // against.
 //
-// It mutates the loop-local state it needs through pointers so behaviour is byte-for-
-// byte the inline block's: `messages` (compaction reassigns it; the nudge appends to
-// it), the sticky `toolChoice` (set to submitFindingsName once the nudge fires — from
-// then on every remaining request forces submit_findings), the latched `budgetStop`,
-// the one-shot `compactionLogged` flag, and `result` (the deferred completion-metric
-// label, set to "budget_exceeded" on a hard-kill). The token estimate is the chars/4
-// heuristic anchored to the previous completion's reported usage (calib); providers
-// that report no usage fall back to the pure heuristic.
+// It mutates the loop-local state it needs through pointers: `messages` (compaction
+// reassigns it; the nudge appends to it), the latched `budgetStop` and the one-shot
+// `compactionLogged` flag. The token estimate is the chars/4 heuristic anchored to the
+// previous completion's reported usage (calib); providers that report no usage fall
+// back to the pure heuristic.
 //
 // `budgetStop` is the ladder's memory: "" until a ceiling engages it, then the reason
-// that did, carried unchanged to the kill. It replaces a plain nudged/not-nudged bool
-// because budgetTrip's ordered switch is re-evaluated every step against DIFFERENT
-// numbers — the nudged turn itself moves them — so recomputing the reason at the kill
-// could name a ceiling that never stopped anything, sending the operator to the wrong
-// knob and splitting one stop across two metric series. The ceiling that first stopped
-// the run is the one that answers "what do I raise", so that is the one both rungs
+// that did, carried unchanged to the kill. budgetTrip's ordered switch run again at
+// the kill would see DIFFERENT numbers — the nudged turn itself moves them — and could
+// name a ceiling that never stopped anything, sending the operator to the wrong knob
+// and splitting one stop across two metric series. The ceiling that first stopped the
+// run is the one that answers "what do I raise", so that is the one both rungs
 // report.
-func (li *LoopInvestigator) enforceBudget(ctx context.Context, req Request, sys string, specs []providers.ToolSpec, calib *tokenCalibration, loopTotals, verifyTotals *providers.UsageTotals, messages *[]providers.Message, budgetStop *string, compactionLogged *bool, toolChoice, result *string, finish func(providers.Investigation)) (done bool) {
+func (li *LoopInvestigator) enforceBudget(ctx context.Context, req Request, sys string, specs []providers.ToolSpec, calib *tokenCalibration, loopTotals, verifyTotals *providers.UsageTotals, messages *[]providers.Message, budgetStop *string, compactionLogged *bool) (asked bool) {
 	// Budget control: when the estimated request size exceeds the configured ceiling,
-	// inject a one-time nudge asking the model to wrap up. If the model did not wind
-	// down and the estimate is still over budget on the next step, hard-kill: deliver
-	// whatever findings exist rather than growing context unbounded.
+	// ask the model to wrap up. The loop bounds what may follow.
 	est := calib.estimate(sys, *messages, specs)
 	// Mid-loop compaction: before the budget guard, elide superseded/old tool outputs
 	// to stay under budget so a long investigation can finish instead of hard-killing.
@@ -1213,44 +1246,33 @@ func (li *LoopInvestigator) enforceBudget(ctx context.Context, req Request, sys 
 	if crossed == "" {
 		return false
 	}
-	// The reason reported on BOTH rungs is the one latched when the ladder engaged —
-	// see this function's doc comment. The first crossing latches it and takes the
-	// nudge; every later rung of the same stop reads it back and hard-kills.
-	nudge := *budgetStop == ""
-	if nudge {
-		*budgetStop = crossed
+	*budgetStop = crossed
+	li.countBudgetTrip(ctx, crossed, budgetStageNudge)
+	li.Log.Info("investigation budget nudge: asking the model to conclude",
+		"title", req.Title, "reason", crossed,
+		"estimate_tokens", est, "spent_tokens", spentTokens(spent),
+		"budget_tokens", li.MaxTokensPerInvestigation,
+		"spent_usd", spent.CostUSD, "budget_usd", li.MaxCostPerInvestigation)
+	*messages = append(*messages, providers.Message{Role: "user", Content: budgetNudge})
+	return true
+}
+
+// countBudgetTrip counts one rung of a spend stop: `reason` says which ceiling an
+// operator has to raise, `stage` whether the run was asked to conclude or died.
+func (li *LoopInvestigator) countBudgetTrip(ctx context.Context, reason, stage string) {
+	if li.Metrics != nil {
+		li.Metrics.InvestigationBudgetTrips.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("reason", reason), attribute.String("stage", stage)))
 	}
-	reason := *budgetStop
-	// One counter, two labels: `reason` says which ceiling an operator has to raise,
-	// `stage` says whether the run still delivered findings (nudge) or died (kill).
-	trip := func(stage string) {
-		if li.Metrics != nil {
-			li.Metrics.InvestigationBudgetTrips.Add(ctx, 1, metric.WithAttributes(
-				attribute.String("reason", reason), attribute.String("stage", stage)))
-		}
-	}
-	if nudge {
-		trip(budgetStageNudge)
-		li.Log.Info("investigation budget nudge: forcing the model to conclude",
-			"title", req.Title, "reason", reason,
-			"estimate_tokens", est, "spent_tokens", spentTokens(spent),
-			"budget_tokens", li.MaxTokensPerInvestigation,
-			"spent_usd", spent.CostUSD, "budget_usd", li.MaxCostPerInvestigation)
-		*messages = append(*messages, providers.Message{Role: "user", Content: budgetNudge})
-		// From here on, force submit_findings on every remaining request: the
-		// model has been told to wrap up, so it must conclude — it may not
-		// ramble in prose or keep calling investigation tools. Normal loop
-		// steps (before the nudge) keep ToolChoice empty so the model stays
-		// free to pick tools or answer.
-		*toolChoice = submitFindingsName
-		return false
-	}
-	// Hard-kill: nudge already fired but a ceiling is still crossed.
-	trip(budgetStageKill)
+}
+
+// stopAtBudget records the hard stop: the findings were asked for twice and never
+// came. reason is the ceiling that engaged the ladder.
+func (li *LoopInvestigator) stopAtBudget(ctx context.Context, req Request, reason string, spent providers.UsageTotals) {
+	li.countBudgetTrip(ctx, reason, budgetStageKill)
 	li.Log.Warn("investigation hard-stopped at token budget",
 		"title", req.Title,
 		"reason", reason,
-		"estimate_tokens", est,
 		"spent_tokens", spentTokens(spent),
 		"budget_tokens", li.MaxTokensPerInvestigation,
 		"spent_usd", spent.CostUSD,
@@ -1258,9 +1280,38 @@ func (li *LoopInvestigator) enforceBudget(ctx context.Context, req Request, sys 
 	if li.Metrics != nil {
 		li.Metrics.InvestigationsDropped.Add(ctx, 1)
 	}
-	*result = "budget_exceeded"
-	finish(budgetKillResult(req, reason))
-	return true
+}
+
+// findingsCall names the investigation's own question on runlore_model_answers_total.
+const findingsCall = "findings"
+
+// replyText is a model's reply as it goes back into the history. It is never empty:
+// the clients skip an empty turn, which would leave two user turns in a row.
+func replyText(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return ask.NoReply
+	}
+	return s
+}
+
+// notRun records a reply that came after the findings were asked for and holds none:
+// every call in it is answered, and none is run. A cut-off reply keeps only its text,
+// since its calls may be half written.
+func notRun(resp providers.CompletionResponse) []providers.Message {
+	if len(resp.ToolCalls) == 0 || resp.Truncated {
+		return []providers.Message{{Role: "assistant", Content: replyText(resp.Text)}}
+	}
+	out := []providers.Message{{Role: "assistant", Content: resp.Text, ToolCalls: resp.ToolCalls, Opaque: resp.Opaque}}
+	for _, tc := range resp.ToolCalls {
+		content := "not run: submit your findings"
+		if tc.Name == submitFindingsName {
+			if _, err := parseFindings(tc.Args); err != nil {
+				content = "error: " + err.Error()
+			}
+		}
+		out = append(out, providers.Message{Role: "tool", ToolCallID: tc.ID, Content: content})
+	}
+	return out
 }
 
 // maxConcurrentToolCalls bounds how many of one assistant turn's tool calls run at
@@ -1347,7 +1398,7 @@ func (li *LoopInvestigator) runTool(ctx context.Context, byName map[string]Tool,
 		defer cancel()
 	}
 	tstart := time.Now()
-	out, err := tool.Call(tctx, tc.Args)
+	out, err := callTool(tctx, tool, tc.Args)
 	// Classify the result BEFORE recording the metric so the per-tool timeout path
 	// gets a distinct result="timeout" label rather than the generic "error". The
 	// detection condition mirrors the non-fatal return below: the per-tool deadline
@@ -1390,6 +1441,18 @@ func (li *LoopInvestigator) runTool(ctx context.Context, byName map[string]Tool,
 		return "error: " + err.Error()
 	}
 	return out
+}
+
+// callTool runs one tool, turning a panic into its error: a bug in one tool must not
+// take the investigation, or the process, down with it.
+func callTool(ctx context.Context, t Tool, args string) (out string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("tool panicked", "tool", t.Name(), "panic", r, "stack", string(debug.Stack()))
+			out, err = "", fmt.Errorf("tool panicked: %v", r)
+		}
+	}()
+	return t.Call(ctx, args)
 }
 
 // reviewActions filters the model's proposed actions through the policy. Disabled

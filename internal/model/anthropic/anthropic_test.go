@@ -591,61 +591,6 @@ func TestUsageCacheFields(t *testing.T) {
 	}
 }
 
-// TestToolChoice asserts CompletionRequest.ToolChoice maps to Anthropic's forced
-// tool_choice — {"type":"tool","name":"<name>"} — and that an empty ToolChoice
-// omits the field entirely (provider default: auto).
-func TestToolChoice(t *testing.T) {
-	events := []string{
-		"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1}}}\n\n",
-		"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":1}}\n\n",
-		"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
-	}
-	cases := []struct {
-		name   string
-		choice string
-	}{
-		{"forced tool", "submit_verdicts"},
-		{"empty omits the field", ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var body []byte
-			srv := sseServer(t, func(r *http.Request) { body, _ = io.ReadAll(r.Body) }, events)
-			defer srv.Close()
-
-			_, err := New(srv.URL, "claude-x", "k", 0, "", "").Complete(context.Background(), providers.CompletionRequest{
-				Messages:   []providers.Message{{Role: "user", Content: "hi"}},
-				Tools:      []providers.ToolSpec{{Name: "submit_verdicts", Description: "d", Schema: `{"type":"object"}`}},
-				ToolChoice: tc.choice,
-			})
-			if err != nil {
-				t.Fatalf("Complete: %v", err)
-			}
-			var got struct {
-				ToolChoice *struct {
-					Type string `json:"type"`
-					Name string `json:"name"`
-				} `json:"tool_choice"`
-			}
-			if err := json.Unmarshal(body, &got); err != nil {
-				t.Fatalf("decode request body: %v", err)
-			}
-			if tc.choice == "" {
-				if got.ToolChoice != nil {
-					t.Fatalf("tool_choice must be omitted when unset, got %+v", got.ToolChoice)
-				}
-				if strings.Contains(string(body), "tool_choice") {
-					t.Fatalf("request body must not carry a tool_choice key when unset: %s", body)
-				}
-				return
-			}
-			if got.ToolChoice == nil || got.ToolChoice.Type != "tool" || got.ToolChoice.Name != tc.choice {
-				t.Fatalf(`tool_choice = %+v, want {"type":"tool","name":%q}`, got.ToolChoice, tc.choice)
-			}
-		})
-	}
-}
-
 // TestEffort asserts a configured effort maps to Anthropic's
 // {"output_config":{"effort":"<level>"}} — and that an empty effort omits the
 // field entirely (today's requests, unchanged).
@@ -871,37 +816,6 @@ func TestThinkingReplay(t *testing.T) {
 	}
 	if tu := strings.Index(string(body), `"tool_use"`); tu < 0 || tIdx > tu {
 		t.Fatalf("thinking block must be prepended before tool_use; body=%s", body)
-	}
-}
-
-// TestThinkingToolChoiceStrip asserts the deterministic conflict rule: when a request
-// has BOTH thinking enabled AND a forced ToolChoice, the client drops the thinking
-// param AND strips the replayed Opaque thinking blocks from history for that request
-// (the API rejects thinking blocks when thinking is off).
-func TestThinkingToolChoiceStrip(t *testing.T) {
-	var body []byte
-	srv := sseServer(t, func(r *http.Request) { body, _ = io.ReadAll(r.Body) }, thinkingClose("tool_use"))
-	defer srv.Close()
-	opaque := `[{"type":"thinking","thinking":"step 1","signature":"sig-XYZ"}]`
-	_, err := New(srv.URL, "claude-x", "k", 0, "", "adaptive").Complete(context.Background(), providers.CompletionRequest{
-		Messages: []providers.Message{
-			{Role: "user", Content: "incident"},
-			{Role: "assistant", Content: "look", ToolCalls: []providers.ToolCall{{ID: "t1", Name: "a", Args: "{}"}}, Opaque: json.RawMessage(opaque)},
-			{Role: "tool", ToolCallID: "t1", Content: "result"},
-		},
-		Tools:      []providers.ToolSpec{{Name: "submit_findings", Description: "d", Schema: `{"type":"object"}`}},
-		ToolChoice: "submit_findings",
-	})
-	if err != nil {
-		t.Fatalf("Complete: %v", err)
-	}
-	// thinking param + replayed blocks dropped for the forced-tool request.
-	if strings.Contains(string(body), `"thinking"`) {
-		t.Fatalf("thinking param + blocks must be stripped under forced tool_choice; body=%s", body)
-	}
-	// forced tool_choice still present.
-	if !strings.Contains(string(body), `"tool_choice"`) || !strings.Contains(string(body), `"submit_findings"`) {
-		t.Fatalf("forced tool_choice should still be sent; body=%s", body)
 	}
 }
 

@@ -233,18 +233,8 @@ type ModelOverride struct {
 	// parent's value (same vocabulary and validation as model.effort).
 	Effort string `yaml:"effort"`
 	// Thinking overrides the parent's thinking mode for the verify pass; empty inherits
-	// the parent's value (same vocabulary and validation as model.thinking). Note the
-	// verify pass always forces a tool_choice, so the Anthropic client drops thinking
-	// for that request anyway — this knob only affects any non-forced verify calls.
-	//
-	// On model.chat it takes effect NOWHERE, not merely usually: Chat.Answer always
-	// sets a ToolChoice (the single forced submit_thread_reply tool is what makes a
-	// reply one call instead of an agent loop), the Anthropic client gates thinking
-	// on an empty ToolChoice, and the gemini and openai clients are never handed a
-	// thinking parameter at all. So model.chat.thinking — or a model.thinking
-	// inherited onto it — is inert on every provider. Validate still rejects an
-	// invalid value: a knob that is silently dropped is bad enough without also
-	// accepting a mode that does not exist.
+	// the parent's value (same vocabulary and validation as model.thinking). Only the
+	// anthropic client sends it. model.chat does not inherit it: see app.BuildChatModel.
 	Thinking string `yaml:"thinking"`
 	// Pricing overrides the parent's token rates for the verify pass (a cheaper
 	// verify model has its own cost); nil inherits model.pricing.

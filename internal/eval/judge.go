@@ -5,9 +5,10 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"strings"
 
+	"github.com/Smana/runlore/internal/ask"
 	"github.com/Smana/runlore/internal/investigate"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/redact"
@@ -109,7 +110,7 @@ func submitGradeSpec() providers.ToolSpec {
 // judge prompt. It is the verify pass's bound, so the judge sees what the review saw.
 const maxJudgeTranscriptBytes = investigate.MaxTranscriptExcerptBytes
 
-// Grade builds a blind grading prompt and parses the JSON verdict. An optional
+// Grade builds a blind grading prompt and parses the verdict. An optional
 // transcript excerpt (first variadic arg) is appended, bounded, so the judge can
 // check evidence groundedness against the tool results the investigation saw.
 func (j ModelJudge) Grade(ctx context.Context, scn Scenario, inv providers.Investigation, transcript ...string) (Verdict, error) {
@@ -126,36 +127,27 @@ INVESTIGATION RESULT
 			untrusted.Wrap("tool_transcript", ex)
 	}
 
-	resp, err := j.Model.Complete(ctx, providers.CompletionRequest{
+	answer, err := ask.Ask(ctx, j.Model, ask.Request{
+		Call:     "judge",
 		System:   judgeSystem,
 		Messages: []providers.Message{{Role: "user", Content: user}},
-		Tools:    []providers.ToolSpec{submitGradeSpec()},
-		// Force the grade through the tool so the verdict arrives as schema-shaped
-		// args instead of free text that needs brace-slicing out of prose.
-		ToolChoice: submitGradeName,
+		Tool:     submitGradeSpec(),
 	})
+	if errors.Is(err, ask.ErrNoAnswer) {
+		return Verdict{}, fmt.Errorf("judge model: %w (last reply %q)", err, answer.Response.Text)
+	}
 	if err != nil {
 		return Verdict{}, fmt.Errorf("judge model: %w", err)
 	}
-	for _, tc := range resp.ToolCalls {
-		if tc.Name != submitGradeName {
-			continue
-		}
-		var v Verdict
-		if err := json.Unmarshal([]byte(tc.Args), &v); err != nil {
-			return Verdict{}, fmt.Errorf("parse submit_grade args %q: %w", tc.Args, err)
-		}
-		if v.Scores == nil {
-			v.Scores = map[string]int{}
-		}
-		return v, nil
+	var v Verdict
+	if err := json.Unmarshal([]byte(answer.Args), &v); err != nil {
+		return Verdict{}, fmt.Errorf("parse submit_grade args %q: %w", answer.Args, err)
 	}
-	// Fallback ONLY when the response carries no submit_grade tool call: weak
-	// OpenAI-compatible judges sometimes ignore a forced tool_choice and reply in
-	// prose, so the legacy first-'{'..last-'}' text parser is kept for them.
-	v, err := parseVerdict(resp.Text)
-	if err != nil {
-		return Verdict{}, fmt.Errorf("parse verdict from %q: %w", resp.Text, err)
+	// A dimension left out would score zero; the run is ungraded instead.
+	for _, d := range Rubric {
+		if _, ok := v.Scores[d.Key]; !ok {
+			return Verdict{}, fmt.Errorf("parse submit_grade args %q: no score for %s", answer.Args, d.Key)
+		}
 	}
 	return v, nil
 }
@@ -178,22 +170,4 @@ func boundedTranscript(transcript []string) string {
 		s = s[len(s)-maxJudgeTranscriptBytes:] // keep the tail (latest results)
 	}
 	return s
-}
-
-// parseVerdict extracts the first JSON object from the model text (models often
-// wrap JSON in prose despite instructions).
-func parseVerdict(s string) (Verdict, error) {
-	start := strings.IndexByte(s, '{')
-	end := strings.LastIndexByte(s, '}')
-	if start < 0 || end <= start {
-		return Verdict{}, fmt.Errorf("no JSON object found")
-	}
-	var v Verdict
-	if err := json.Unmarshal([]byte(s[start:end+1]), &v); err != nil {
-		return Verdict{}, err
-	}
-	if v.Scores == nil {
-		v.Scores = map[string]int{}
-	}
-	return v, nil
 }
