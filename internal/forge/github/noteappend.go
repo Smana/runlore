@@ -22,6 +22,7 @@ import (
 
 	"github.com/Smana/runlore/internal/okf"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 )
 
 // prFilesPerPage asks for every changed path in one page. A RunLore curation PR
@@ -311,6 +312,7 @@ func (c *Client) editEntryOnPR(ctx context.Context, number int, ownOnly bool, me
 	if !okf.HasFrontmatter(raw) {
 		return false, fmt.Errorf("github PR %d: %s on branch %s does not read as a catalog entry; refusing to rewrite it", number, entry, pr.branch)
 	}
+	edit = redact.EmailsEdit(edit)
 	out, changed, err := edit(raw)
 	if err != nil || !changed {
 		return false, err

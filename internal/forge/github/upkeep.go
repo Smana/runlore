@@ -33,6 +33,7 @@ import (
 	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/okf"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 )
 
 const (
@@ -263,7 +264,9 @@ func (u *Upkeep) addToOpen(ctx context.Context, pr upkeepPR, line upkeepLine) er
 	if slices.Contains(upkeepLines(now.Body), line) {
 		return nil
 	}
-	return c.do(ctx, http.MethodPatch, at, map[string]any{"body": strings.TrimRight(now.Body, "\r\n") + "\n" + line.text()}, nil)
+	// The description may hold a human's words: they go back as they are, and only the line is new.
+	body := redact.Verbatim(strings.TrimRight(now.Body, "\r\n") + "\n" + redact.Emails(line.text()))
+	return c.do(ctx, http.MethodPatch, at, map[string]any{"body": body}, nil)
 }
 
 // open starts the branch over from the base and opens the PR.
@@ -381,6 +384,7 @@ func (u *Upkeep) rebuild(ctx context.Context, edited []upkeepLine) {
 			continue
 		}
 		out, ok := f.build(raw, entries)
+		out = redact.EmailsAdded(raw, out)
 		if !ok || string(out) == string(raw) {
 			continue
 		}

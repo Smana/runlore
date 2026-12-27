@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 )
 
 // entryEdit describes one surgical, human-reviewed frontmatter edit to a MERGED
@@ -54,6 +55,7 @@ func (c *Client) openEntryEditPR(ctx context.Context, e entryEdit) (providers.Re
 	if err != nil {
 		return providers.Ref{}, fmt.Errorf("%s: %w", e.path, err)
 	}
+	stamped = redact.EmailsAdded(raw, stamped)
 
 	// 2. base ref SHA.
 	var ref struct {

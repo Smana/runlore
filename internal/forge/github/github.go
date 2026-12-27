@@ -88,7 +88,8 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	}
 	var rdr io.Reader
 	if body != nil {
-		b, err := json.Marshal(body)
+		// Every write of this client passes here, so no text reaches Git with an address.
+		b, err := json.Marshal(redact.EmailsBody(body))
 		if err != nil {
 			return err
 		}
@@ -153,6 +154,8 @@ const kbBranchPrefix = "runlore/kb-"
 // OpenPR drafts the KB entry on a new branch and opens a PR. The entry is the only file it
 // writes: index.md and log.md are generated after merges (okf.BuildIndex, okf.BuildLog).
 func (c *Client) OpenPR(ctx context.Context, e providers.KBEntry) (providers.Ref, error) {
+	// Before anything is derived from it: the slug, the entry's YAML and the markers.
+	e = redact.EmailsIn(e)
 	slug := slugify(e.Title)
 	now := time.Now().Unix()
 	branch := fmt.Sprintf("%s%s-%d", kbBranchPrefix, slug, now)

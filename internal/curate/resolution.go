@@ -11,6 +11,7 @@ import (
 
 	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 )
 
 // ResolutionChecker reports whether the incident behind a curated PR has cleared
@@ -265,7 +266,7 @@ func (c LedgerResolutionChecker) IsResolved(_ context.Context, pr providers.Cura
 			continue
 		}
 		// Legacy fallback (no marker): whitespace-robust title equality on both sides.
-		if title != "" && strings.TrimSpace(e.Title) == title {
+		if title != "" && (strings.TrimSpace(e.Title) == title || strings.TrimSpace(redact.Emails(e.Title)) == title) {
 			return true, nil
 		}
 	}

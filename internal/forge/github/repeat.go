@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 )
 
 // UpsertRepeatComment records r in the PR's single repeat comment. Only comments by a bot
@@ -19,7 +20,8 @@ func (c *Client) UpsertRepeatComment(ctx context.Context, number int, r provider
 	if err != nil {
 		return fmt.Errorf("list comments: %w", err)
 	}
-	id, body := providers.NextRepeatComment(own, r)
+	// Masked before it enters the marker, or one resource would be counted twice.
+	id, body := providers.NextRepeatComment(own, redact.EmailsIn(r))
 	if id == 0 {
 		return c.Comment(ctx, number, body)
 	}

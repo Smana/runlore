@@ -33,6 +33,7 @@ import (
 	"github.com/Smana/runlore/internal/httpx"
 	"github.com/Smana/runlore/internal/okf"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 )
 
 // TokenFunc returns a valid PRIVATE-TOKEN value (a project or group access
@@ -170,7 +171,8 @@ func (c *Client) request(ctx context.Context, method, path string, body any) ([]
 	}
 	var raw []byte
 	if body != nil {
-		raw, err = json.Marshal(body)
+		// Every write of this client passes here, so no text reaches Git with an address.
+		raw, err = json.Marshal(redact.EmailsBody(body))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -250,6 +252,8 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 // The entry is the only file the commit writes: index.md and log.md are generated after merges
 // (okf.BuildIndex, okf.BuildLog).
 func (c *Client) OpenPR(ctx context.Context, e providers.KBEntry) (providers.Ref, error) {
+	// Before anything is derived from it: the slug, the entry's YAML and the markers.
+	e = redact.EmailsIn(e)
 	slug := slugify(e.Title)
 	now := time.Now().Unix()
 	branch := fmt.Sprintf("runlore/kb-%s-%d", slug, now)

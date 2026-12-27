@@ -13,6 +13,7 @@ import (
 	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 )
 
 // gapTitlePrefix titles every knowledge-gap issue; it is also the existence-check
@@ -290,8 +291,9 @@ func reasonSuffix(reason string) string {
 // against already-open issues, so the grouping key and the rendered key are
 // deliberately the same value.
 func recurrencePattern(e outcome.Episode) string {
+	// Masked as the forge masks the title, or the open issue is never found again.
 	if e.Resource != "" {
-		return providers.ResourceIdentityRef(e.Resource)
+		return redact.Emails(providers.ResourceIdentityRef(e.Resource))
 	}
-	return e.Title
+	return redact.Emails(e.Title)
 }

@@ -363,3 +363,19 @@ func TestRecurrenceClosedIssueListingFailureOpensNothing(t *testing.T) {
 		t.Fatalf("want no issue, got %v", gf.openedTitles)
 	}
 }
+
+// The forge hides an address in the issue title, which is what this pass looks its own
+// issues up by.
+func TestRecurrenceFindsItsIssueWhenTheTitleWasMasked(t *testing.T) {
+	gf := &gapForge{recordingForge: &recordingForge{
+		issues: []providers.CuratedIssue{{Title: "knowledge-gap: login refused for [email]"}},
+	}}
+	ep := outcome.Episode{Title: "login refused for jane@example.com"}
+	r := Recurrence{Forge: gf, Ledger: fakeLedger{eps: []outcome.Episode{ep, ep, ep}}, Threshold: 3, Log: discardLog()}
+	if err := r.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(gf.openedTitles) != 0 {
+		t.Fatalf("filed again: %v", gf.openedTitles)
+	}
+}
