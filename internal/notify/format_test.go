@@ -25,7 +25,7 @@ func sampleInvestigation() providers.Investigation {
 			Summary:    "chart 1.15 enabled DB migrations; harbor-db CrashLoopBackOff",
 			Confidence: 0.82, Evidence: []string{"pg_up=0", "migration lock timeout"},
 			ChangeRef:       "flux-system/apps: abc123..def456",
-			SuggestedAction: "flux rollback hr/harbor", Reversible: true,
+			SuggestedAction: "flux rollback hr/harbor",
 		}},
 		Unresolved:     []string{"why the migration lock never released"},
 		RuledOut:       []string{"network partition disproven by pg reachable from api pod"},
@@ -38,7 +38,7 @@ func sampleInvestigation() providers.Investigation {
 
 func TestFormat(t *testing.T) {
 	out := Format(sampleInvestigation())
-	for _, want := range []string{"82%", "chart 1.15", "pg_up=0", "flux rollback hr/harbor", "reversible", "why the migration lock"} {
+	for _, want := range []string{"82%", "chart 1.15", "pg_up=0", "flux rollback hr/harbor", "why the migration lock"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("formatted message missing %q:\n%s", want, out)
 		}

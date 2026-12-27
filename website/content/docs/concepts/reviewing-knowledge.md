@@ -116,7 +116,11 @@ by hand — for bulk corrections, or to import runbooks you already have. The
 OKF format is what the indexer expects — [§2 below](#2-anatomy-of-a-proposed-entry)
 shows an entry field by field, and [Design]({{< relref "design.md" >}}) explains why
 that shape — and `lore validate-kb <catalog-dir>` checks a catalog against the same
-merge gate before you push.
+merge gate before you push. It also warns, without failing, when a list item or paragraph calls
+something reversible and mentions deleting, dropping, wiping, pruning or another loss.
+
+A drafted `## Resolution` line ends with `⚠️ may lose data, check first` when its wording can lose
+data. It has no other label: RunLore no longer states whether a free-text suggestion is reversible.
 
 ---
 
@@ -209,7 +213,7 @@ Affected resource: Pod runlore-test/oom-app
 1. **The memory limit of 100Mi is too low for the workload.** (90%)
 
 ## Resolution                               # suggested, reversible-first
-- Increase the memory limit for the 'hog' container. (reversible=false)
+- Increase the memory limit for the 'hog' container.
 
 ## Unresolved                               # what it honestly couldn't determine
 - (none)

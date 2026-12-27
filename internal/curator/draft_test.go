@@ -24,7 +24,7 @@ func TestDraftKBEntryHasDecisionCardAndSections(t *testing.T) {
 		RootCauses: []providers.Hypothesis{{
 			Summary:         "IAM AccessKeysPerUser:2 quota → Secret missing username",
 			Evidence:        []string{"accesskey/xplane-harbor failed", "CreateContainerConfigError"},
-			SuggestedAction: "delete an old IAM access key", Reversible: false, ChangeRef: "crossplane/xplane-harbor",
+			SuggestedAction: "delete an old IAM access key", ChangeRef: "crossplane/xplane-harbor",
 		}},
 		Unresolved: []string{"which key to delete"},
 	}

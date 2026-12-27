@@ -12,13 +12,14 @@ import (
 // ActionAllow.ProtectedNamespaces.
 var builtinProtectedNamespaces = []string{"flux-system", "kube-system"}
 
-// deriveSafety returns a copy of a with Reversible and BlastRadius set from the
-// canonical op registry (providers.Ops) — the server-authoritative source, never
-// model output — for EXECUTABLE ops. A suggestion (empty op) is advisory only and
-// left untouched; an unknown executable op is marked not-reversible.
+// deriveSafety returns a copy of a with Reversible and BlastRadius set by the server, never
+// by model output. An EXECUTABLE op takes both from the canonical op registry
+// (providers.Ops); an unknown one is marked not-reversible. A suggestion (empty op) is never
+// executed: it counts as reversible, for reversible_only, unless its wording can lose data.
 func deriveSafety(a providers.Action) providers.Action {
 	if a.Op == "" {
-		return a // advisory suggestion; never executed
+		a.Reversible = providers.SuggestionRisk("", a.Description) != providers.RiskDataLoss
+		return a
 	}
 	if meta, ok := providers.Ops[a.Op]; ok {
 		a.Reversible = meta.Reversible

@@ -27,9 +27,12 @@ package kbvalidate
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Smana/runlore/internal/catalog"
+	"github.com/Smana/runlore/internal/providers"
 )
 
 // Severity classifies an Issue. Only SeverityError fails the merge gate.
@@ -199,6 +202,12 @@ func ValidateStructural(e catalog.Entry) []Issue {
 		return out
 	}
 
+	for _, block := range textBlocks(e.Body) {
+		if callsReversible(block) && providers.SuggestionRisk("", block) == providers.RiskDataLoss {
+			addWarn("reversible", fmt.Sprintf("%q is called reversible but may lose data; say what cannot be undone", clip(block)))
+		}
+	}
+
 	// Incident bodies must carry the OKF evidence sections; Playbook/Concept are
 	// intentionally relaxed in v1 (free-form runbooks/concepts).
 	if e.Type == "Incident" {
@@ -218,6 +227,47 @@ func ValidateStructural(e catalog.Entry) []Issue {
 	}
 
 	return out
+}
+
+var (
+	reversibleRe = regexp.MustCompile(`(?i)\breversible\b(\s*[=:]\s*false\b)?`)
+	negatedRe    = regexp.MustCompile(`(?i)\b(not|never|isn't)\s+(\w+\s+)?reversible\b`)
+)
+
+// callsReversible reports whether a block of text states that something is reversible.
+func callsReversible(block string) bool {
+	if negatedRe.MatchString(block) {
+		return false
+	}
+	return slices.ContainsFunc(reversibleRe.FindAllStringSubmatch(block, -1), func(m []string) bool { return m[1] == "" })
+}
+
+// textBlocks splits a markdown body into list items and paragraphs, each on one line.
+func textBlocks(body string) []string {
+	var blocks []string
+	open := false
+	for _, line := range strings.Split(body, "\n") {
+		t := strings.TrimSpace(line)
+		switch {
+		case t == "" || strings.HasPrefix(t, "#"):
+			open = false
+		case !open || listItemRe.MatchString(t):
+			blocks, open = append(blocks, t), true
+		default:
+			blocks[len(blocks)-1] += " " + t
+		}
+	}
+	return blocks
+}
+
+var listItemRe = regexp.MustCompile(`^([-*+]|\d+\.)\s`)
+
+// clip shortens a quoted block to a readable length.
+func clip(s string) string {
+	if r := []rune(s); len(r) > 80 {
+		return string(r[:80]) + "…"
+	}
+	return s
 }
 
 // Sections maps each "## Heading" (lowercased) to its trimmed content. Exported

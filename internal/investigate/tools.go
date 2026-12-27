@@ -88,8 +88,7 @@ func submitFindingsSpec() providers.ToolSpec {
 "change_ref":{"type":"string"},
 "evidence":{"type":"array","minItems":1,"items":{"type":"string"},"description":"REQUIRED, at least one: the specific tool results that support this cause - name the tool and quote the value, error or log line it returned. This is what lets a human check the cause and what the verify pass traces. A cause asserted with no evidence is delivered as a bare paragraph under a confidence badge nothing backs"},
 "category":{"type":"string","enum":["rule_defect","config_defect","change","resource","transient","other"],"description":"kind of cause. rule_defect/config_defect: an alerting/recording rule or other config held in Git is wrong (e.g. a typo making an alert always fire) - verdict must be action_suggested, suggested_action naming the file/rule and the fix"},
-"suggested_action":{"type":"string","description":"what the human should DO about this cause. Required whenever the verdict is action_suggested or action_required, unless a top-level actions entry already covers it - a card whose verdict promises an action and then offers none is worse than one that admits it is inconclusive"},
-"reversible":{"type":"boolean"}},
+"suggested_action":{"type":"string","description":"what the human should DO about this cause. Required whenever the verdict is action_suggested or action_required, unless a top-level actions entry already covers it - a card whose verdict promises an action and then offers none is worse than one that admits it is inconclusive"}},
 "required":["summary","confidence","evidence"]}},
 "unresolved":{"type":"array","items":{"type":"string"},"description":"genuine open questions only a human can answer - put tool or data limitations in data_gaps instead"},
 "verdict":{"type":"string","enum":["no_action","action_suggested","action_required","inconclusive"],"description":"actionability for the on-call: no_action (benign/self-healed/synthetic, nothing to fix; NOT a false positive caused by a rule/config defect in Git), action_suggested (a human should follow the next steps), action_required (live impact needing prompt action), inconclusive (you genuinely could not determine the cause, and data_gaps/unresolved say what blocked you). A recurrence of a fault you DID identify is NOT inconclusive - naming a known cause again is still a conclusion, so restate it with the actionability verdict it deserves. The converse also holds: if you could not name the failing resource or the cause THIS time, the verdict is inconclusive however sure you are of everything around it - do not report a high-confidence action_suggested whose actual finding is that you could not identify what failed"},
@@ -98,7 +97,8 @@ func submitFindingsSpec() providers.ToolSpec {
 "actions":{"type":"array","description":"proposed remediations; prefer reversible, low-blast-radius","items":{"type":"object","properties":{
 "description":{"type":"string"},"op":{"type":"string","enum":` + opEnumJSON() + `,"description":"executable op; omit for suggestion"},
 "change_ref":{"type":"string"},
-"reversible":{"type":"boolean"},"blast_radius":{"type":"integer"},
+"cause":{"type":"integer","description":"0-based root_causes index"},
+"blast_radius":{"type":"integer"},
 "target":{"type":"object","properties":{"kind":{"type":"string"},"name":{"type":"string"},"namespace":{"type":"string"}}}},
 "required":["description"]}}},"required":["root_causes","verdict"]}`,
 	}
@@ -135,7 +135,6 @@ type findings struct {
 		Evidence        []string `json:"evidence"`
 		SuggestedAction string   `json:"suggested_action"`
 		Category        string   `json:"category"`
-		Reversible      bool     `json:"reversible"`
 	} `json:"root_causes"`
 	Unresolved []string `json:"unresolved"`
 	Verdict    string   `json:"verdict"`
@@ -145,8 +144,9 @@ type findings struct {
 		Description string `json:"description"`
 		Op          string `json:"op"`
 		ChangeRef   string `json:"change_ref"`
-		Reversible  bool   `json:"reversible"`
-		BlastRadius int    `json:"blast_radius"`
+		// Raw, so that a cause number of the wrong type cannot lose the findings.
+		Cause       json.RawMessage `json:"cause"`
+		BlastRadius int             `json:"blast_radius"`
 		Target      struct {
 			Kind      string `json:"kind"`
 			Name      string `json:"name"`
@@ -272,7 +272,6 @@ func buildInvestigation(f findings) providers.Investigation {
 			ChangeRef:       rc.ChangeRef,
 			Evidence:        rc.Evidence,
 			SuggestedAction: rc.SuggestedAction,
-			Reversible:      rc.Reversible,
 			Transient:       strings.EqualFold(strings.TrimSpace(rc.Category), "transient"),
 		})
 	}
@@ -286,7 +285,7 @@ func buildInvestigation(f findings) providers.Investigation {
 			ChangeRef:   a.ChangeRef,
 			Target:      providers.Workload{Kind: a.Target.Kind, Name: a.Target.Name, Namespace: a.Target.Namespace},
 			Mutating:    true,
-			Reversible:  a.Reversible,
+			Cause:       causeIndex(a.Cause, len(f.RootCauses)),
 			BlastRadius: a.BlastRadius,
 		})
 	}
@@ -305,6 +304,16 @@ func buildInvestigation(f findings) providers.Investigation {
 		}
 	}
 	return inv
+}
+
+// causeIndex reads the model's cause number. It is nil unless it names one of the n causes.
+func causeIndex(raw json.RawMessage, n int) *int {
+	var v *float64
+	if json.Unmarshal(raw, &v) != nil || v == nil || *v < 0 || *v >= float64(n) || *v != math.Trunc(*v) {
+		return nil
+	}
+	i := int(*v)
+	return &i
 }
 
 // defectCategory reports whether a root-cause category names a fixable defect in a

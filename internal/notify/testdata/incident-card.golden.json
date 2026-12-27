@@ -48,7 +48,7 @@
         },
         {
           "text": {
-            "text": "*🛠 Suggested next steps*  _(read-only — RunLore won't apply these)_\n• flux rollback hr/harbor to 1.14.2  _(reversible)_\n• suspend the harbor HelmRelease  _(reversible)_",
+            "text": "*🛠 Suggested next steps*  _(read-only — RunLore won't apply these)_\n• flux rollback hr/harbor to 1.14.2\n• suspend the harbor HelmRelease  _(reversible)_",
             "type": "mrkdwn"
           },
           "type": "section"
@@ -93,7 +93,7 @@
         },
         {
           "text": {
-            "text": "*Proposed action:* suspend the harbor HelmRelease",
+            "text": "*Proposed action:* suspend the harbor HelmRelease  _(reversible)_",
             "type": "mrkdwn"
           },
           "type": "section"
@@ -789,7 +789,7 @@
         },
         {
           "text": {
-            "text": "*🛠 Suggested next steps*  _(read-only — RunLore won't apply these)_\n• raise the repo-server memory limit to 1Gi  _(reversible)_",
+            "text": "*🛠 Suggested next steps*  _(read-only — RunLore won't apply these)_\n• raise the repo-server memory limit to 1Gi",
             "type": "mrkdwn"
           },
           "type": "section"

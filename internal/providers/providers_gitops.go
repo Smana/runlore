@@ -86,8 +86,11 @@ type Action struct {
 	ChangeRef   string        `json:"change_ref,omitempty"`
 	Mutating    bool          // true for any cluster write
 	Reversible  bool          // a rollback/suspend is reversible; a delete may not be
-	BlastRadius int           // number of workloads affected
-	ApprovalID  string        // runtime: set when registered for approval; drives Slack approve/reject buttons
+	// Cause is the 0-based index in Investigation.RootCauses of the cause this action
+	// fixes, nil when the model did not say.
+	Cause       *int   `json:"cause,omitempty"`
+	BlastRadius int    // number of workloads affected
+	ApprovalID  string // runtime: set when registered for approval; drives Slack approve/reject buttons
 }
 
 // OpSafety is the server-derived safety metadata for an executable action op.

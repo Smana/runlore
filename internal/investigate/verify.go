@@ -189,7 +189,9 @@ func applyVerdicts(li *LoopInvestigator, req Request, inv providers.Investigatio
 	// Capture the pre-verify overall so the recompute below can only lower it.
 	preVerifyOverall := inv.Confidence
 	kept := make([]providers.Hypothesis, 0, len(inv.RootCauses))
+	from := make([]int, 0, len(inv.RootCauses)) // from[k] is the index kept[k] entered with
 	for i, rc := range inv.RootCauses {
+		before := len(kept)
 		v, ok := byIndex[i]
 		// Normalize before comparing. The switch below has no fall-through for an
 		// unrecognized verdict, so "KEEP", "approve" or a stray space used to match
@@ -233,7 +235,11 @@ func applyVerdicts(li *LoopInvestigator, req Request, inv providers.Investigatio
 				"title", req.Title, "verdict", v.Verdict, "summary", rc.Summary)
 			kept = append(kept, rc)
 		}
+		if len(kept) > before {
+			from = append(from, i)
+		}
 	}
+	kept, inv.Actions = sortByScore(kept, from, inv.Actions, len(inv.RootCauses))
 	inv.RootCauses = kept
 	inv.SelfHealed = transientCause(kept) // the top cause may be the one the review dropped
 	inv.Verified = len(kept) > 0
@@ -260,13 +266,47 @@ func applyVerdicts(li *LoopInvestigator, req Request, inv providers.Investigatio
 	}
 	// Never raise the overall above what it was before the review.
 	inv.Confidence = min(preVerifyOverall, maxc)
-	// If every root cause was rejected, drop the proposed actions too — a
-	// remediation motivated by a rejected hypothesis must not survive the review
-	// (the exact failure the verify pass exists to prevent).
-	if len(kept) == 0 {
-		inv.Actions = nil
-	}
 	return inv
+}
+
+// sortByScore orders the surviving causes by confidence and carries the actions with them:
+// kept[k] was cause from[k] of total. An action of a rejected cause is dropped — a
+// remediation motivated by a rejected hypothesis must not survive the review (the exact
+// failure the verify pass exists to prevent) — and so is one that names no cause, once any
+// cause was rejected.
+func sortByScore(kept []providers.Hypothesis, from []int, actions []providers.Action, total int) ([]providers.Hypothesis, []providers.Action) {
+	order := make([]int, len(kept))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(kept[b].Confidence, kept[a].Confidence) })
+	sorted := make([]providers.Hypothesis, len(kept))
+	moved := map[int]int{} // index before the review -> index after it
+	for i, k := range order {
+		sorted[i] = kept[k]
+		moved[from[k]] = i
+	}
+	rejected := len(kept) < total
+	var out []providers.Action
+	for _, a := range actions {
+		cause := a.Cause
+		// A revert with no commit of its own takes its cause's (resolveRevertTargets).
+		// Unnumbered, that cause is the model's first, not whichever leads after the sort.
+		if cause == nil && !rejected && a.Op == "revert_pr" && a.ChangeRef == "" && total > 0 {
+			cause = new(int)
+		}
+		if cause == nil {
+			if !rejected {
+				out = append(out, a)
+			}
+			continue
+		}
+		if i, ok := moved[*cause]; ok {
+			a.Cause = &i
+			out = append(out, a)
+		}
+	}
+	return sorted, out
 }
 
 // buildGrounding constructs a server-validated EvidenceGrounding from the

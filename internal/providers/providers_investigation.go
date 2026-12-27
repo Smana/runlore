@@ -338,7 +338,6 @@ type Hypothesis struct {
 	Evidence        []string
 	Grounding       *EvidenceGrounding `json:"grounding,omitempty"`
 	SuggestedAction string             // reversible-first
-	Reversible      bool
 	// Transient marks a cause of the "transient" category. It only feeds
 	// Investigation.SelfHealed.
 	Transient bool `json:"-"`

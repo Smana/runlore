@@ -119,7 +119,6 @@ func cardGoldenFixtures() []struct {
 					},
 					ChangeRef:       "flux-system/apps: abc123..def456",
 					SuggestedAction: "flux rollback hr/harbor to 1.14.2",
-					Reversible:      true,
 				},
 				{
 					Summary:    "the shared postgres volume filled up",
@@ -265,7 +264,6 @@ func cardGoldenFixtures() []struct {
 				Confidence:      0.85,
 				Evidence:        []string{"container exit code 137 at 14:17"},
 				SuggestedAction: "raise the repo-server memory limit to 1Gi",
-				Reversible:      true,
 			}},
 			CurateError:    `open PR: github GET /repos/o/kb/git/ref/heads/main: status 403: {"message":"Resource not accessible by integration"}`,
 			PrevCuratedURL: "https://github.com/o/kb/pull/271",
