@@ -165,10 +165,11 @@ directly into KB notes, and external tools can query the live catalog over HTTP 
 > memory you own from a dump of LLM output.
 >
 > **The volume is bounded by design.** A known incident produces **no PR at all** (it is served from
-> the catalog — recalled findings are never curated); a duplicate is dropped; an incident that already
-> has an open PR gets a **comment on it** rather than a new one. Only a **novel, verified** finding
-> above `forge.min_confidence` (0.75), carrying evidence *and* a change-ref or a suggested action,
-> ever becomes a PR.
+> the catalog — recalled findings are never curated). A finding whose **cause is already known** opens
+> no second PR, even when another alert reported it: while the draft is open, repeats update **one
+> comment** on it. An incident that healed by itself becomes a PR only if it returns within 30 days.
+> Only a **novel, verified** finding above `forge.min_confidence` (0.75), carrying evidence *and* a
+> change-ref or a suggested action, ever becomes a PR.
 >
 > **And nothing says you review by hand.** Keep an agent in the loop during the diagnosis itself: have
 > it cross-check RunLore's draft against what you found while resolving the incident, and enrich it
