@@ -19,6 +19,9 @@ type Notify struct {
 	Matrix  MatrixNotify  `yaml:"matrix"`
 	Thread  ThreadNotify  `yaml:"thread"`  // shared Slack/Matrix thread-capture bounds — see ThreadNotify
 	Silence SilenceNotify `yaml:"silence"` // shared Slack/Matrix silence windows — see SilenceNotify
+	// RetryFor is how long a delivery that failed in a way that may pass is tried again.
+	// Unset means 1h; an explicit 0 means one attempt.
+	RetryFor *Duration `yaml:"retry_for"`
 	// Extra catches notify.<name> blocks for registered (non-built-in)
 	// notifiers. CONSTRAINT: a drop-in notifier must never be registered
 	// under the name of any named field above — today "slack", "matrix",

@@ -5,13 +5,18 @@ package templated
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"text/template"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/Smana/runlore/internal/notify"
 	"github.com/Smana/runlore/internal/providers"
 )
 
@@ -226,5 +231,34 @@ func TestDeliverRendersTheResourceScope(t *testing.T) {
 		if gotBody != tc.want {
 			t.Errorf("%s: body = %q, want %q", name, gotBody, tc.want)
 		}
+	}
+}
+
+func TestOnlyTheFailingInstanceIsRetried(t *testing.T) {
+	var healthy, failing atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ok" {
+			healthy.Add(1)
+			return
+		}
+		if failing.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+		}
+	}))
+	defer srv.Close()
+	tmpl := template.Must(template.New("t").Parse("{{.Title}}"))
+	n := &Notifier{client: srv.Client(), instances: []instance{
+		{name: "a", url: srv.URL + "/ok", tmpl: tmpl},
+		{name: "b", url: srv.URL + "/flaky", tmpl: tmpl},
+	}}
+	m := notify.NewMulti(slog.New(slog.NewTextHandler(io.Discard, nil)), n)
+	m.RetryFor(time.Hour, nil)
+	err := m.Deliver(context.Background(), providers.Investigation{Title: "PodDown"})
+	if err == nil || !strings.Contains(err.Error(), `templated "b"`) {
+		t.Fatalf("err = %v", err)
+	}
+	m.Drain(context.Background()) // the one last attempt, without waiting
+	if healthy.Load() != 1 || failing.Load() != 2 {
+		t.Fatalf("healthy=%d failing=%d, want 1 and 2", healthy.Load(), failing.Load())
 	}
 }

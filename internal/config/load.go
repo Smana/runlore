@@ -93,6 +93,11 @@ func ApplyDefaults(c *Config) {
 		d := Duration(4320 * time.Hour)
 		c.Outcome.ForgetAfter = &d
 	}
+	// Delivery retry default: an explicit `retry_for: 0` (non-nil) means one attempt.
+	if c.Notify.RetryFor == nil {
+		d := Duration(time.Hour)
+		c.Notify.RetryFor = &d
+	}
 	// Incident debounce default: same 60s hold, for the same reason — let a transient,
 	// self-resolving alert clear before burning a paid investigation on it. It also
 	// keeps that alert's `resolved` webhook out of the outcome ledger, where it would

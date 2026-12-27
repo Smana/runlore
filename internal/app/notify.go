@@ -26,9 +26,17 @@ import (
 // generic webhook) self-register; each Build reads its own config.
 //
 // threads (nil to disable) is handed to notifiers that can capture a thread
-// root, so a later reply there can be attributed to this investigation.
-func BuildNotifier(cfg *config.Config, threads notify.ThreadSink, log *slog.Logger) (*notify.Multi, error) {
-	return notify.BuildEnabled(notify.Deps{Cfg: cfg, Log: log, Threads: threads})
+// root, so a later reply there can be attributed to this investigation. metrics
+// (may be nil) counts the deliveries abandoned after notify.retry_for.
+func BuildNotifier(cfg *config.Config, threads notify.ThreadSink, metrics *telemetry.Metrics, log *slog.Logger) (*notify.Multi, error) {
+	m, err := notify.BuildEnabled(notify.Deps{Cfg: cfg, Log: log, Threads: threads})
+	if err != nil {
+		return nil, err
+	}
+	if d := cfg.Notify.RetryFor; d != nil {
+		m.RetryFor(d.Std(), metrics)
+	}
+	return m, nil
 }
 
 // BuildThreadRegistry assembles the thread-context registry backing

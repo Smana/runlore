@@ -103,11 +103,11 @@ func (m *Matrix) send(ctx context.Context, room string, content map[string]any) 
 	req.Header.Set("Authorization", "Bearer "+m.token)
 	resp, err := m.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("matrix send: %w", err)
+		return "", providers.Transient(fmt.Errorf("matrix send: %w", err), 0)
 	}
 	defer func() { httpx.Drain(resp.Body); _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
-		return "", fmt.Errorf("matrix status %d", resp.StatusCode)
+		return "", TransientStatus(fmt.Errorf("matrix status %d", resp.StatusCode), resp)
 	}
 
 	var sent struct {

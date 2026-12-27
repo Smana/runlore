@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/Smana/runlore/internal/provenance"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/slackcard"
+	"github.com/Smana/runlore/internal/telemetry"
 	"github.com/Smana/runlore/internal/thread"
 )
 
@@ -165,11 +167,11 @@ func (s *Slack) post(ctx context.Context, msg map[string]any) error {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := s.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("slack post: %w", httpx.SanitizeURLError(err))
+		return providers.Transient(fmt.Errorf("slack post: %w", httpx.SanitizeURLError(err)), 0)
 	}
 	defer func() { httpx.Drain(resp.Body); _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("slack status %d", resp.StatusCode)
+		return TransientStatus(fmt.Errorf("slack status %d", resp.StatusCode), resp)
 	}
 	return nil
 }
@@ -231,7 +233,8 @@ func (s *SlackBot) Deliver(ctx context.Context, inv providers.Investigation) err
 	}
 	msg := map[string]any{"text": "Full analysis: " + escapeMrkdwn(truncate(inv.Title, 120)), "blocks": detail, "thread_ts": ts}
 	if _, err := s.post(ctx, msg); err != nil {
-		return fmt.Errorf("slack detail thread (summary delivered): %w", err)
+		// %v drops the transient mark on purpose: sending again would post the summary twice.
+		return fmt.Errorf("slack detail thread (%w): %v", errSummaryDelivered, err) //nolint:errorlint // wrapping err would keep that mark
 	}
 	return nil
 }
@@ -300,11 +303,11 @@ func (s *SlackBot) post(ctx context.Context, msg map[string]any) (string, error)
 	req.Header.Set("Authorization", "Bearer "+s.token)
 	resp, err := s.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("slack post: %w", err)
+		return "", providers.Transient(fmt.Errorf("slack post: %w", err), 0)
 	}
 	defer func() { httpx.Drain(resp.Body); _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
-		return "", fmt.Errorf("slack status %d", resp.StatusCode)
+		return "", TransientStatus(fmt.Errorf("slack status %d", resp.StatusCode), resp)
 	}
 	var result struct {
 		OK    bool   `json:"ok"`
@@ -322,7 +325,12 @@ func (s *SlackBot) post(ctx context.Context, msg map[string]any) (string, error)
 		return "", fmt.Errorf("slack decode response: %w", err)
 	}
 	if !result.OK {
-		return "", fmt.Errorf("slack chat.postMessage: %s", result.Error)
+		err := fmt.Errorf("slack chat.postMessage: %s", result.Error)
+		switch result.Error {
+		case "ratelimited", "internal_error", "service_unavailable", "fatal_error":
+			return "", providers.Transient(err, retryAfter(resp))
+		}
+		return "", err
 	}
 	return result.TS, nil
 }
@@ -1312,15 +1320,27 @@ func truncateWords(s string, n int) string {
 }
 
 // Multi delivers to several notifiers, best-effort: a failing notifier is logged,
-// not propagated, so one bad sink doesn't block the others.
+// not propagated, so one bad sink doesn't block the others. A finding that could not be
+// delivered is tried again in the background once RetryFor is called.
 type Multi struct {
 	notifiers []providers.Notifier
 	log       *slog.Logger
+
+	retryFor time.Duration
+	metrics  *telemetry.Metrics
+	now      func() time.Time
+	after    func(time.Duration) <-chan time.Time
+
+	mu       sync.Mutex
+	waiting  []*delivery // oldest first
+	drainCtx context.Context
+	draining chan struct{} // closed by Drain, after drainCtx is set
+	wg       sync.WaitGroup
 }
 
 // NewMulti builds a fan-out notifier.
 func NewMulti(log *slog.Logger, notifiers ...providers.Notifier) *Multi {
-	return &Multi{notifiers: notifiers, log: log}
+	return &Multi{notifiers: notifiers, log: log, now: time.Now, after: time.After, draining: make(chan struct{})}
 }
 
 // Add appends notifiers to the fan-out. Call it before the first Deliver: it is not safe
@@ -1335,16 +1355,32 @@ var (
 
 // Deliver fans out to every notifier (best-effort: one bad sink never blocks the
 // others), logs each failure, and returns the joined errors so the caller can tell
-// delivery was incomplete. Returns nil when all sinks succeed.
+// delivery was incomplete. Returns nil when all sinks succeed. The error is that of the
+// first attempt: a sink whose failure may pass is tried again on its own (see RetryFor).
 func (m *Multi) Deliver(ctx context.Context, inv providers.Investigation) error {
 	var errs []error
-	for _, n := range m.notifiers {
-		if err := n.Deliver(ctx, inv); err != nil {
+	for _, n := range m.destinations() {
+		send := func(ctx context.Context) error { return n.Deliver(ctx, inv) }
+		if err := send(ctx); err != nil {
 			m.log.Error("delivery failed", "err", err)
 			errs = append(errs, err)
+			m.failed(n, inv.Title, send, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// destinations is the notifiers with each FanOut replaced by what it sends to.
+func (m *Multi) destinations() []providers.Notifier {
+	out := make([]providers.Notifier, 0, len(m.notifiers))
+	for _, n := range m.notifiers {
+		if f, ok := n.(FanOut); ok {
+			out = append(out, f.Destinations()...)
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
 // DeliverProgress fans an interim progress ping out to every wrapped notifier

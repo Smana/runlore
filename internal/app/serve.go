@@ -81,6 +81,10 @@ func RunServe(version string, args []string) error {
 	// to finish before forcing it. Keep it under the pod's terminationGracePeriodSeconds
 	// (the chart sets 40s) so the process exits cleanly before SIGKILL.
 	const drainGracePeriod = 25 * time.Second
+	// deliveryDrainPeriod is added to it for the last attempt of waiting deliveries: an
+	// investigation that used up the grace period must not cost them that attempt. The
+	// two together stay under terminationGracePeriodSeconds.
+	const deliveryDrainPeriod = 5 * time.Second
 	// workCtx drives the leader-only work (leader election, the investigation queue,
 	// failure watch, coalescer) and is intentionally SEPARATE from the SIGTERM signal
 	// (ctx): on shutdown the leader keeps workCtx alive, drains the in-flight
@@ -674,6 +678,10 @@ func RunServe(version string, args []string) error {
 		threadResponder.Announcer.Drain(dctx)
 		queue.Drain(dctx)
 		cancelDrain()
+		// After the queue: the last investigation may have just failed to deliver.
+		nctx, cancelDelivery := context.WithTimeout(context.Background(), deliveryDrainPeriod)
+		notifier.Drain(nctx)
+		cancelDelivery()
 		stopWork() // release the leader lease + stop the queue/watch/coalescer
 	}()
 	log.Info("runlore serving", "addr", *addr, "leader_election", useLE)
