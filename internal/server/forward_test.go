@@ -155,8 +155,8 @@ func TestForwardActionRoutesProxied(t *testing.T) {
 
 // TestForwardLoopHeaderRejected: forwarding is strictly single-hop. A request
 // that already carries the forwarded marker but lands on a non-leader (stale
-// holder view mid-failover) is answered 421 — never forwarded again, so two
-// followers can never bounce a request between each other.
+// holder view mid-failover) is never forwarded again, so two followers can never
+// bounce a request between each other. 503, because Alertmanager retries only 5xx.
 func TestForwardLoopHeaderRejected(t *testing.T) {
 	leader := newFakeLeader(t)
 	srv := newForwardServer(t, follower(leader.addr), &spyEnqueuer{})
@@ -166,8 +166,8 @@ func TestForwardLoopHeaderRejected(t *testing.T) {
 	rr := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rr, req)
 
-	if rr.Code != http.StatusMisdirectedRequest {
-		t.Fatalf("already-forwarded request on non-leader = %d, want 421", rr.Code)
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("already-forwarded request on non-leader = %d, want 503", rr.Code)
 	}
 	if n := len(leader.requests()); n != 0 {
 		t.Errorf("leader was contacted %d time(s) for a loop-marked request, want 0", n)

@@ -180,6 +180,12 @@ The chart's RBAC is scoped tightly (`deploy/helm/runlore/templates/rbac.yaml`):
   counter. Behind a shared NAT this can delay a legitimate caller for at most one block window during
   a live attack. Tokens should be ≥128-bit random values (e.g. `openssl rand -hex 16`); the backoff
   is a brake on weak tokens, not a substitute for a strong one.
+- **Behind a follower, the client still counts, not the follower.** A follower that proxies a request
+  to the leader names the client's address and signs it with a key derived from all of the webhook
+  token, the approval token and the Slack signing secret. Without a valid signature (a forged header,
+  an older replica during an upgrade, or none of the three set) the direct address counts. Someone who
+  holds all the configured secrets among the three can sign any address, and so block that address.
+  With only a webhook token, that is every holder of the webhook token.
 
 ## Tamper-evident audit log
 

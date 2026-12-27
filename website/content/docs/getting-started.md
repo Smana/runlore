@@ -581,6 +581,7 @@ route:
 With 2+ replicas, every warm replica is `Ready` — the Service may route a webhook to any of them,
 and a non-leader replica transparently proxies it to the elected **leader** (single hop, looked up
 via the leader-election `Lease`), so only the leader's queue ever investigates.
+A delivery that lands during a leader change gets `503` with `Retry-After`, and is retried.
 
 ### Harden for production
 

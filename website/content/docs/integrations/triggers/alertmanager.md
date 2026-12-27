@@ -102,6 +102,9 @@ curl -s -o /dev/null -w 'webhook HTTP %{http_code}\n' \
   `serve` path fails closed rather than start with an anonymous, LLM-billing webhook open.
 - With 2+ replicas, every warm replica is `Ready` and may receive the webhook; a non-leader replica
   transparently proxies it to the elected leader, so only the leader's queue investigates.
+  During a leader change a delivery can get `503` with `Retry-After`; Alertmanager retries it.
+  Wrong tokens count against the client that sent them, not against the replica that proxied them
+  (see [Security model]({{< relref "/docs/security/security-model.md" >}})).
 
 ## Reference
 
