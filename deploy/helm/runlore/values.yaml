@@ -339,6 +339,7 @@ config:
   #     (the command warns loudly at startup when the ledger it sees is absent/empty).
   #   forget_after: 4320h   # a trigger not seen for six months is forgotten. 0 keeps everything.
   # notify:
+  #   retry_for: 1h                   # keep retrying a failed delivery this long (default 1h; 0 = one attempt)
   #   slack:
   #     # Option A — incoming webhook (simplest):
   #     webhook_url_env: SLACK_WEBHOOK_URL

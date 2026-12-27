@@ -607,6 +607,27 @@ nothing.
 `feedback_reactions`, `thread_capture`), plus inline blocks for any registered notifier (e.g.
 `webhook` with `url_env`).
 
+**Delivery retries: `retry_for` (default `1h`, `0` for one attempt).** The first attempt is made at
+once. It is tried again when the failure may pass: a network error, a `429`, a `5xx`, or Slack's
+`ratelimited`, `internal_error`, `service_unavailable` or `fatal_error`.
+
+- The waits are 5 s, 30 s, 2 min, then every 5 min, until `retry_for` is over. A longer
+  `Retry-After` is respected, up to 10 minutes.
+- Each destination is retried alone, so a working one does not get the message twice. A message may
+  still appear twice if a server accepted it but its answer was lost.
+- With a Slack bot token, only the summary is retried. A thread reply that fails is not sent again.
+- At most 100 messages wait. Beyond that the oldest is abandoned.
+- Waiting messages live in memory. At shutdown each gets one last attempt, within 5 seconds.
+- Findings are retried. Progress pings, knowledge-base announcements and other one-line notices are
+  not.
+
+`runlore_deliveries_abandoned_total` counts what never arrived.
+
+```yaml
+notify:
+  retry_for: 1h
+```
+
 Every notifier now leads with the model's **verdict** (`no_action` / `action_suggested` /
 `action_required` / `inconclusive`) and carries the trigger-time alert metadata (severity, environment,
 cluster, tenant, alert name, `startsAt`), recurrence facts (occurrence count, previous KB link), the

@@ -81,11 +81,38 @@ func (n *Notifier) Deliver(ctx context.Context, inv providers.Investigation) err
 	p := notify.NewPayload(inv)
 	var errs []error
 	for _, in := range n.instances {
-		if err := n.deliverOne(ctx, in, p); err != nil {
-			errs = append(errs, fmt.Errorf("templated %q: %w", in.name, err))
+		if err := n.deliverNamed(ctx, in, p); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Destinations implements notify.FanOut: each instance is delivered and retried alone.
+func (n *Notifier) Destinations() []providers.Notifier {
+	out := make([]providers.Notifier, len(n.instances))
+	for i, in := range n.instances {
+		out[i] = destination{n: n, in: in}
+	}
+	return out
+}
+
+// destination is one instance seen as a notifier of its own.
+type destination struct {
+	n  *Notifier
+	in instance
+}
+
+// Deliver implements providers.Notifier.
+func (d destination) Deliver(ctx context.Context, inv providers.Investigation) error {
+	return d.n.deliverNamed(ctx, d.in, notify.NewPayload(inv))
+}
+
+func (n *Notifier) deliverNamed(ctx context.Context, in instance, p notify.Payload) error {
+	if err := n.deliverOne(ctx, in, p); err != nil {
+		return fmt.Errorf("templated %q: %w", in.name, err)
+	}
+	return nil
 }
 
 func (n *Notifier) deliverOne(ctx context.Context, in instance, p notify.Payload) error {
@@ -111,11 +138,11 @@ func (n *Notifier) deliverOne(ctx context.Context, in instance, p notify.Payload
 	}
 	resp, err := n.client.Do(req)
 	if err != nil {
-		return httpx.SanitizeURLError(err)
+		return providers.Transient(httpx.SanitizeURLError(err), 0)
 	}
 	defer func() { httpx.Drain(resp.Body); _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+		return notify.TransientStatus(fmt.Errorf("HTTP %d %s", resp.StatusCode, http.StatusText(resp.StatusCode)), resp)
 	}
 	return nil
 }

@@ -708,7 +708,7 @@ func BuildInvestigator(ctx context.Context, cfg *config.Config, deps *Deps, appr
 	}
 	model, tools, recall, cat := deps.Model, deps.Tools, deps.Recall, deps.Catalog
 	log.Info("using LLM investigator", "provider", ModelProvider(cfg), "model", cfg.Model.Model, "tools", len(tools))
-	notifier, err := BuildNotifier(cfg, threads, log)
+	notifier, err := BuildNotifier(cfg, threads, metrics, log)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -1074,7 +1074,11 @@ func onInvestigationComplete(ctx context.Context, found providers.Investigation,
 	log.Info("findings",
 		"confidence", found.Confidence, "root_causes", len(found.RootCauses), "unresolved", len(found.Unresolved))
 	if err := notifier.Deliver(context.Background(), found); err != nil {
-		log.Error("deliver findings", "err", err)
+		if notifier.WillRetry(err) {
+			log.Error("deliver findings failed, will be retried", "err", err)
+		} else {
+			log.Error("deliver findings", "err", err)
+		}
 	} else {
 		log.Info("delivered findings",
 			"confidence", found.Confidence, "root_causes", len(found.RootCauses), "curated_url", found.CuratedURL)

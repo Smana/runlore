@@ -141,7 +141,7 @@ func queueLine(cfg *config.Config, dryRun bool, log *slog.Logger) providers.Line
 	if !cfg.Curate.QueueIssue.Slack || dryRun {
 		return nil
 	}
-	m, err := BuildNotifier(cfg, nil, log)
+	m, err := BuildNotifier(cfg, nil, nil, log)
 	if err != nil {
 		log.Warn("curate: queue_issue.slack is set but the notifiers did not build; no Slack line", "err", err)
 		return nil

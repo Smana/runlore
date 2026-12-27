@@ -518,3 +518,17 @@ func ParseCardMarker(body string) (verdict string, confidence float64, ok bool) 
 	}
 	return v, f, true
 }
+
+// Missed is a group of alerts RunLore gave up on.
+type Missed struct {
+	Alerts []MissedAlert // at most five
+	More   int           // how many others
+}
+
+// MissedAlert is one of them. Title and Resource are untrusted alert text.
+type MissedAlert struct{ Title, Resource, Reason string }
+
+// MissedNotifier is the optional capability of saying that alerts were not investigated.
+type MissedNotifier interface {
+	DeliverMissed(ctx context.Context, m Missed) error
+}

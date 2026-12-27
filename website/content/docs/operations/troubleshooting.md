@@ -215,12 +215,21 @@ Instant recall requires `catalog.instant_recall.enabled: true` **and** a confide
 
 ## Findings were investigated but never delivered to chat
 
-> [!WARNING]
-> **Delivery has no metric — logs only**
->
-> There is currently **no** `runlore_*` counter for notifier delivery. A failed send logs
-> `msg="delivery failed" err=…` (the Slack/Matrix/webhook fan-out is best-effort and joins errors).
-> Successful sends are **not** logged. Grep `msg="delivery failed"` and `msg="deliver findings"`.
+A failed send logs `msg="delivery failed" err=…` for the destination that failed. The others are
+not affected.
+
+| Log line | Meaning |
+|---|---|
+| `msg="deliver findings failed, will be retried"` | the failure may pass. RunLore keeps trying for [`notify.retry_for`]({{< relref "/docs/configuration/configuration.md#notify--where-findings-go" >}}) (default `1h`) |
+| `msg="delivery succeeded after retrying"` with `tries=` | the message arrived late |
+| `msg="deliver findings"` | the failure cannot be retried, or `retry_for` is `0` |
+| `msg="delivery abandoned"` with `reason=`, `title=` | the message will never arrive |
+
+`runlore_deliveries_abandoned_total` counts the abandoned messages. The `reason` is `cannot be
+retried`, `out of time`, `too many deliveries waiting` (more than 100) or `shutting down`. Waiting
+messages live in memory: a pod that is killed loses them without a log line.
+
+Successful first attempts are logged once, as `msg="delivered findings"`.
 
 Common causes: wrong `notify.slack.channel` / bot-token scope, an invalid Matrix `room_id` /
 `access_token`, or a generic-webhook endpoint returning non-2xx. At startup, `msg="delivery notifiers"`

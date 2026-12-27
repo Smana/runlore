@@ -24,6 +24,7 @@ type Metrics struct {
 	InvestigationsStarted   metric.Int64Counter
 	InvestigationsThrottled metric.Int64Counter
 	InvestigationsDropped   metric.Int64Counter
+	DeliveriesAbandoned     metric.Int64Counter // messages that never reached a destination (label-free)
 	// InvestigationBudgetTrips counts spend ceilings crossed DURING an investigation
 	// (label: reason, stage). InvestigationsDropped already counts the kills, but a
 	// bare drop cannot say which ceiling to raise, and it cannot see the rung below —
@@ -164,6 +165,7 @@ func NewMetrics() *Metrics {
 		InvestigationsStarted:       ctr("investigations_started_total", "investigations actually begun"),
 		InvestigationsThrottled:     ctr("investigations_throttled_total", "requests held back because the hourly cap had no free slot"),
 		InvestigationsDropped:       ctr("investigations_dropped_total", "investigations given up (model failed, refused, no free slot) or cut short by a spend ceiling"),
+		DeliveriesAbandoned:         ctr("deliveries_abandoned_total", "findings and notices that never reached a destination: a failure that cannot be retried, notify.retry_for exhausted, more than 100 waiting, or shutdown"),
 		InvestigationBudgetTrips:    ctr("investigation_budget_trips_total", "spend ceilings crossed during an investigation (label: reason=tokens_request|tokens_total|cost, stage=nudge|kill)"),
 		InvestigationsCancelled:     ctr("investigations_cancelled_total", "queued (not yet started) investigations cancelled: the incident resolved before its investigation began (triggers.incidents.cancel_queued_on_resolve)"),
 		GitOpsFailuresDebounced:     ctr("gitops_failures_debounced_total", "GitOps failures dropped as transient: cleared within the debounce window before investigating"),

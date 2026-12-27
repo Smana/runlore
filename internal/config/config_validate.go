@@ -498,6 +498,9 @@ func (c *Config) Validate() error {
 	// field's own Effective* method already resolves 0 to its documented
 	// default (see ThreadNotify), so only a negative value is ever a
 	// misconfiguration here.
+	if d := c.Notify.RetryFor; d != nil && *d < 0 {
+		return fmt.Errorf("notify.retry_for must be >= 0 (0 = one attempt), got %s", d.Std())
+	}
 	if c.Notify.Thread.MaxNotesPerThread < 0 {
 		return fmt.Errorf("notify.thread.max_notes_per_thread must be >= 0 (0 = use the default %d), got %d",
 			thread.DefaultMaxNotesPerThread, c.Notify.Thread.MaxNotesPerThread)

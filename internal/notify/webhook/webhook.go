@@ -70,11 +70,11 @@ func (n *Notifier) post(ctx context.Context, v any) error {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := n.client.Do(req)
 	if err != nil {
-		return httpx.SanitizeURLError(err)
+		return providers.Transient(httpx.SanitizeURLError(err), 0)
 	}
 	defer func() { httpx.Drain(resp.Body); _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
-		return &deliverError{status: resp.StatusCode}
+		return notify.TransientStatus(&deliverError{status: resp.StatusCode}, resp)
 	}
 	return nil
 }

@@ -105,6 +105,7 @@ distributions — keep the SDK defaults and are read as heatmaps, not percentile
 | `runlore_investigation_grounding_ratio` | histogram | `recalled` | fraction of cited evidence bullets traced to tool output during the adversarial verify pass (`0`–`1`, buckets `0, 0.25, 0.5, 0.75, 0.9, 1.0`); omitted when verify did not run or had no tool transcript |
 | `runlore_investigations_throttled_total` | counter | — | requests held back because the hourly cap had no free slot, each counted once |
 | `runlore_investigations_dropped_total` | counter | — | requests given up (model failed, refused, no free slot) and runs stopped by a spend ceiling |
+| `runlore_deliveries_abandoned_total` | counter | — | **message LOSS**: a finding or notice that never reached a destination. The failure could not be retried, `notify.retry_for` ran out, more than 100 messages were waiting, or RunLore was shutting down. One per destination. See [troubleshooting]({{< relref "troubleshooting.md#findings-were-investigated-but-never-delivered-to-chat" >}}) |
 | `runlore_investigations_cancelled_total` | counter | — | queued (not yet started) investigations cancelled because the incident resolved first (`triggers.incidents.cancel_queued_on_resolve`) |
 | `runlore_gitops_failures_debounced_total` | counter | — | GitOps failures dropped as transient: the failure cleared within the debounce window before an investigation started |
 | `runlore_coalesce_batch_size` | histogram | — | incidents per flushed batch (heatmap; SDK default buckets) |
