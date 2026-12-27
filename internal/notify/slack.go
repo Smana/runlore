@@ -918,7 +918,7 @@ func summaryBlocks(inv providers.Investigation) []map[string]any {
 			continue
 		}
 		blocks = append(blocks,
-			map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": "*Proposed action:* " + escapeMrkdwn(a.Description)}},
+			map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": "*Proposed action:* " + escapeMrkdwn(a.Description) + riskSuffix(a.Op, a.Description)}},
 			map[string]any{"type": "actions", "elements": []map[string]any{
 				{"type": "button", "style": "primary", "action_id": approveActionID, "value": a.ApprovalID,
 					"text": map[string]any{"type": "plain_text", "text": "Approve"}},
@@ -1228,14 +1228,23 @@ func entryLink(inv providers.Investigation) string {
 	return fmt.Sprintf("📚 `%s`", escapeMrkdwn(path))
 }
 
+// riskSuffix is providers.Risk's label set in italics, "" when there is none.
+func riskSuffix(op, text string) string {
+	label := strings.TrimSpace(providers.SuggestionRisk(op, text).Label())
+	if label == "" {
+		return ""
+	}
+	return "  _" + label + "_"
+}
+
 // nextSteps collects the actionable remediations (root-cause suggestions + policy
-// actions), de-duplicated and reversibility-flagged, preserving order. The
+// actions), de-duplicated and risk-labelled, preserving order. The
 // untrusted descriptions are mrkdwn-escaped before the formatter's own italics
 // suffix is appended, so only the payload is neutralised.
 func nextSteps(inv providers.Investigation) []string {
 	var steps []string
 	seen := map[string]bool{}
-	add := func(desc string, reversible bool) {
+	add := func(op, desc string) {
 		// Trimmed, so this agrees with providers.Investigation.ActionWithoutRemedy,
 		// which trims too. Gating on desc == "" instead let a whitespace-only
 		// suggested_action produce a step, suppressing the no-remedy notice while
@@ -1245,17 +1254,15 @@ func nextSteps(inv providers.Investigation) []string {
 			return
 		}
 		seen[desc] = true
-		desc = escapeMrkdwn(desc)
-		if reversible {
-			desc += "  _(reversible)_"
-		}
+		label := riskSuffix(op, desc)
+		desc = escapeMrkdwn(desc) + label
 		steps = append(steps, desc)
 	}
 	for _, rc := range inv.RootCauses {
-		add(rc.SuggestedAction, rc.Reversible)
+		add("", rc.SuggestedAction)
 	}
 	for _, a := range inv.Actions {
-		add(a.Description, a.Reversible)
+		add(a.Op, a.Description)
 	}
 	return steps
 }

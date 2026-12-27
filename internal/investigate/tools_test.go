@@ -24,7 +24,7 @@ func TestParseFindings(t *testing.T) {
 		t.Fatalf("unexpected investigation: %+v", inv)
 	}
 	rc := inv.RootCauses[0]
-	if rc.Confidence != 0.82 || rc.SuggestedAction != "flux rollback hr/harbor" || !rc.Reversible || len(rc.Evidence) != 2 {
+	if rc.Confidence != 0.82 || rc.SuggestedAction != "flux rollback hr/harbor" || len(rc.Evidence) != 2 {
 		t.Fatalf("unexpected root cause: %+v", rc)
 	}
 }

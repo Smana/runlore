@@ -25,7 +25,6 @@ func TestDraftKBEntryProvenanceLinks(t *testing.T) {
 			},
 			Evidence:        []string{"migration lock timeout"},
 			SuggestedAction: "roll back chart to 1.14.2",
-			Reversible:      true,
 		}},
 	}
 

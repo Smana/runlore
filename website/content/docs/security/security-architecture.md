@@ -60,11 +60,12 @@ There is no `delete`, no `apply`, no `exec`, and no cluster-mutating MCP tool. A
 
 ### Server-derived safety metadata
 
-The model's `submit_findings` schema *does* let it claim `reversible: true` or a small
-`blast_radius` — and the gate throws those claims away. `deriveSafety`
-(`internal/action/safety.go`) overwrites reversibility and blast radius from the registry for every
-executable action; an unknown op is marked not-reversible. Model-authored safety fields never reach
-an authorization decision.
+The model is not asked whether an action is reversible, and a claim it sends anyway is ignored. Its
+`submit_findings` schema *does* let it claim a small `blast_radius`, and the gate throws that claim
+away. `deriveSafety` (`internal/action/safety.go`) sets reversibility and blast radius from the
+registry for every executable action; an unknown op is marked not-reversible. A suggestion with no
+op is never executed: `reversible_only` withholds it only when its wording can lose data.
+Model-authored safety fields never reach an authorization decision.
 
 ### The autonomy ladder fails closed
 

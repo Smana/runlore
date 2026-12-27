@@ -457,6 +457,8 @@ A ledger that cannot be read does not stop RunLore. It is renamed to
 - `allow` — the envelope: `reversible_only`, `namespaces` (allowlist — **empty permits nothing**),
   `protected_namespaces` (added to built-in `flux-system`/`kube-system` denies), `max_blast_radius`,
   `kinds`.
+- **`reversible_only`** — an executable op is judged by the op registry. A suggestion with no op is
+  withheld only when its wording can lose data (delete, drop, wipe, prune, force and the like).
 - **Per-engine op semantics** — the executable ops (`suspend` / `resume` / `reconcile`) are
   engine-neutral names; the executor for the configured `gitops.engine` translates them:
 

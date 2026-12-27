@@ -255,7 +255,7 @@ Resource: Deployment apps/harbor-core
    • harbor-db-0 FATAL: could not obtain migration lock; another migration is in progress
    • Chart bump to 1.15.0 enabled DB schema migrations
    → suggested: Investigate and resolve the migration deadlock in harbor-db pod, then restart
-     the database to clear the lock (reversible)
+     the database to clear the lock
 ```
 
 That is a genuine root cause, not canned copy — recorded once against a live model, replayed

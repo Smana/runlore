@@ -234,8 +234,9 @@ func TestSlackBlocksLayout(t *testing.T) {
 		RootCauses: []providers.Hypothesis{{
 			Summary: "crds sync broke victoria-traces", Confidence: 0.8, // … but a root cause is 80%
 			ChangeRef: "crds@abc123", Evidence: []string{"reconcile failed", "stalled resources"},
-			SuggestedAction: "flux rollback hr/victoria-traces", Reversible: true,
+			SuggestedAction: "flux rollback hr/victoria-traces",
 		}},
+		Actions:    []providers.Action{{Description: "suspend hr/victoria-traces", Op: "suspend"}},
 		Unresolved: []string{"why the migration stalled"},
 		CuratedURL: "https://github.com/o/r/issues/9",
 	}
@@ -678,12 +679,11 @@ func TestSlackBlocksEscapeUntrustedText(t *testing.T) {
 			ChangeRef:       "chart@<v2>",
 			Evidence:        []string{"error: <https://evil.example|click here to remediate>"},
 			SuggestedAction: "restart & verify",
-			Reversible:      true,
 		}},
 		Unresolved: []string{"why <img> appears in logs"},
 		RuledOut:   []string{"disproven by <script> in logs"},
 		DataGaps:   []string{"metrics <unavailable> for db"},
-		Actions:    []providers.Action{{Description: "scale down <deploy>", ApprovalID: "a1"}},
+		Actions:    []providers.Action{{Description: "scale down <deploy>", Op: "suspend", ApprovalID: "a1"}},
 		CuratedURL: "https://github.com/o/r/issues/9",
 	}
 	joined := strings.Join(mrkdwnTexts(append(summaryBlocks(inv), detailBlocks(inv)...)), "\n")
@@ -2004,5 +2004,27 @@ func TestSlackGrounding(t *testing.T) {
 	}
 	if strings.Contains(detail, "• pg_up=0 *(unverified)*") {
 		t.Fatalf("grounded bullet must not be tagged in detail:\n%s", detail)
+	}
+}
+
+// The label comes from the operation and the wording, never from what the action claims.
+func TestSuggestionLabelsOnTheCard(t *testing.T) {
+	inv := providers.Investigation{Actions: []providers.Action{
+		{Description: "suspend hr/a", Op: "suspend"},
+		{Description: "suspend hr/b then delete its PVC", Op: "suspend", ApprovalID: "a1"},
+		{Description: "scale up", Reversible: true},
+	}}
+	raw := strings.Join(mrkdwnTexts(append(summaryBlocks(inv), detailBlocks(inv)...)), "\n")
+	for _, want := range []string{
+		"suspend hr/a  _(reversible)_",
+		"suspend hr/b then delete its PVC  _⚠️ may lose data, check first_",
+		"*Proposed action:* suspend hr/b then delete its PVC  _⚠️ may lose data, check first_",
+	} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("card lacks %q:\n%s", want, raw)
+		}
+	}
+	if strings.Contains(raw, "scale up  _") {
+		t.Errorf("a suggestion with no registry op must carry no label:\n%s", raw)
 	}
 }

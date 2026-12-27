@@ -275,12 +275,6 @@ func resolveRevertTargets(inv *providers.Investigation, obs *observedChanges, st
 	if obs != nil {
 		changes = obs.snapshot()
 	}
-	var topSummary string
-	var topEvidence []string
-	if len(inv.RootCauses) > 0 {
-		topSummary = inv.RootCauses[0].Summary
-		topEvidence = inv.RootCauses[0].Evidence
-	}
 	for i := range inv.Actions {
 		a := &inv.Actions[i]
 		if a.Op != "revert_pr" {
@@ -288,9 +282,16 @@ func resolveRevertTargets(inv *providers.Investigation, obs *observedChanges, st
 			continue
 		}
 		a.Revert = nil
+		// The cause the action fixes, or the leading one when it names none.
+		var cause providers.Hypothesis
+		if a.Cause != nil && *a.Cause < len(inv.RootCauses) {
+			cause = inv.RootCauses[*a.Cause]
+		} else if len(inv.RootCauses) > 0 {
+			cause = inv.RootCauses[0]
+		}
 		ref := strings.TrimSpace(a.ChangeRef)
-		if ref == "" && len(inv.RootCauses) > 0 {
-			ref = strings.TrimSpace(inv.RootCauses[0].ChangeRef)
+		if ref == "" {
+			ref = strings.TrimSpace(cause.ChangeRef)
 		}
 		target, ok := matchSingleGitOpsCommit(ref, changes, styles)
 		if !ok {
@@ -302,8 +303,8 @@ func resolveRevertTargets(inv *providers.Investigation, obs *observedChanges, st
 			continue
 		}
 		target.IncidentTitle = inv.Title
-		target.IncidentSummary = topSummary
-		target.Evidence = append([]string(nil), topEvidence...)
+		target.IncidentSummary = cause.Summary
+		target.Evidence = append([]string(nil), cause.Evidence...)
 		a.Revert = target
 	}
 }

@@ -75,7 +75,7 @@ func draftKBEntry(inv providers.Investigation) providers.KBEntry {
 	actions := 0
 	for _, rc := range inv.RootCauses {
 		if rc.SuggestedAction != "" {
-			fmt.Fprintf(&b, "- %s (reversible=%t)\n", rc.SuggestedAction, rc.Reversible)
+			fmt.Fprintf(&b, "- %s%s\n", rc.SuggestedAction, providers.SuggestionRisk("", rc.SuggestedAction).Label())
 			actions++
 		}
 	}

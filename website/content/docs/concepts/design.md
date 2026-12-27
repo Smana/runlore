@@ -213,6 +213,21 @@ its gap. The finding lists them under **Data gaps** as `not checked: <what> (<wh
 the model wrote: five at most, then "and N more". Gap text quotes backends and model arguments, so it
 is redacted and escaped like the rest of the finding.
 
+**Labels on suggested fixes** are decided by code, never by the model:
+
+| Suggestion | Label |
+|---|---|
+| Its wording, or a command in it, mentions deleting, dropping, wiping, purging, truncating, pruning, formatting, destroying or forcing | `⚠️ may lose data, check first` (wins over the next row) |
+| Its operation is in the `providers.Ops` registry and marked reversible there | `(reversible)` |
+| Anything else | none |
+
+The word check reads words, not intent: it warns when it cannot tell, and it can miss a loss
+worded another way ("remove the volume"). No label is not a statement that a suggestion is safe.
+
+Causes are sorted by confidence after the review. Each proposed action names the cause it fixes,
+and is dropped when that cause is rejected. An action that names none is dropped as soon as any
+cause is rejected.
+
 ### Learn — compound an open catalog
 
 > The **full operational mechanics** — instant-recall trust gates, the outcome ledger, outcome-driven

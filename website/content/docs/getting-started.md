@@ -42,7 +42,7 @@ Resource: Deployment apps/harbor-core
 1. *Database migration deadlock preventing harbor-db pod from starting, causing harbor-core
    connection failures* (90%)
    → suggested: Investigate and resolve the migration deadlock in harbor-db pod, then restart
-     the database to clear the lock (reversible)
+     the database to clear the lock
 ```
 
 That `model turns recorded … with openai/glm-4.5-air` line is not decoration — it's the honesty

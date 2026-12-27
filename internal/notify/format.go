@@ -372,11 +372,8 @@ func Format(inv providers.Investigation) string {
 			}
 		}
 		if rc.SuggestedAction != "" {
-			rev := ""
-			if rc.Reversible {
-				rev = " (reversible)"
-			}
-			fmt.Fprintf(&b, "   → suggested: %s%s\n", rc.SuggestedAction, rev)
+			label := providers.SuggestionRisk("", rc.SuggestedAction).Label()
+			fmt.Fprintf(&b, "   → suggested: %s%s\n", rc.SuggestedAction, label)
 		}
 	}
 	// This flat message already prints the open questions, ruled-out hypotheses and
@@ -421,11 +418,7 @@ func Format(inv providers.Investigation) string {
 	if len(inv.Actions) > 0 {
 		b.WriteString("*Suggested actions* (not executed — apply manually):\n")
 		for _, a := range inv.Actions {
-			rev := ""
-			if a.Reversible {
-				rev = " (reversible)"
-			}
-			fmt.Fprintf(&b, "   • %s%s\n", a.Description, rev)
+			fmt.Fprintf(&b, "   • %s%s\n", a.Description, providers.SuggestionRisk(a.Op, a.Description).Label())
 		}
 	}
 	// Trigger-time metadata — resource, alert facts, incident start. Orienting
