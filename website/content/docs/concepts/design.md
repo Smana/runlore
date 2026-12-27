@@ -141,6 +141,10 @@ criteria applied to admitted alerts:
 A resolved alert drops only its own waiting investigation. The other alerts of its group are
 submitted again, and the dropped alert counts as new if it fires again.
 
+An accepted alert is not dropped silently. A failed investigation is tried four times, and a request
+waits for a slot when the hourly cap is full. When RunLore gives up, it posts a short "Not
+investigated" message with the reason: the model failed, the model refused, or no slot came free.
+
 ```yaml
 sources:                                # enablement is per-source
   alertmanager: {}                      # mount the incident webhook ingress

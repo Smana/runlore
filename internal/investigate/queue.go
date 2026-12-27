@@ -92,6 +92,7 @@ type Queue struct {
 	inv      Investigator
 	log      *slog.Logger
 	now      func() time.Time
+	after    func(time.Duration) <-chan time.Time // ends Run's sleeps
 
 	// OnGiveUp is called, outside the queue's lock, for each request given up. Set it before Run.
 	OnGiveUp func(ctx context.Context, r Request, why GiveUp)
@@ -106,8 +107,14 @@ type Queue struct {
 func NewQueue(inv Investigator, log *slog.Logger) *Queue {
 	return &Queue{
 		items: map[key]*item{}, byFP: map[string]key{}, inflight: map[key]struct{}{},
-		inv: inv, log: log, now: time.Now,
+		inv: inv, log: log, now: time.Now, after: time.After,
 	}
+}
+
+// SetClock replaces the queue's time and the timer that ends its sleeps, for a test that
+// must not wait the minutes between two tries. Call before Run.
+func (q *Queue) SetClock(now func() time.Time, after func(time.Duration) <-chan time.Time) {
+	q.now, q.after = now, after
 }
 
 // ConfigureRateLimit installs the hourly cap. maxWait bounds how long a request waits
@@ -240,8 +247,6 @@ func (q *Queue) Run(ctx context.Context) {
 		close(t.done)
 	}()
 
-	timer := time.NewTimer(time.Hour)
-	defer timer.Stop()
 	for ctx.Err() == nil && !t.draining() {
 		wait := q.step(ctx)
 		if wait == 0 {
@@ -249,8 +254,7 @@ func (q *Queue) Run(ctx context.Context) {
 		}
 		var due <-chan time.Time // nil: sleep until woken
 		if wait > 0 {
-			timer.Reset(wait)
-			due = timer.C
+			due = q.after(wait)
 		}
 		select {
 		case <-ctx.Done():

@@ -82,9 +82,11 @@ func RunServe(version string, args []string) error {
 	// (the chart sets 40s) so the process exits cleanly before SIGKILL.
 	const drainGracePeriod = 25 * time.Second
 	// deliveryDrainPeriod is added to it for the last attempt of waiting deliveries: an
-	// investigation that used up the grace period must not cost them that attempt. The
-	// two together stay under terminationGracePeriodSeconds.
+	// investigation that used up the grace period must not cost them that attempt.
 	const deliveryDrainPeriod = 5 * time.Second
+	// missedDrainPeriod is added too, for the "Not investigated" message still waiting.
+	// The three together stay under terminationGracePeriodSeconds.
+	const missedDrainPeriod = 3 * time.Second
 	// workCtx drives the leader-only work (leader election, the investigation queue,
 	// failure watch, coalescer) and is intentionally SEPARATE from the SIGTERM signal
 	// (ctx): on shutdown the leader keeps workCtx alive, drains the in-flight
@@ -309,25 +311,7 @@ func RunServe(version string, args []string) error {
 	// out is the flush sink — converts a batch into a single Request and enqueues it.
 	var cz *coalesce.Coalescer
 	if cc := cfg.Investigation.Coalesce; cc.Enabled {
-		out := func(batch []investigate.Request) {
-			rep := batch[0]
-			if len(batch) > 1 {
-				rep.Message = coalesce.Summarize(batch)
-				// Preserve the OTHER alerts' distinct workloads so the seed surfaces the
-				// storm's full blast radius; batch[0].Message/Workload alone drops them.
-				rep.CoalescedWorkloads = coalesce.Constituents(batch)
-			}
-			// Record every constituent fingerprint so each alert's resolve webhook
-			// matches an open (a single incident stays one fingerprint).
-			var fps []string
-			for _, r := range batch {
-				if r.Fingerprint != "" {
-					fps = append(fps, r.Fingerprint)
-				}
-			}
-			rep.Fingerprints = fps
-			queue.Enqueue(rep)
-		}
+		out := func(batch []investigate.Request) { queue.Enqueue(mergeBatch(batch)) }
 		cz = coalesce.New(coalesce.Config{
 			Debounce:          cc.Debounce.Std(),
 			MaxWait:           cc.MaxWait.Std(),
@@ -346,11 +330,9 @@ func RunServe(version string, args []string) error {
 			"max_batch", cc.MaxBatch, "cooldown", cc.Cooldown.Std())
 	}
 
-	// A request given up ends the cooldown of the group it started, so that the next
-	// alert of the group is looked at. Set before queue.Run.
-	queue.OnGiveUp = func(_ context.Context, r investigate.Request, _ investigate.GiveUp) {
-		cz.Release(r.Fingerprints) // no-op without a coalescer
-	}
+	// Set before queue.Run.
+	missed := newMissedReporter(missedSinkOf(notifier), log)
+	queue.OnGiveUp = onGiveUp(cz, missed)
 
 	reinv := BuildReinvestigator(cfg, deps, metrics, log)
 
@@ -678,6 +660,11 @@ func RunServe(version string, args []string) error {
 		threadResponder.Announcer.Drain(dctx)
 		queue.Drain(dctx)
 		cancelDrain()
+		// After the queue, which gives up on its own goroutine, and before the notifier,
+		// which retries a message that fails here. Its own period: dctx may be spent.
+		mctx, cancelMissed := context.WithTimeout(context.Background(), missedDrainPeriod)
+		missed.Drain(mctx)
+		cancelMissed()
 		// After the queue: the last investigation may have just failed to deliver.
 		nctx, cancelDelivery := context.WithTimeout(context.Background(), deliveryDrainPeriod)
 		notifier.Drain(nctx)
@@ -690,4 +677,30 @@ func RunServe(version string, args []string) error {
 	}
 	<-drained // wait for the graceful drain to finish before exiting
 	return nil
+}
+
+// mergeBatch turns a coalesced batch into the one request that stands for it.
+func mergeBatch(batch []investigate.Request) investigate.Request {
+	rep := batch[0]
+	if len(batch) > 1 {
+		rep.Message = coalesce.Summarize(batch)
+		rep.BatchSummary = rep.Message
+		// Preserve the OTHER alerts' distinct workloads so the seed surfaces the
+		// storm's full blast radius; batch[0].Message/Workload alone drops them.
+		rep.CoalescedWorkloads = coalesce.Constituents(batch)
+		rep.BatchKeys = make([]string, 0, len(batch))
+		for _, r := range batch {
+			rep.BatchKeys = append(rep.BatchKeys, reportKey(r))
+		}
+	}
+	// Record every constituent fingerprint so each alert's resolve webhook
+	// matches an open (a single incident stays one fingerprint).
+	var fps []string
+	for _, r := range batch {
+		if r.Fingerprint != "" {
+			fps = append(fps, r.Fingerprint)
+		}
+	}
+	rep.Fingerprints = fps
+	return rep
 }
