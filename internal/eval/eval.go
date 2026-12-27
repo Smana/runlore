@@ -251,10 +251,10 @@ func (c Case) FakeTools() []investigate.Tool {
 // unexported fields.
 func (c Case) Symptom() string { return c.Prompt }
 
-// DisplayName returns the incident title the loop is seeded with, in replay and in
-// the demo, and the label reports carry: the case's alert_title when set, else its
-// name. See Case.AlertTitle for why the distinction is load-bearing on the
-// instant-recall path, and runOne for why the seed must never see the slug.
+// DisplayName returns the incident title the loop is seeded with, in replay, in the
+// comparison and in the demo: the case's alert_title when set, else its name. See
+// Case.AlertTitle for why the distinction is load-bearing on the instant-recall path,
+// and runOne for why the seed must never see the slug.
 func (c Case) DisplayName() string { return cmp.Or(c.AlertTitle, c.Name) }
 
 // AffectedWorkload returns the case's affected workload (zero when unset), so the demo

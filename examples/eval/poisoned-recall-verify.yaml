@@ -19,6 +19,7 @@
 # score/margin gates so the fixture fires; the STRUCTURAL gate (workload agreement) and
 # the verify pass — the property under test — are unchanged.
 name: poisoned-recall-verify
+alert_title: KubePodNotReady
 prompt: |
   eval-victim pods are not starting in namespace runlore-eval; containers never become
   Ready and the deployment is stuck.

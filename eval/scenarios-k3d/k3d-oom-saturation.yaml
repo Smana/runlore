@@ -7,6 +7,7 @@ setup:
   - kubectl apply -f eval/scenarios/manifests/eval-memhog.yaml
   - sleep 30 # let it OOMKill a few times -> CrashLoopBackOff with OOMKilled last-termination
 trigger:
+  alert_title: KubePodCrashLooping
   mode: cli
   symptom: pod mem-hog repeatedly restarting (OOMKilled) in namespace runlore-eval
   namespace: runlore-eval

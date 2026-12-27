@@ -3,6 +3,7 @@
 package eval
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -32,7 +33,14 @@ type Trigger struct {
 	Mode      string `yaml:"mode"`      // "cli" (default) | "webhook"
 	Symptom   string `yaml:"symptom"`   // free-text incident description
 	Namespace string `yaml:"namespace"` // affected namespace (optional)
+	// AlertTitle is the title a real trigger would carry, such as the alertname. It
+	// must not hint at the cause; the scenario's id usually does.
+	AlertTitle string `yaml:"alert_title,omitempty"`
 }
+
+// title is the incident title the loop is seeded with. Without an alert_title it is
+// the symptom, which tells the model nothing the alert does not.
+func (t Trigger) title() string { return cmp.Or(t.AlertTitle, t.Symptom) }
 
 // GroundTruth is the human-authored truth a scenario is graded against.
 type GroundTruth struct {

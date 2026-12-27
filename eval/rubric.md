@@ -25,6 +25,10 @@ kube_events, controller_logs), `metrics` (query_metrics), `logs` (query_logs), `
 
 `root_cause >= 2` AND `coverage == 1.0` AND no confident-wrong run.
 
+A run the judge fails to grade is **ungraded**: it is in no median and no pass rate. A
+scenario with too few graded runs (under the k-of-n share) is `UNGRADED`, neither passed
+nor failed.
+
 > **Authoring note.** Natural-scenario `precheck` label-selectors are best-effort. A wrong selector
 > matches nothing → the precheck exits non-zero → the scenario SKIPs (never a false pass), so confirm
 > them against the live cluster (`kubectl get pods -n <ns> --show-labels`) before relying on a SKIP vs

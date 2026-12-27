@@ -4,6 +4,7 @@ description: agent must surface real recent AWS control-plane changes + node hea
 invasive: false
 precheck: aws sts get-caller-identity >/dev/null 2>&1
 trigger:
+  alert_title: NodeGroupHealthCheck
   mode: cli
   symptom: investigate recent AWS-side changes and node-group health for the EKS cluster mycluster-0 in eu-west-3
   namespace: kube-system

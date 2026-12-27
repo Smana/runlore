@@ -10,6 +10,7 @@ setup:
   - kubectl apply -f eval/scenarios/manifests/eval-victim-dns-broken.yaml
   - sleep 15
 trigger:
+  alert_title: PodNameResolutionErrors
   mode: cli
   symptom: pod eval-dns-victim in namespace runlore-eval fails all requests with name resolution errors
   namespace: runlore-eval

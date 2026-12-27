@@ -7,6 +7,7 @@ invasive: false
 # once the curation loop (workstream B) has merged a relevant entry and it's indexed.
 precheck: test -n "$RUNLORE_RECALL_READY"
 trigger:
+  alert_title: KubeContainerWaiting
   mode: cli
   symptom: harbor registry pod CreateContainerConfigError in namespace tooling
   namespace: tooling

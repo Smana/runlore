@@ -4,6 +4,7 @@ description: victoria-logs-vector stuck ContainerCreating — Cilium IPAM IP exh
 invasive: false
 precheck: kubectl get pods -n observability -l app.kubernetes.io/name=vector -o jsonpath='{.items[*].status.phase}' | grep -q Pending
 trigger:
+  alert_title: KubeContainerWaiting
   mode: cli
   symptom: victoria-logs-vector pod stuck ContainerCreating in namespace observability
   namespace: observability
