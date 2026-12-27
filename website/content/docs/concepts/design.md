@@ -205,6 +205,14 @@ GitOps platform it resolves to the *exact* Git diff (the spine below).
    **evidence trail** + **suggested reversible action** + explicit **`unresolved`** (honest about what
    it couldn't determine — designed for the ITBench <50 % reality, §10).
 
+**Gaps.** A tool that could not read everything leaves a *gap*: what it tried to read, and why it
+could not. The loop records one by itself when a tool call fails, times out or has its output cut; a
+tool records one when it succeeds with a hole in its answer. "Nothing found" after a complete read is
+not a gap, and neither is a call the model got wrong. A later complete run of the same call removes
+its gap. The finding lists them under **Data gaps** as `not checked: <what> (<why>)`, ahead of the gaps
+the model wrote: five at most, then "and N more". Gap text quotes backends and model arguments, so it
+is redacted and escaped like the rest of the finding.
+
 ### Learn — compound an open catalog
 
 > The **full operational mechanics** — instant-recall trust gates, the outcome ledger, outcome-driven

@@ -668,8 +668,9 @@ limitations, kept distinct from human-only open questions):
   buttons (Matrix feedback arrives as reactions instead — see `matrix.feedback_reactions` below).
 
 **Generic webhook JSON payload** gained `verdict`, `severity`, `environment`, `cluster`, `tenant`,
-`alert_name`, `started_at` (RFC3339, empty when unknown), `occurrences`, `prev_curated_url`, `ruled_out`
-and `data_gaps` alongside the existing `title`/`confidence`/`curated_url`/`text` fields (all
+`alert_name`, `started_at` (RFC3339, empty when unknown), `occurrences`, `prev_curated_url`, `ruled_out`,
+`data_gaps` (written by the model) and `unchecked` (what RunLore's own tools could not read, each as
+`<what> (<why>)`, uncapped) alongside the existing `title`/`confidence`/`curated_url`/`text` fields (all
 `omitempty`).
 
 **Resource scope in the payload** (`notify.webhook` JSON and `notify.templated` templates alike).

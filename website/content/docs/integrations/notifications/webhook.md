@@ -35,8 +35,10 @@ watch the echoed JSON body land in terminal 1.
 - Delivers the same content as Slack's incoming-webhook / Matrix path: a **single** message per
   finding, one POST, `Content-Type: application/json`.
 - The JSON payload carries `verdict`, `severity`, `environment`, `cluster`, `tenant`, `alert_name`,
-  `started_at` (RFC3339, empty when unknown), `occurrences`, `prev_curated_url`, `ruled_out` and
-  `data_gaps`, alongside `title`/`confidence`/`curated_url`/`text` (all `omitempty`).
+  `started_at` (RFC3339, empty when unknown), `occurrences`, `prev_curated_url`, `ruled_out`,
+  `data_gaps` and `unchecked`, alongside `title`/`confidence`/`curated_url`/`text` (all `omitempty`).
+  `data_gaps` is what the model wrote; `unchecked` is what RunLore's own tools could not read, each
+  as `<what> (<why>)`, and is not capped here (the `text` field shows five).
 - **The three resource fields say three different things.** `resource` is the object's name,
   verbatim. `namespace` is the namespace the finding is **scoped to** — the one the object is in, or
   the namespace itself when the finding is *about* a namespace — and is **omitted when the object is
