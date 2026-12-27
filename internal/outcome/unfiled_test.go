@@ -102,8 +102,8 @@ func TestUnfiledExpiredRecordsLeaveTheCheckpoint(t *testing.T) {
 	}
 }
 
-// The checkpoint is one line and the reader refuses a line over 1 MiB, so the records
-// kept are bounded: the worst case must still load.
+// The checkpoint is one line read whole by every replay, so the records kept are
+// bounded: the worst case must still load.
 func TestUnfiledRecordsAreBounded(t *testing.T) {
 	now := time.Now()
 	worst := strings.Repeat("<", 500) // JSON spells each as \u003c

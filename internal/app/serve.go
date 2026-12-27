@@ -28,7 +28,6 @@ import (
 	"github.com/Smana/runlore/internal/notify"
 	_ "github.com/Smana/runlore/internal/notify/templated" // self-registers the templated notifier
 	_ "github.com/Smana/runlore/internal/notify/webhook"   // self-registers the generic outgoing-webhook notifier
-	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/ratelimit"
 	"github.com/Smana/runlore/internal/server"
@@ -198,19 +197,7 @@ func RunServe(version string, args []string) error {
 	}
 	metrics := telemetry.NewMetrics() // bound to global provider (no-op when disabled)
 
-	// max_events is a three-state knob: unset (nil) ⇒ the generous default; explicit 0 ⇒
-	// compaction disabled; N ⇒ compact when the ledger exceeds N events.
-	maxEvents := outcome.DefaultMaxEvents
-	if cfg.Outcome.MaxEvents != nil {
-		maxEvents = *cfg.Outcome.MaxEvents
-	}
-	ledger, err := outcome.NewWithMaxEvents(cfg.Outcome.LedgerPath, maxEvents)
-	if err != nil {
-		return fmt.Errorf("outcome ledger: %w", err)
-	}
-	if cfg.Outcome.LedgerPath != "" {
-		log.Info("outcome ledger enabled", "path", cfg.Outcome.LedgerPath, "max_events", maxEvents)
-	}
+	ledger, setAside := openLedger(cfg.Outcome, log)
 	// The silence cap lives on the ledger so there is ONE place the invariant
 	// holds: a Matrix `silence:` command is free text and must not be able to
 	// exceed what the Slack presets offer. Zero when silencing is off, which the
@@ -256,6 +243,7 @@ func RunServe(version string, args []string) error {
 	}
 	revertNotifier = notifier
 	addFactoryNotifier(notifier, cfg, factoryLedger, factoryClient, factoryCuration, log)
+	announceSetAside(ctx, notifier, setAside)
 	// The soak check: leader-only (started in startWork), and told of each merge by the receiver.
 	factoryVerifier := BuildFactoryVerifier(cfg, deps, factoryLedger, factoryClient, notifier, metrics, log)
 	// One responder, two transports: built ONCE and shared by both Slack's and

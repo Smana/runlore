@@ -9,12 +9,14 @@ package outcome
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -154,6 +156,7 @@ type Episode struct {
 type pendingOpen struct {
 	entry   string
 	counted bool
+	at      time.Time // when the incident opened, for forgetLocked
 }
 
 // Ledger is an append-only outcome log with an in-memory open-index and a cached
@@ -261,7 +264,10 @@ type Ledger struct {
 	// silent). log carries a logger for those warnings; never nil after New.
 	maxEvents    int
 	corruptLines int
+	loadedEvents int
 	log          *slog.Logger
+	// forgetAfter is how long a trigger is remembered without being seen (0 keeps it).
+	forgetAfter time.Duration
 }
 
 // DefaultMaxEvents is the generous default compaction bound used by New (and by the
@@ -368,8 +374,9 @@ type feedbackVoteJSON struct {
 }
 
 type pendingOpenJSON struct {
-	Entry   string `json:"entry,omitempty"`
-	Counted bool   `json:"counted,omitempty"`
+	Entry   string    `json:"entry,omitempty"`
+	Counted bool      `json:"counted,omitempty"`
+	At      time.Time `json:"at,omitzero"`
 }
 
 // triggerAgg is the per-TriggerKey occurrence roll-up backing Occurrences and
@@ -498,7 +505,12 @@ func New(path string) (*Ledger, error) {
 // when it exceeds maxEvents (0 disables compaction). An empty path returns a disabled,
 // no-op ledger.
 func NewWithMaxEvents(path string, maxEvents int) (*Ledger, error) {
-	l := &Ledger{path: path, maxEvents: maxEvents, log: slog.Default()}
+	return load(path, maxEvents, 0)
+}
+
+// load builds a ledger and replays its file.
+func load(path string, maxEvents int, forgetAfter time.Duration) (*Ledger, error) {
+	l := &Ledger{path: path, maxEvents: maxEvents, forgetAfter: forgetAfter, log: slog.Default()}
 	if err := l.loadLocked(); err != nil {
 		return nil, err
 	}
@@ -520,6 +532,7 @@ func (l *Ledger) loadLocked() error {
 	}
 	l.resetStateLocked()
 	l.corruptLines = corrupt
+	l.loadedEvents = len(events)
 	if corrupt > 0 {
 		// A corrupt line is a real signal (truncated write, disk corruption, a stray
 		// edit) — surface it rather than dropping it silently.
@@ -535,6 +548,7 @@ func (l *Ledger) loadLocked() error {
 	if dropped := l.pruneLapsedSilencesLocked(time.Now()); dropped > 0 {
 		l.log.Debug("outcome ledger: dropped lapsed silences on replay", "count", dropped, "path", l.path)
 	}
+	l.forgetLocked(time.Now(), nil)
 	// Compaction backstop: an append-only ledger replayed in full on every startup /
 	// leadership Reload / curate Episodes() grows without bound. When it exceeds the
 	// configured cap, fold the oldest events into a single checkpoint record and keep a
@@ -648,7 +662,7 @@ func (l *Ledger) seedCheckpointLocked(cd *checkpointData) {
 	for fp, opens := range cd.PendingOpens {
 		stack := make([]pendingOpen, 0, len(opens))
 		for _, o := range opens {
-			stack = append(stack, pendingOpen{entry: o.Entry, counted: o.Counted})
+			stack = append(stack, pendingOpen{entry: o.Entry, counted: o.Counted, at: o.At})
 		}
 		l.pendingOpens[fp] = stack
 	}
@@ -714,7 +728,7 @@ func (l *Ledger) compactLocked(events []Event) error {
 	}
 	// Fold the absorbed prefix in a throwaway ledger to snapshot the state it produces,
 	// without disturbing the caller's live (full) state.
-	scratch := &Ledger{log: l.log}
+	scratch := &Ledger{log: l.log, forgetAfter: l.forgetAfter}
 	scratch.resetStateLocked()
 	for _, e := range events[:cut] {
 		scratch.foldLocked(e)
@@ -724,6 +738,7 @@ func (l *Ledger) compactLocked(events []Event) error {
 	// rather than merely resident. Pruned on the same terms as the live map above.
 	scratch.pruneLapsedSilencesLocked(time.Now())
 	scratch.pruneExpiredLocked(time.Now())
+	scratch.forgetLocked(time.Now(), l.byTrigger)
 	return l.rewriteFileLocked(scratch.snapshotCheckpointLocked(), events[cut:])
 }
 
@@ -779,7 +794,7 @@ func (l *Ledger) snapshotCheckpointLocked() *checkpointData {
 		for fp, opens := range l.pendingOpens {
 			js := make([]pendingOpenJSON, 0, len(opens))
 			for _, o := range opens {
-				js = append(js, pendingOpenJSON{Entry: o.entry, Counted: o.counted})
+				js = append(js, pendingOpenJSON{Entry: o.entry, Counted: o.counted, At: o.at})
 			}
 			cd.PendingOpens[fp] = js
 		}
@@ -913,7 +928,7 @@ func (l *Ledger) applyOpenLocked(e Event) {
 		// Every buffered resolve was stale: this open is genuinely unresolved so far.
 		delete(l.pendingResolves, e.Fingerprint)
 	}
-	l.pendingOpens[e.Fingerprint] = append(l.pendingOpens[e.Fingerprint], pendingOpen{entry: e.Entry, counted: counted})
+	l.pendingOpens[e.Fingerprint] = append(l.pendingOpens[e.Fingerprint], pendingOpen{entry: e.Entry, counted: counted, at: e.At})
 }
 
 // applyResolveLocked folds one resolve event into the cached aggregate, mirroring
@@ -1048,19 +1063,27 @@ func (l *Ledger) readEvents() ([]Event, int, error) {
 		return nil, 0, err
 	}
 	defer func() { _ = f.Close() }()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	// Lines of any length: the checkpoint line grows with the number of triggers.
+	r := bufio.NewReaderSize(f, 64*1024)
 	var events []Event
 	var corrupt int
-	for sc.Scan() {
-		var e Event
-		if json.Unmarshal(sc.Bytes(), &e) != nil {
-			corrupt++ // skip a corrupt line rather than fail, but count it
-			continue
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(bytes.TrimSpace(line)) > 0 {
+			var e Event
+			if json.Unmarshal(line, &e) != nil {
+				corrupt++ // skip a corrupt line rather than fail, but count it
+			} else {
+				events = append(events, e)
+			}
 		}
-		events = append(events, e)
+		if errors.Is(err, io.EOF) {
+			return events, corrupt, nil
+		}
+		if err != nil {
+			return events, corrupt, err
+		}
 	}
-	return events, corrupt, sc.Err()
 }
 
 func (l *Ledger) enabled() bool { return l != nil && l.path != "" }
@@ -1143,6 +1166,12 @@ func (l *Ledger) applyTriggerLocked(e Event) {
 		return
 	}
 	a := l.byTrigger[e.TriggerKey]
+	// Seen again after the forget horizon: start from nothing, so that a replay of the
+	// same lines does not bring back what forgetLocked dropped.
+	if l.forgetAfter > 0 && !a.last.IsZero() && e.At.Sub(a.last) > l.forgetAfter && !l.silencedLocked(e.TriggerKey, e.At) {
+		l.forgetTriggerLocked(e.TriggerKey)
+		a = triggerAgg{repeatPending: a.repeatPending}
+	}
 	a.count++
 	url := cmp.Or(e.CuratedURL, a.linkedURL)
 	if a.repeatPending {
@@ -1257,8 +1286,8 @@ type Unfiled struct {
 // UnfiledWindow is how long an unfiled cause is remembered.
 const UnfiledWindow = 30 * 24 * time.Hour
 
-// The checkpoint is one line of the file and readEvents refuses a line over 1 MiB, so what
-// it carries is bounded. 200 unfiled records stay under that even when JSON escapes every
+// The checkpoint is one line of the file and every replay reads it whole, so what it
+// carries is bounded. 200 unfiled records stay under 1 MiB even when JSON escapes every
 // byte of a 500-byte cause.
 const (
 	maxUnfiled      = 200

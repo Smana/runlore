@@ -319,9 +319,8 @@ func TestReloadResyncsExternalWrites(t *testing.T) {
 
 // TestReloadErrorPreservesPriorCache is a regression test for the ordering bug where
 // loadLocked wiped the cache maps before calling readEvents: if readEvents fails the
-// cache was left empty rather than preserving the pre-Reload state. This test appends
-// a line longer than the bufio.Scanner buffer (>1 MiB) so readEvents returns
-// bufio.ErrTooLong, then asserts that Reload returns a non-nil error AND that
+// cache was left empty rather than preserving the pre-Reload state. This test puts a
+// directory where the file was, then asserts that Reload returns a non-nil error AND that
 // OpenCounts still equals the pre-Reload value (not empty).
 func TestReloadErrorPreservesPriorCache(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "o.jsonl")
@@ -344,28 +343,18 @@ func TestReloadErrorPreservesPriorCache(t *testing.T) {
 		t.Fatal("pre-condition: OpenCounts must be non-empty before Reload")
 	}
 
-	// Append a line >1 MiB (the Scanner max token size) to make readEvents fail with
-	// bufio.ErrTooLong. This is uid-independent (no chmod needed).
-	f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		t.Fatalf("open ledger file for poisoning: %v", err)
+	// A directory where the file was makes readEvents fail, whatever the uid.
+	if err := os.Remove(p); err != nil {
+		t.Fatalf("remove ledger file: %v", err)
 	}
-	// 1 MiB + 1 byte of non-JSON to exceed the scanner buffer.
-	giant := make([]byte, 1024*1024+1)
-	for i := range giant {
-		giant[i] = 'x'
+	if err := os.Mkdir(p, 0o700); err != nil {
+		t.Fatalf("mkdir over ledger path: %v", err)
 	}
-	giant[len(giant)-1] = '\n'
-	if _, err := f.Write(giant); err != nil {
-		_ = f.Close()
-		t.Fatalf("write giant line: %v", err)
-	}
-	_ = f.Close()
 
 	// Reload must return a non-nil error.
 	reloadErr := l.Reload()
 	if reloadErr == nil {
-		t.Fatal("Reload over a >1 MiB line must return a non-nil error")
+		t.Fatal("Reload over an unreadable path must return a non-nil error")
 	}
 
 	// Cache must be unchanged — not empty.

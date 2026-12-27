@@ -141,6 +141,11 @@ type Outcome struct {
 	// growing forever. A pointer for a three-state knob: nil (key absent) ⇒ a generous
 	// default (outcome.DefaultMaxEvents); an explicit 0 ⇒ compaction disabled.
 	MaxEvents *int `yaml:"max_events"`
+	// ForgetAfter is how long a trigger is remembered without being seen: its count,
+	// votes and silence are then dropped when the ledger is loaded. What was already
+	// counted for a catalog entry stays. Unset ⇒ 4320h (six months); an explicit 0
+	// keeps everything.
+	ForgetAfter *Duration `yaml:"forget_after"`
 }
 
 // InstantRecall short-circuits the investigation loop when the catalog has a

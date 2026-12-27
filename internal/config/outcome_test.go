@@ -4,6 +4,7 @@ package config
 
 import (
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -39,5 +40,28 @@ func TestOutcomeMaxEventsThreeState(t *testing.T) {
 	}
 	if n.Outcome.MaxEvents == nil || *n.Outcome.MaxEvents != 1000 {
 		t.Fatalf("max_events: 1000 must parse to &1000, got %v", n.Outcome.MaxEvents)
+	}
+}
+
+// TestOutcomeForgetAfterDefault pins the forget horizon: six months when the key is
+// absent, and an explicit 0 (keep everything) left alone.
+func TestOutcomeForgetAfterDefault(t *testing.T) {
+	for _, tc := range []struct {
+		yaml string
+		want time.Duration
+	}{
+		{"{}", 4320 * time.Hour},
+		{"outcome:\n  forget_after: 0\n", 0},
+		{"outcome:\n  forget_after: \"0\"\n", 0},
+		{"outcome:\n  forget_after: 30d\n", 720 * time.Hour},
+	} {
+		var c Config
+		if err := yaml.Unmarshal([]byte(tc.yaml), &c); err != nil {
+			t.Fatalf("%q: %v", tc.yaml, err)
+		}
+		ApplyDefaults(&c)
+		if c.Outcome.ForgetAfter == nil || c.Outcome.ForgetAfter.Std() != tc.want {
+			t.Errorf("%q: forget_after = %v, want %v", tc.yaml, c.Outcome.ForgetAfter, tc.want)
+		}
 	}
 }

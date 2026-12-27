@@ -89,6 +89,10 @@ func ApplyDefaults(c *Config) {
 	if c.GitOps.Mirror.Max == 0 {
 		c.GitOps.Mirror.Max = 10
 	}
+	if c.Outcome.ForgetAfter == nil {
+		d := Duration(4320 * time.Hour)
+		c.Outcome.ForgetAfter = &d
+	}
 	// Incident debounce default: same 60s hold, for the same reason — let a transient,
 	// self-resolving alert clear before burning a paid investigation on it. It also
 	// keeps that alert's `resolved` webhook out of the outcome ledger, where it would
