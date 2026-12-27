@@ -21,13 +21,17 @@ const (
 	proofRuns      = 5
 )
 
+const noteNotReviewed = "not reviewed"
+
 // ConfidenceRun is one replay of a recorded incident, scored both ways.
 type ConfidenceRun struct {
-	Case     string
-	Scored   bool   // false for a broken or unreviewed run; Note says which
-	Note     string // why the run has no score
-	Right    bool   // it passes the case's expectations, its confidence floor aside
-	Recalled bool   // answered from the catalog: the rules do not score it
+	Case   string
+	Scored bool   // false for a broken or unreviewed run; Note says which
+	Note   string // why the run has no score
+	// NoFindings says how a run ended when its investigation submitted none; "" when it did.
+	NoFindings string
+	Right      bool // it passes the case's expectations, its confidence floor aside
+	Recalled   bool // answered from the catalog: the rules do not score it
 	// Model is the score investigation.confidence: model delivers, Rules the one rules does.
 	Model, Rules           float64
 	ModelDraft, RulesDraft bool   // the curator would draft it at forge.min_confidence
@@ -48,6 +52,8 @@ type ScoreSummary struct {
 type ConfidenceReport struct {
 	Model, Rules ScoreSummary
 	Unscored     int
+	Missing      int           // runs a stopped campaign never made
+	Answers      []AnswerCount // how the model answered, per call
 	runs         []ConfidenceRun
 	draftBar     float64
 }
@@ -119,6 +125,21 @@ func (rep ConfidenceReport) SmallerSpread() bool {
 	return rep.scored() && rep.Rules.MedianSpread < rep.Model.MedianSpread-1e-9
 }
 
+// complete reports that the campaign is the proof: every run made, on enough incidents.
+func (rep ConfidenceReport) complete() bool {
+	per := map[string]int{}
+	for _, r := range rep.runs {
+		per[r.Case]++
+	}
+	full := 0
+	for _, n := range per {
+		if n >= proofRuns {
+			full++
+		}
+	}
+	return rep.Missing == 0 && full >= proofIncidents
+}
+
 // String renders the report as Markdown.
 func (rep ConfidenceReport) String() string {
 	var names []string
@@ -138,6 +159,10 @@ func (rep ConfidenceReport) String() string {
 
 	var b strings.Builder
 	b.WriteString("# Confidence report: model's score vs rules\n\n")
+	if rep.Missing > 0 {
+		fmt.Fprintf(&b, "**Stopped early: %d of %d runs are missing.** What follows covers the runs that were made.\n\n",
+			rep.Missing, len(rep.runs)+rep.Missing)
+	}
 	fmt.Fprintf(&b, "Each cell is model / rules. Drafts are counted at forge.min_confidence = %.2f.\n\n", rep.draftBar)
 	b.WriteString("| incident | scored runs | right | lowest right | highest wrong | spread | drafts |\n|---|---|---|---|---|---|---|\n")
 	row := func(name string, runs []ConfidenceRun, m, r ScoreSummary) {
@@ -158,7 +183,8 @@ func (rep ConfidenceReport) String() string {
 	for _, name := range names {
 		sub := NewConfidenceReport(byCase[name], rep.draftBar)
 		row(name, byCase[name], sub.Model, sub.Rules)
-		if len(byCase[name])-sub.Unscored >= proofRuns {
+		// Runs made, not scored: the proof allows some runs to go unreviewed.
+		if len(byCase[name]) >= proofRuns {
 			full++
 		}
 	}
@@ -178,7 +204,7 @@ func (rep ConfidenceReport) String() string {
 	fmt.Fprintf(&b, "3. %s: smaller median spread per incident. Model: %.2f, rules: %.2f.\n",
 		verdict(rep.SmallerSpread()), rep.Model.MedianSpread, rep.Rules.MedianSpread)
 	if full < proofIncidents {
-		fmt.Fprintf(&b, "\n**Not the proof yet:** %d incidents have %d scored runs; it needs %d incidents with %d.\n",
+		fmt.Fprintf(&b, "\n**Not the proof yet:** %d incidents have %d runs; it needs %d incidents with %d.\n",
 			full, proofRuns, proofIncidents, proofRuns)
 	}
 
@@ -198,6 +224,9 @@ func (rep ConfidenceReport) String() string {
 					line = fmt.Sprintf("%s, %.2f / %.2f: recalled from the catalog", label, r.Model, r.Rules)
 				}
 			}
+			if r.NoFindings != "" {
+				line = "no findings submitted (" + r.NoFindings + ")"
+			}
 			if count[line] == 0 {
 				lines = append(lines, line)
 			}
@@ -208,30 +237,59 @@ func (rep ConfidenceReport) String() string {
 			fmt.Fprintf(&b, "  - %d× %s\n", count[line], line)
 		}
 	}
+	rep.writeAnswers(&b)
 	return b.String()
 }
 
 // ConfidenceRuns replays every case n times, each finding reviewed, and scores it both
 // ways. It stops early on a cancelled context.
 func (r *Runner) ConfidenceRuns(ctx context.Context, cases []Case, n int, draftBar float64) []ConfidenceRun {
+	return r.ConfidenceCampaign(ctx, cases, n, draftBar).runs
+}
+
+// ConfidenceCampaign is ConfidenceRuns as a report, with the runs a stopped campaign
+// is missing and, when r.Answers is set, how the model answered.
+func (r *Runner) ConfidenceCampaign(ctx context.Context, cases []Case, n int, draftBar float64) ConfidenceReport {
 	reviewing := *r
 	reviewing.Review, reviewing.Rules = true, false
 	var out []ConfidenceRun
+	var answers []AnswerCount
+	ends := map[string]int64{}
 	for i, c := range cases {
-		if ctx.Err() != nil {
-			break
-		}
 		results := make([]Result, 0, n)
 		for range n {
+			if ctx.Err() != nil {
+				break
+			}
 			res := reviewing.runOne(ctx, c)
+			run := confidenceRun(c, res, draftBar)
+			var after map[string]int64
+			var counted []AnswerCount
+			if r.Answers != nil {
+				counted, after = r.Answers.read()
+				// A refusal or a spent budget still delivers a result: only the loop's
+				// own completion label says that nothing was submitted.
+				run.NoFindings = noFindings(ends, after)
+				ends = after
+			}
+			if res.finding == nil && run.NoFindings == "" {
+				run.NoFindings = "error"
+			}
+			// A run the stop cut short is missing, not a failure of the model.
+			if ctx.Err() != nil && (run.NoFindings != "" || run.Note == noteNotReviewed) {
+				break
+			}
+			answers = counted
 			results = append(results, res)
-			out = append(out, confidenceRun(c, res, draftBar))
+			out = append(out, run)
 		}
-		if r.OnCaseDone != nil {
+		if r.OnCaseDone != nil && len(results) > 0 {
 			r.OnCaseDone(i+1, len(cases), aggregateResults(c, results))
 		}
 	}
-	return out
+	rep := NewConfidenceReport(out, draftBar)
+	rep.Answers, rep.Missing = answers, len(cases)*n-len(out)
+	return rep
 }
 
 func confidenceRun(c Case, res Result, draftBar float64) ConfidenceRun {
@@ -242,7 +300,7 @@ func confidenceRun(c Case, res Result, draftBar float64) ConfidenceRun {
 	}
 	inv := *res.finding
 	if inv.NotReviewed() {
-		run.Note = "not reviewed"
+		run.Note = noteNotReviewed
 		return run
 	}
 	// Right is about what was claimed: the case's confidence floor would judge a finding

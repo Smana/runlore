@@ -47,6 +47,8 @@ type Runner struct {
 	// Review runs the adversarial review on every case, not only on those with a
 	// catalog. Rules delivers the rules' score (investigation.confidence: rules).
 	Review, Rules bool
+	// Answers, when set, counts how the model answered each question.
+	Answers *AnswerCounter
 	// OnCaseDone, when set, is called after each case finishes its n repeats, in
 	// case order. RunN is sequential and holds every result until the whole campaign
 	// ends, so without this a nightly run emits nothing for its entire duration —
@@ -141,6 +143,12 @@ func (r *Runner) runOne(ctx context.Context, c Case) Result {
 		OnComplete: func(inv providers.Investigation) {
 			got, done = inv, true
 		},
+	}
+	if r.Answers != nil {
+		li.Metrics = r.Answers.metrics
+		if recall != nil {
+			recall.Metrics = r.Answers.metrics
+		}
 	}
 	// DisplayName, never Name: the slug is a file name, and one that names the answer
 	// ("hpa-ceiling-saturation") would open the seed prompt with it before a single
