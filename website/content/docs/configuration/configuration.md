@@ -487,6 +487,11 @@ A ledger that cannot be read does not stop RunLore. It is renamed to
   allowlist is what bounds it.
 - `require_approval` + `approval_token_env`, `audit_log_path`, and `auto.*` (`dry_run`,
   `min_confidence`, `max_per_window`, `window`).
+- `revert_pr` (approve only): `enabled`, `allowed_repos`, `protected_paths`, and either `forge`
+  (`provider`, `github_api_url`, `github_app` or `gitlab`) or `reuse_forge_credentials: true`. A
+  GitHub App needs `private_key_env`; `private_key_ref` is refused here. `serve` does not start when
+  the key or token is missing or bad. See
+  [Security architecture]({{< relref "/docs/security/security-architecture.md" >}}).
 - **Fail-closed validation:** `approve`/`auto` both require `approval_token_env` **and**
   `audit_log_path` (both executing rungs mutate the cluster, so both must be audited — a log that
   looks edited or cannot be written refuses every action, see

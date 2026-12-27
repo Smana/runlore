@@ -60,7 +60,7 @@ func TestBuildRevertForgeCredentialSelection(t *testing.T) {
 	t.Setenv("TEST_FORGE_GL_TOK", "glpat-shared")
 
 	// Disabled => nil.
-	if got := BuildRevertForge(&config.Config{}, discard); got != nil {
+	if got, _ := BuildRevertForge(&config.Config{}, discard); got != nil {
 		t.Fatalf("disabled revert_pr must return nil forge, got %T", got)
 	}
 
@@ -78,7 +78,7 @@ func TestBuildRevertForgeCredentialSelection(t *testing.T) {
 			},
 		},
 	}
-	if got := BuildRevertForge(cfgDedicated, discard); got == nil {
+	if got, _ := BuildRevertForge(cfgDedicated, discard); got == nil {
 		t.Fatal("expected non-nil RevertForge for dedicated gitlab credentials")
 	}
 
@@ -97,7 +97,7 @@ func TestBuildRevertForgeCredentialSelection(t *testing.T) {
 			},
 		},
 	}
-	if got := BuildRevertForge(cfgReuse, discard); got == nil {
+	if got, _ := BuildRevertForge(cfgReuse, discard); got == nil {
 		t.Fatal("expected non-nil RevertForge when reuse_forge_credentials is true")
 	}
 
@@ -116,7 +116,7 @@ func TestBuildRevertForgeCredentialSelection(t *testing.T) {
 			},
 		},
 	}
-	if got := BuildRevertForge(cfgNoOptIn, discard); got != nil {
+	if got, _ := BuildRevertForge(cfgNoOptIn, discard); got != nil {
 		t.Fatalf("expected nil RevertForge when reuse_forge_credentials is false and no dedicated forge, got %T", got)
 	}
 }

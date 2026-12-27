@@ -192,3 +192,24 @@ func TestValidateRevertPR(t *testing.T) {
 		})
 	}
 }
+
+func TestPrivateKeyRefRefused(t *testing.T) {
+	app := GitHubApp{AppID: 1, InstallationID: 2, PrivateKeyRef: "runlore-github-app"}
+	for name, set := range map[string]func(*Config){
+		"dedicated": func(c *Config) { c.Actions.RevertPR.Forge = &RevertPRForge{GitHubApp: app} },
+		"reused": func(c *Config) {
+			c.Actions.RevertPR.ReuseForgeCredentials = true
+			c.Forge.GitHubApp = app
+		},
+	} {
+		c := &Config{}
+		c.Actions.Mode = ActionApprove
+		c.Actions.ApprovalTokenEnv = "T"
+		c.Actions.AuditLogPath = "/tmp/audit.jsonl"
+		c.Actions.RevertPR = RevertPRPolicy{Enabled: true, AllowedRepos: []string{"org/gitops"}}
+		set(c)
+		if err := c.validateRevertPR(); err == nil || !strings.Contains(err.Error(), "private_key_env") {
+			t.Errorf("%s: err = %v, want a refusal naming private_key_env", name, err)
+		}
+	}
+}

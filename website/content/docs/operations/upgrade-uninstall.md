@@ -5,6 +5,70 @@ weight: 30
 
 How to upgrade RunLore in place, what survives a restart, and how to remove it cleanly.
 
+## Changes in 0.24.0
+
+**Safety limits that hold: secrets and addresses stay where they belong, and no action runs without
+a record.** Check two things before you upgrade:
+
+- **`actions.revert_pr`** with a GitHub App needs `private_key_env`. `private_key_ref` alone is now
+  refused when the config loads: nothing ever read it.
+- **`revert_pr` enabled and its forge cannot be built** (an empty or bad key or token) now stops the
+  start. Until now RunLore started, and every approval failed.
+
+**New setting**
+
+| Key | Default | Meaning |
+|---|---|---|
+| `investigation.log_namespaces` | unset: no limit | when set, every log database search is limited to these namespaces and the incident's own |
+
+**Secrets, addresses and logs**
+
+- **`what_changed` and `source_diff`** show the key names of a Secret, never its values. A file that
+  looks like a Secret and cannot be parsed is withheld.
+- **The forge token is not sent over `http`**, unless your own forge URL is `http`.
+- **People's email addresses become `[email]`** in everything RunLore writes to Git. Chat still
+  shows them. Text already in Git is not rewritten.
+- **`query_logs` no longer refuses a namespace** outside `pod_log_namespaces`, which now limits
+  `pod_logs` only. Set `log_namespaces` to limit the log database.
+
+**The action log** (`actions.mode: approve` or `auto`)
+
+- **A damaged log no longer stops the start.** RunLore investigates, refuses every action and says so
+  in the chat once. Knowledge base upkeep in the server is off too, until you fix the log and restart.
+- **Each action writes an `attempting` record first.** There are also new `interrupted` and `note`
+  records.
+- **The volume must support file locks.**
+- **New:** `lore audit archive`, and the metrics `runlore_audit_healthy` and
+  `runlore_audit_write_failures_total`.
+
+**Approvals**
+
+- **The approval card shows the real operation and target**, built by RunLore, before the model's
+  words.
+- **An action that would be refused has no button**, and says why.
+- **A refused click answers only the person who clicked.**
+- **A failed action can be approved again** until it expires, 30 minutes after it was proposed. The
+  reason is posted in the channel.
+- **The action log also records rejections and refused clicks**, with the person.
+- **Webhook, template and Matrix messages have a new layout:** actions that name an operation come
+  before the causes, and `approve: POST …` has its own line. In `GET /actions`, RunLore's warnings
+  moved from `Description` to `ServerNote`. Check anything that parses them.
+
+**Reverts** (`revert_pr`)
+
+- **Refused more often:** a commit that is not on the default branch, a repository that is not on
+  your forge's host, any later change to a file the commit touched (mode included), a submodule, a
+  file and a directory that changed places, or more than 50 changed files (a rename counts as two).
+- **Exact:** files get their old content and mode back. On GitLab, a revert that would need to
+  create a symbolic link is refused, because the API cannot.
+- **A branch left by a failed attempt is reused** only when it holds exactly that revert. Otherwise
+  RunLore leaves it and says so: delete it to try again.
+
+**Several replicas**
+
+- **During a leader change**, a request that reaches a replica which is not the leader gets `503`
+  with `Retry-After` instead of `421`, so Alertmanager sends it again.
+
 ## Changes in 0.23.0
 
 **Evidence you can trust: tools say what they could not read, and a score computed from facts is

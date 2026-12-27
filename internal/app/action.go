@@ -134,68 +134,64 @@ func CombineExecutors(clusterExec, revertExec action.Executor) action.Executor {
 
 // BuildRevertForge builds the forge client for actions.revert_pr from either
 // its dedicated credential block or, when explicitly opted in via
-// reuse_forge_credentials: true, the top-level forge credentials. Returns nil
-// when revert_pr is disabled or credentials are unavailable.
-func BuildRevertForge(cfg *config.Config, log *slog.Logger) providers.RevertForge {
+// reuse_forge_credentials: true, the top-level forge credentials. It returns nil and no
+// error when revert_pr is disabled, and says why when it is enabled and cannot be built.
+func BuildRevertForge(cfg *config.Config, log *slog.Logger) (providers.RevertForge, error) {
 	rp := cfg.Actions.RevertPR
 	if !rp.Enabled {
-		return nil
+		return nil, nil
 	}
 	if rp.Forge != nil {
 		return buildRevertForgeFrom(rp.Forge.Provider, rp.Forge.GitHubAPIURL, rp.Forge.GitHubApp, rp.Forge.GitLab, log)
 	}
 	if !rp.ReuseForgeCredentials {
-		log.Warn("revert_pr disabled: no dedicated forge credentials and reuse_forge_credentials is false")
-		return nil
+		return nil, fmt.Errorf("no forge credentials: set actions.revert_pr.forge or reuse_forge_credentials: true")
 	}
 	return buildRevertForgeFrom(cfg.Forge.Provider, cfg.Forge.GitHubAPIURL, cfg.Forge.GitHubApp, cfg.Forge.GitLab, log)
 }
 
-func buildRevertForgeFrom(provider, ghAPIURL string, ga config.GitHubApp, gl config.GitLab, log *slog.Logger) providers.RevertForge {
+func buildRevertForgeFrom(provider, ghAPIURL string, ga config.GitHubApp, gl config.GitLab, log *slog.Logger) (providers.RevertForge, error) {
 	switch provider {
 	case "gitlab":
-		if gl.TokenEnv == "" {
-			return nil
-		}
 		tok := os.Getenv(gl.TokenEnv)
 		if tok == "" {
-			log.Warn("revert_pr gitlab auth disabled: empty token env", "env", gl.TokenEnv)
-			return nil
+			return nil, fmt.Errorf("the gitlab token_env %q is unset or empty", gl.TokenEnv)
 		}
-		return gitlab.New(gl.BaseURL, "", "", func(context.Context) (string, error) { return tok, nil }).WithLogger(log)
+		return gitlab.New(gl.BaseURL, "", "", func(context.Context) (string, error) { return tok, nil }).WithLogger(log), nil
 	case "", "github":
-		if ga.AppID == 0 || ga.InstallationID == 0 || ga.PrivateKeyEnv == "" {
-			return nil
+		if ga.AppID == 0 || ga.InstallationID == 0 {
+			return nil, fmt.Errorf("the github_app needs app_id and installation_id")
 		}
 		pemData := os.Getenv(ga.PrivateKeyEnv)
 		if pemData == "" {
-			log.Warn("revert_pr github auth disabled: empty private key env", "env", ga.PrivateKeyEnv)
-			return nil
+			return nil, fmt.Errorf("the github_app private_key_env %q is unset or empty", ga.PrivateKeyEnv)
 		}
 		key, err := github.ParsePrivateKey(pemData)
 		if err != nil {
-			log.Warn("revert_pr github auth disabled: bad private key", "err", err)
-			return nil
+			return nil, fmt.Errorf("the key in %s is not a private key: %w", ga.PrivateKeyEnv, err)
 		}
 		tok := github.NewAppTokenSource(ghAPIURL, ga.AppID, ga.InstallationID, key).Token
-		return github.New(ghAPIURL, "", "", "", tok)
+		return github.New(ghAPIURL, "", "", "", tok), nil
 	default:
-		log.Warn("revert_pr disabled: unknown forge provider", "provider", provider)
-		return nil
+		return nil, fmt.Errorf("unknown forge provider %q", provider)
 	}
 }
 
-// BuildRevertExecutor wires the pure-Go revert_pr executor when enabled and
-// authenticated, else returns nil.
-func BuildRevertExecutor(cfg *config.Config, aud audit.Auditor, onOpened revertpr.OnOpenedFunc, log *slog.Logger) action.Executor {
-	rf := BuildRevertForge(cfg, log)
+// BuildRevertExecutor wires the pure-Go revert_pr executor, or returns nil when revert_pr is
+// disabled. An enabled revert_pr whose forge cannot be built is an error: starting without it
+// would offer approvals that always fail.
+func BuildRevertExecutor(cfg *config.Config, aud audit.Auditor, onOpened revertpr.OnOpenedFunc, log *slog.Logger) (action.Executor, error) {
+	rf, err := BuildRevertForge(cfg, log)
+	if err != nil {
+		return nil, fmt.Errorf("actions.revert_pr is enabled but cannot run: %w", err)
+	}
 	if rf == nil {
-		return nil
+		return nil, nil
 	}
 	log.Info("revert_pr approve-only executor enabled", "allowed_repos", cfg.Actions.RevertPR.AllowedRepos)
 	return revertpr.New(rf, cfg.Actions.RevertPR.AllowedRepos, cfg.Actions.RevertPR.ProtectedPaths,
 		revertpr.WithAuditor(aud),
 		revertpr.WithLogger(log),
 		revertpr.WithOnOpened(onOpened),
-	)
+	), nil
 }

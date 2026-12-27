@@ -1150,8 +1150,8 @@ func (c *Config) validateRevertPR() error {
 		switch rp.Forge.Provider {
 		case "", "github":
 			ga := rp.Forge.GitHubApp
-			if ga.AppID == 0 || ga.InstallationID == 0 || (ga.PrivateKeyEnv == "" && ga.PrivateKeyRef == "") {
-				return fmt.Errorf("actions.revert_pr.forge (github) requires app_id, installation_id, and private_key_env or private_key_ref")
+			if ga.AppID == 0 || ga.InstallationID == 0 || ga.PrivateKeyEnv == "" {
+				return fmt.Errorf("actions.revert_pr.forge (github) requires app_id, installation_id, and private_key_env (revert_pr does not read private_key_ref)")
 			}
 		case "gitlab":
 			if rp.Forge.GitLab.TokenEnv == "" {
@@ -1175,8 +1175,8 @@ func (c *Config) validateRevertPR() error {
 		}
 	default:
 		ga := c.Forge.GitHubApp
-		if ga.AppID == 0 || ga.InstallationID == 0 || (ga.PrivateKeyEnv == "" && ga.PrivateKeyRef == "") {
-			return fmt.Errorf("actions.revert_pr.reuse_forge_credentials is true but top-level forge.github_app credentials are incomplete")
+		if ga.AppID == 0 || ga.InstallationID == 0 || ga.PrivateKeyEnv == "" {
+			return fmt.Errorf("actions.revert_pr.reuse_forge_credentials is true but top-level forge.github_app credentials are incomplete (app_id, installation_id and private_key_env; revert_pr does not read private_key_ref)")
 		}
 	}
 	return nil
