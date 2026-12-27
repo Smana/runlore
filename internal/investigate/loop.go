@@ -604,7 +604,7 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 	truncationNudged := false  // set when the output-truncation nudge has fired once
 	compactionLogged := false  // set when the one-time compaction log has fired
 	used := map[string]int{}   // tool-call counts, logged so investigation breadth is observable
-	var diffs []string         // results of the diff tools, kept whole: compaction may elide them from messages
+	var shown []changeResult   // results of the tools that show changes, kept whole: compaction may elide them from messages
 	sys := li.system()         // constant for the investigation; build once, not per step
 	var calib tokenCalibration // anchors the chars/4 heuristic to provider-reported usage
 	for step := 0; step < maxSteps; step++ {
@@ -796,8 +796,8 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 				li.Metrics.ToolOutputTruncatedBytes.Add(ctx, int64(tr.trimmed))
 			}
 			messages = append(messages, providers.Message{Role: "tool", ToolCallID: run[i].ID, Content: tr.content})
-			if isDiffTool(run[i].Name) {
-				diffs = append(diffs, tr.content)
+			if isChangeTool(run[i].Name) {
+				shown = append(shown, changeResult{run[i].Name, tr.content})
 			}
 		}
 		// Interim progress ping (opt-in, off by default): a lightweight status update
@@ -854,7 +854,7 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 				// rather than discarding it — unlike the recall short-circuit path
 				// (tryRecall, below), where verify is the ONLY check and this signal is
 				// load-bearing (see verifyFindings' doc comment for why the two differ).
-				inv, _ = li.verifyFindings(ctx, req, inv, messages, &verifyTotals, reviewContext{diffs: diffs,
+				inv, _ = li.verifyFindings(ctx, req, inv, messages, &verifyTotals, reviewContext{shown: shown,
 					afford: func(est int) bool {
 						return li.budgetTrip(est, li.aggregateUsage(loopTotals, verifyTotals, embedSpend(ctx))) == ""
 					}})

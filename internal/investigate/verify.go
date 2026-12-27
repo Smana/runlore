@@ -75,8 +75,8 @@ type verdict struct {
 
 // reviewContext is what the loop knows that the review and its scoring need.
 type reviewContext struct {
-	diffs []string // every result of the diff tools, kept apart from the compacted history
-	gaps  []string // the gaps as numbered for the review; set by verifyFindings
+	shown []changeResult // every result of the tools that show changes, kept apart from the compacted history
+	gaps  []string       // the gaps as numbered for the review; set by verifyFindings
 	// afford reports whether a request of this many tokens still fits the spending
 	// limits. nil means no limit.
 	afford func(estimate int) bool
@@ -356,8 +356,8 @@ func scoreCause(rc *providers.Hypothesis, v verdict, hasTranscript bool, ctx rev
 		FailureSeen:  hasTranscript && yes(v.FailureSeen),
 		LinkSeen:     hasTranscript && yes(v.LinkSeen),
 		Cited:        len(rc.Evidence),
-		BlamesChange: ref != "",
-		ChangeRead:   changeRead(ref, ctx.diffs),
+		BlamesChange: blamesChange(ref),
+		ChangeRead:   changeRead(ref, ctx.shown),
 		DependsOnGap: len(depends) > 0,
 	}
 	if hasTranscript {

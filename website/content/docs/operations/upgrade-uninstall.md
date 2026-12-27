@@ -7,8 +7,9 @@ How to upgrade RunLore in place, what survives a restart, and how to remove it c
 
 ## Changes in 0.23.0
 
-**A score computed from facts, logged next to the model's.** Nothing to do before you upgrade: the
-delivered confidence stays the model's.
+**Evidence you can trust: tools say what they could not read, and a score computed from facts is
+logged next to the model's.** Nothing to do before you upgrade: the delivered confidence stays the
+model's.
 
 **New setting**
 
@@ -26,6 +27,15 @@ delivered confidence stays the model's.
   less often than before, never more. Read `msg=confidence` in the logs to see both.
 - **The review asks three more questions**, and `lore eval`'s judge now reads as much of the tool
   transcript as the review does, so judging costs more tokens.
+
+- **Findings list what could not be checked**, as `not checked: …` lines under Data gaps and in the
+  webhook payload's `unchecked`. A namespace `pod_logs` may not read appears there too.
+- **"(reversible)" is decided by code.** A suggestion that can lose data says `⚠️ may lose data, check
+  first`. With `actions.allow.reversible_only`, such a suggestion is withheld.
+- **`revert_pr` is offered less often**: only for a commit whose own diff was shown, so never when a
+  failing app is several commits behind.
+- **`kube_events` groups similar events**, `pod_logs`, `controller_logs` and `incident_timeline` keep
+  the newest lines, and a Flux owner that is not Ready is no longer reported as drift.
 
 **Before you set `rules`**, run `lore eval --confidence-report -n 5` with your model: it replays the
 recorded incidents and prints both scores side by side.

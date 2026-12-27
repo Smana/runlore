@@ -218,9 +218,10 @@ is redacted and escaped like the rest of the finding.
 
 For each cause the review says whether a tool result **shows the failure**, whether one shows **how
 the cause leads to it** (beyond timing), which cited items none supports, and which **gaps** the cause
-rests on. Code adds one fact itself: whether the **diff of the blamed change** was read, meaning that
-`what_changed` or `source_diff` showed a patch for the object, revision or file that `change_ref`
-names.
+rests on. Code adds one fact itself: whether the **blamed change** was read. For a commit,
+`what_changed` or `source_diff` showed the patch of the object, revision, file or version that
+`change_ref` names. For a cloud change, `cloud_what_changed` listed the call or the resource it names:
+such a call has no diff. A `change_ref` that says there was no change blames none.
 
 | Facts | Score |
 |---|---|

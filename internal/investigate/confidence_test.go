@@ -269,6 +269,9 @@ func TestAutoUsesTheLower(t *testing.T) {
 
 const allSeenNoConfidence = `{"verdicts":[{"index":0,"verdict":"keep","failure_seen":true,"link_seen":true}]}`
 
+const cloudEvent = "2026-08-03T17:31:26Z aws AWS::SecretsManager::Secret/cnpg/roles/image-gallery-app\n  DeleteSecret by smana\n" +
+	"2026-08-03T17:40:00Z aws AWS::EC2::Instance/i-0abc\n  RunInstances by karpenter in eu-west-3\n"
+
 func TestChangeRead(t *testing.T) {
 	for name, tc := range map[string]struct {
 		tool, out, ref string
@@ -286,6 +289,22 @@ func TestChangeRead(t *testing.T) {
 		"another tool":          {"pod_status", theDiff, "bbb222", 0.50},
 		"never looked":          {"what_changed", "no GitOps object matched", "bbb222", 0.50},
 		"no change blamed":      {"pod_status", "Running", "", 0.90},
+
+		// The ways a real model named changes in a real knowledge base.
+		"says there is none":       {"what_changed", "no GitOps object matched", "No GitOps change; EKS nodegroup rotation at 2026-09-08T12:17:04Z", 0.90},
+		"says none was detected":   {"pod_status", "Running", "No GitOps change detected: a data issue in the archive", 0.90},
+		"says n/a":                 {"pod_status", "Running", "N/A", 0.90},
+		"kind and name apart":      {"what_changed", theDiff, "Kustomization apps installed with the wrong tag", 0.90},
+		"another object's kind":    {"what_changed", theDiff, "Kustomization crds, not the apps team", 0.50},
+		"named by its version":     {"what_changed", "flux HelmRelease/harbor (sync): aaa111..bbb222\n  --- values.yaml\n-  tag: 1.14.2\n+  tag: 1.15.0\n", "chart 1.14.2 → 1.15.0", 0.90},
+		"a version not changed":    {"what_changed", "flux HelmRelease/harbor (sync): aaa111..bbb222\n  --- values.yaml\n   base: 1.15.0\n+  tag: 2.0.1\n", "chart 1.15.0", 0.50},
+		"only the date matches":    {"what_changed", "flux HelmRelease/harbor (sync): aaa111..bbb222\n  --- values.yaml\n+  built: 2026-08-03\n", "edited on 2026-08-03", 0.50},
+		"a cloud call":             {"cloud_what_changed", cloudEvent, "CloudTrail DeleteSecret by smana at 2026-08-03T17:31:26Z", 0.90},
+		"a cloud resource":         {"cloud_what_changed", cloudEvent, "roles/image-gallery-app removed by hand", 0.90},
+		"another cloud call":       {"cloud_what_changed", cloudEvent, "CloudTrail RevokeSecurityGroupIngress in eu-west-3", 0.50},
+		"only the cloud kind":      {"cloud_what_changed", cloudEvent, "an AWS::SecretsManager::Secret edit", 0.50},
+		"a cloud call never read":  {"cloud_what_changed", "no cloud changes in the window", "CloudTrail DeleteSecret by smana", 0.50},
+		"a cloud call seen in Git": {"what_changed", theDiff, "CloudTrail DeleteSecret by smana", 0.50},
 	} {
 		m := &reviewed{reviews: []string{allSeen}, turns: []providers.CompletionResponse{
 			{ToolCalls: []providers.ToolCall{call(tc.tool, `{}`)}},

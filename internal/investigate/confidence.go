@@ -94,8 +94,24 @@ func gapNumbers(raw json.RawMessage, n int) []int {
 	return slices.Compact(out)
 }
 
-// isDiffTool reports whether a tool's result can hold the diff of a change.
-func isDiffTool(name string) bool { return name == "what_changed" || name == "source_diff" }
+// changeResult is what one call of a tool that shows changes answered.
+type changeResult struct{ tool, text string }
+
+const cloudChangesTool = "cloud_what_changed"
+
+// isChangeTool reports whether a tool's result can hold a change itself: the diff of a
+// commit, or a call to the cloud's API, which has no diff beyond its own line.
+func isChangeTool(name string) bool {
+	return name == "what_changed" || name == "source_diff" || name == cloudChangesTool
+}
+
+// noChangeRE matches a change_ref that says there is no change to blame.
+var noChangeRE = regexp.MustCompile(`(?i)^\W*(?:no|none|not|n/a|null|nil|unknown)\b`)
+
+// blamesChange reports whether ref names a change.
+func blamesChange(ref string) bool {
+	return strings.TrimSpace(ref) != "" && !noChangeRE.MatchString(ref)
+}
 
 var (
 	// diffHeaderRE is the line a change starts on: what_changed's "<engine> <Kind>/<name>
@@ -111,6 +127,7 @@ type shownChange struct {
 	object string   // "Kind/name" of the GitOps object; empty for source_diff
 	revs   []string // the revision it goes to, and the commits listed under it
 	files  []string // the files whose patch was shown
+	values []string // the versions and other telling values on the lines the patches change
 }
 
 // shownChanges splits a diff tool's result into its changes.
@@ -132,8 +149,15 @@ func shownChanges(result string) []shownChange {
 		if m := commitLineRE.FindStringSubmatch(line); m != nil {
 			cur.revs = append(cur.revs, m[1])
 		}
-		if path, ok := strings.CutPrefix(strings.TrimSpace(line), "--- "); ok {
+		line = strings.TrimSpace(line)
+		if path, ok := strings.CutPrefix(line, "--- "); ok {
 			cur.files = append(cur.files, strings.TrimPrefix(path, "a/"))
+		} else if len(cur.files) > 0 && (strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-")) {
+			for _, v := range words(line[1:]) {
+				if hasDigitRE.MatchString(v) && telling(v) {
+					cur.values = append(cur.values, v)
+				}
+			}
 		}
 	}
 	return out
@@ -142,25 +166,71 @@ func shownChanges(result string) []shownChange {
 // minNameLen keeps a short revision or file name ("v1", "a") from matching by accident.
 const minNameLen = 5
 
-// namesObject reports whether ref holds object as a whole name.
+var (
+	hasDigitRE = regexp.MustCompile(`\d`)
+	// commonValueRE matches values that many unrelated changes share: dates and regions.
+	commonValueRE = regexp.MustCompile(`^(?:\d{4}-\d{2}-\d{2}|[a-z]{2,}(?:-[a-z]+)+-?\d[a-z]?)$`)
+	innerUpperRE  = regexp.MustCompile(`[a-z][A-Z]`)
+)
+
+// words splits free text or a line of a patch into its words, a path or an image into its parts.
+func words(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(" \t\n\"'`()[]{},;=/@:", r) })
+}
+
+// telling reports whether a word is particular enough for a match on it to mean something:
+// a version, an identifier, a dashed name or an API call, but no plain word.
+func telling(w string) bool {
+	return len(w) >= minNameLen && !commonValueRE.MatchString(w) &&
+		(hasDigitRE.MatchString(w) || innerUpperRE.MatchString(w) || strings.ContainsAny(w, "-."))
+}
+
+// cloudTypeRE matches a resource type, which every event on such a resource shares.
+var cloudTypeRE = regexp.MustCompile(`\w+(?:::\w+)+`)
+
+// namesCloudCall reports whether ref names a call, or the resource of a call, that a
+// cloud_what_changed result lists.
+func namesCloudCall(ref, result string) bool {
+	listed := map[string]bool{}
+	for _, w := range words(cloudTypeRE.ReplaceAllString(untrusted.Unwrap(result), " ")) {
+		listed[strings.Trim(w, ".-")] = true
+	}
+	return slices.ContainsFunc(words(cloudTypeRE.ReplaceAllString(ref, " ")), func(w string) bool {
+		w = strings.Trim(w, ".-")
+		return telling(w) && listed[w]
+	})
+}
+
+// namesObject reports whether ref holds object, "Kind/name", as a whole name. The model
+// also writes it "Kind name" and "Kind namespace/name".
 func namesObject(lowerRef, object string) bool {
 	if object == "" {
 		return false
 	}
-	re, err := regexp.Compile(`(?:^|[^\w.-])` + regexp.QuoteMeta(strings.ToLower(object)) + `(?:$|[^\w-])`)
+	kind, name, _ := strings.Cut(strings.ToLower(object), "/")
+	re, err := regexp.Compile(`(?:^|[^\w.-])` + regexp.QuoteMeta(kind) + "[\\s/:`\"']+(?:[\\w.-]+/)?" +
+		regexp.QuoteMeta(name) + `(?:$|[^\w-])`)
 	return err == nil && re.MatchString(lowerRef)
 }
 
-// changeRead reports whether one of the diff tools' results showed the patch of the
-// change that ref names, by its object, its revision, one of its commits or one of its
-// files. The model writes ref freely, so any of them counts.
-func changeRead(ref string, results []string) bool {
+// changeRead reports whether a tool showed the change that ref names. The model writes
+// ref freely, so a diff is recognised by its object, its revision, one of its commits, one
+// of its files or a value it changes, and a cloud change by its call or its resource.
+func changeRead(ref string, results []changeResult) bool {
 	lower := strings.ToLower(ref)
 	names := func(s string) bool { return len(s) >= minNameLen && matchesRevToken(lower, s) }
+	refWords := words(ref)
 	for _, result := range results {
-		for _, ch := range shownChanges(result) {
+		if result.tool == cloudChangesTool {
+			if namesCloudCall(ref, result.text) {
+				return true
+			}
+			continue
+		}
+		for _, ch := range shownChanges(result.text) {
 			if len(ch.files) > 0 && (namesObject(lower, ch.object) ||
-				slices.ContainsFunc(ch.revs, names) || slices.ContainsFunc(ch.files, names)) {
+				slices.ContainsFunc(ch.revs, names) || slices.ContainsFunc(ch.files, names) ||
+				slices.ContainsFunc(ch.values, func(v string) bool { return slices.Contains(refWords, v) })) {
 				return true
 			}
 		}
