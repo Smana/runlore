@@ -205,9 +205,10 @@ func gapText(s string) string {
 	return s
 }
 
-// badArgumentsRE matches how the tools refuse arguments the model got wrong: that
-// call never reached a source, so it says nothing about what could not be read.
-var badArgumentsRE = regexp.MustCompile(`^(parse args: |provide |invalid (LogsQL|LogQL|Elasticsearch query_string): |[a-z_]+ is required$)`)
+// badArgumentsRE matches how the tools, and the metrics and logs backends (400 and 422),
+// refuse arguments the model got wrong: nothing was read because nothing valid was asked,
+// so it says nothing about what could not be read.
+var badArgumentsRE = regexp.MustCompile(`^(parse args: |provide |invalid (LogsQL|LogQL|Elasticsearch query_string): |[a-z_]+ is required$|(metrics|logs) status (400|422): )`)
 
 func badArguments(args string, err error) bool {
 	return (args != "" && !json.Valid([]byte(args))) || badArgumentsRE.MatchString(err.Error())
