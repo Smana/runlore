@@ -258,3 +258,15 @@ func TestGapRecallConfirm(t *testing.T) {
 		t.Fatalf("gaps = %q, want %q", got, want)
 	}
 }
+
+// The review reads the gaps before the finding is delivered, so they must be masked when
+// they are recorded and not only on delivery.
+func TestGapMaskedWhenRecorded(t *testing.T) {
+	ctx := WithGaps(t.Context())
+	const token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	recordGap(ctx, "source_diff", "history of the repository "+token, "refused for "+token)
+	got := gapsFrom(ctx)
+	if len(got) != 1 || strings.Contains(got[0].What+got[0].Why, "ghp_") {
+		t.Fatalf("gaps = %+v, want one, masked", got)
+	}
+}
