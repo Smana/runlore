@@ -343,3 +343,23 @@ func firstCommit(t *testing.T, dir string) string {
 	}
 	return parent.Hash.String()
 }
+
+// Two repositories often use the same path. A history entry is then told apart by its
+// repository, whatever the order of today's sources.
+func TestArgoSourcesWithTheSamePath(t *testing.T) {
+	a := map[string]any{"repoURL": "https://github.com/org/a", "path": "deploy"}
+	b := map[string]any{"repoURL": "https://github.com/org/b", "path": "deploy"}
+	u := appWith(map[string]any{"sources": []any{a, b}}, map[string]any{
+		"sync": map[string]any{"status": "Synced", "revisions": []any{"a1", "b1"}},
+		"history": []any{
+			map[string]any{"sources": []any{b, a}, "revisions": []any{"b1", "a1"}, "deployedAt": nine},
+		},
+	})
+	var got []string
+	for _, ch := range changesOf(t, u) {
+		got = append(got, ch.Source.RepoURL+" "+ch.ToRev)
+	}
+	if want := []string{"https://github.com/org/a a1", "https://github.com/org/b b1"}; !slices.Equal(got, want) {
+		t.Errorf("changes = %q, want %q", got, want)
+	}
+}
