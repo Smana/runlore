@@ -196,10 +196,11 @@ GitOps platform it resolves to the *exact* Git diff (the spine below).
 4. **ReAct**: pull metrics (PromQL), logs, network, Flux status/tree, controller logs, and cloud
    resource health *just-in-time* via providers; form and test hypotheses across both the change-caused
    and no-change branches.
-5. **Adversarial verify pass**: before delivery a *skeptic* model call re-examines each root cause and
-   **rejects correlation-only findings** (moving them to `unresolved`) and **re-calibrates confidence**.
-   It can only ever lower/withdraw a claim, never invent one — and if it rejects every root cause, the
-   proposed actions are dropped too. Recalled (catalog) findings go through it as well, since catalog
+5. **Adversarial verify pass**: before delivery a *skeptic* model call re-examines each root cause,
+   **rejects correlation-only findings** (moving them to `ruled_out`) and answers the questions the
+   [score]({{< relref "#the-score" >}}) is computed from. It can only ever lower or withdraw what the
+   model claimed about itself, never invent a cause — and if it rejects every root cause, the proposed
+   actions are dropped too. Recalled (catalog) findings go through it as well, since catalog
    content is untrusted.
 6. **Output contract** (structured): ranked root cause(s) + **confidence** + `change_ref` +
    **evidence trail** + **suggested reversible action** + explicit **`unresolved`** (honest about what
@@ -213,6 +214,39 @@ its gap. The finding lists them under **Data gaps** as `not checked: <what> (<wh
 the model wrote: five at most, then "and N more". Gap text quotes backends and model arguments, so it
 is redacted and escaped like the rest of the finding.
 
+### The score
+
+For each cause the review says whether a tool result **shows the failure**, whether one shows **how
+the cause leads to it** (beyond timing), which cited items none supports, and which **gaps** the cause
+rests on. Code adds one fact itself: whether the **blamed change** was read. For a commit,
+`what_changed` or `source_diff` showed the patch of the object, revision, file or version that
+`change_ref` names. For a cloud change, `cloud_what_changed` listed the call or the resource it names:
+such a call has no diff. A `change_ref` that says there was no change blames none.
+
+| Facts | Score |
+|---|---|
+| failure and link seen | 0.90 |
+| link seen only | 0.60 |
+| failure seen only | 0.50 |
+| neither | 0.30 |
+| the blamed change was never read | at most 0.50 |
+| some cited evidence cannot be found | minus 0.10; at most 0.50 when it is half or more |
+| the cause depends on a gap | minus 0.20 |
+
+It never goes below 0.10, and a missing or unreadable answer counts as "no". The gaps a cause depends
+on are listed first.
+
+[`investigation.confidence`]({{< relref "/docs/configuration/configuration.md" >}}) chooses which
+score a finding delivers: `model`, the model's own as lowered by the review (the default), or `rules`,
+this table, shown with its facts in one line. Both are computed and logged on every investigation
+(`msg=confidence model=… rules=… facts=…`), and [automatic actions]({{< relref "#9-safety--trust-model" >}})
+use the lower of the two. A recalled finding keeps the confidence recall gives it.
+
+**Not reviewed.** A review that fails, or gives no verdict on any cause, is tried once more, within
+the investigation's spending limits. After that the finding says `not reviewed` where the percentage
+was: no draft is opened and no automatic action runs. A cause the review did not mention is marked the
+same way and cannot lead the finding while a reviewed cause exists.
+
 **Labels on suggested fixes** are decided by code, never by the model:
 
 | Suggestion | Label |
@@ -224,7 +258,7 @@ is redacted and escaped like the rest of the finding.
 The word check reads words, not intent: it warns when it cannot tell, and it can miss a loss
 worded another way ("get the volume wiped"). No label is not a statement that a suggestion is safe.
 
-Causes are sorted by confidence after the review. Each proposed action names the cause it fixes,
+Causes are sorted by score after the review. Each proposed action names the cause it fixes,
 and is dropped when that cause is rejected. An action that names none is dropped as soon as any
 cause is rejected.
 

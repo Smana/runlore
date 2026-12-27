@@ -2,6 +2,12 @@
 
 package config
 
+// The values of investigation.confidence.
+const (
+	ConfidenceModel = "model"
+	ConfidenceRules = "rules"
+)
+
 // Investigation holds cost/throughput controls on the alert→investigation→LLM path.
 type Investigation struct {
 	Coalesce                  Coalesce  `yaml:"coalesce"`
@@ -11,6 +17,11 @@ type Investigation struct {
 	MaxTokensPerInvestigation int       `yaml:"max_tokens_per_investigation"` // CUMULATIVE token ceiling for one investigation, and a quarter of it bounds any single request; unset/0 ⇒ bounded default (400000); -1 ⇒ unlimited
 	Timeout                   Duration  `yaml:"timeout"`                      // per-investigation deadline; 0 ⇒ default (10m) via ApplyDefaults
 	ToolTimeout               Duration  `yaml:"tool_timeout"`                 // per-TOOL-call timeout so one hung tool can't eat the budget; 0 ⇒ default (60s) at construction
+
+	// Confidence chooses which score a finding delivers: "model" (the default), the
+	// model's own, or "rules", computed by code from what the review established. Both
+	// are logged, and automatic actions use the lower one in either mode.
+	Confidence string `yaml:"confidence"` // "" | "model" (default) | "rules"
 
 	// MaxCostPerInvestigation caps one investigation's ESTIMATED spend in USD, priced
 	// from model.pricing (and model.verify.pricing for the verify pass). It feeds the

@@ -86,10 +86,14 @@ func (a *Auto) runOne(ctx context.Context, inv providers.Investigation, act prov
 		a.log.Warn("auto paused; action not executed (kill-switch)", "op", act.Op, "target", target(act))
 		a.record(act, audit.DecisionSkipped, "paused")
 		return annotate("[auto: skipped — paused]")
-	case inv.Confidence < a.minConfidence:
-		a.log.Info("auto skipped: confidence below threshold", "confidence", inv.Confidence, "min", a.minConfidence)
-		a.record(act, audit.DecisionSkipped, fmt.Sprintf("confidence %.2f < %.2f", inv.Confidence, a.minConfidence))
-		return annotate(fmt.Sprintf("[auto: skipped — confidence %.2f < %.2f]", inv.Confidence, a.minConfidence))
+	case inv.NotReviewed():
+		a.log.Info("auto skipped: finding not reviewed", "op", act.Op, "target", target(act))
+		a.record(act, audit.DecisionSkipped, "not reviewed")
+		return annotate("[auto: skipped — not reviewed]")
+	case inv.ActionConfidence < a.minConfidence:
+		a.log.Info("auto skipped: confidence below threshold", "confidence", inv.ActionConfidence, "min", a.minConfidence)
+		a.record(act, audit.DecisionSkipped, fmt.Sprintf("confidence %.2f < %.2f", inv.ActionConfidence, a.minConfidence))
+		return annotate(fmt.Sprintf("[auto: skipped — confidence %.2f < %.2f]", inv.ActionConfidence, a.minConfidence))
 	case !act.Reversible:
 		a.log.Warn("auto refuses irreversible action", "op", act.Op, "target", target(act))
 		a.record(act, audit.DecisionSkipped, "irreversible")

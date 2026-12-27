@@ -813,6 +813,7 @@ func BuildInvestigator(ctx context.Context, cfg *config.Config, deps *Deps, appr
 		// ledger answers with zero values (as with cur.Confirmations).
 		TriggerHistory:            ledger,
 		Verify:                    true, // adversarial review of root causes before delivery/curation
+		RulesConfidence:           cfg.Investigation.Confidence == config.ConfidenceRules,
 		Metrics:                   metrics,
 		ModelProvider:             cfg.Model.Provider,
 		MaxSteps:                  cfg.Investigation.MaxSteps,

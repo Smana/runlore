@@ -44,6 +44,9 @@ type Runner struct {
 	// per-case catalog fixture and arms cosine-gated hybrid recall (matching
 	// production BuildCatalog + BuildModelAndTools).
 	Hybrid *HybridRecallConfig
+	// Review runs the adversarial review on every case, not only on those with a
+	// catalog. Rules delivers the rules' score (investigation.confidence: rules).
+	Review, Rules bool
 	// OnCaseDone, when set, is called after each case finishes its n repeats, in
 	// case order. RunN is sequential and holds every result until the whole campaign
 	// ends, so without this a nightly run emits nothing for its entire duration —
@@ -124,8 +127,10 @@ func (r *Runner) runOne(ctx context.Context, c Case) Result {
 		Tools:    tools,
 		Log:      r.Log,
 		Recall:   recall,
-		Verify:   recall != nil, // recall is untrusted; verify guards it (the property under test)
+		Verify:   r.Review || recall != nil, // recall is untrusted; verify guards it (the property under test)
 		OnRecall: func(d investigate.RecallDecision) { decision = d },
+
+		RulesConfidence: r.Rules,
 		// The same ceilings the production loop runs under: a case that would be
 		// nudged or hard-killed in production must be here too, or the campaign
 		// scores a loop no deployment ever runs.
@@ -148,6 +153,7 @@ func (r *Runner) runOne(ctx context.Context, c Case) Result {
 		return Result{Name: c.Name, Missing: []string{"no findings (loop did not submit)"}}
 	}
 	res := Score(c.Name, got, c.Expected)
+	res.finding = &got
 	res.RecallFired = decision.Fired
 	res.RecallShortCircuit = decision.ShortCircuited
 	if miss := checkRecall(c.ExpectRecall, decision); miss != "" {

@@ -54,7 +54,7 @@ func TestRecalledEntryShowsTheReviewerNoBody(t *testing.T) {
 	req := recalledOperatorNoteRequest()
 
 	rec := recalledInvestigation(req, e, 0.90)
-	review := renderForReview(req, rec, nil)
+	review := renderForReview(req, rec, nil, nil)
 
 	if !strings.Contains(review, e.Description) {
 		t.Errorf("the reviewer is no longer shown the recalled entry's description (%q):\n%s\n"+
@@ -112,8 +112,8 @@ func TestVerifyPathIgnoresEntryType(t *testing.T) {
 	asIncident := recalledOperatorNote()
 	asIncident.Type = "Incident"
 
-	got := renderForReview(req, recalledInvestigation(req, asConcept, 0.90), nil)
-	want := renderForReview(req, recalledInvestigation(req, asIncident, 0.90), nil)
+	got := renderForReview(req, recalledInvestigation(req, asConcept, 0.90), nil, nil)
+	want := renderForReview(req, recalledInvestigation(req, asIncident, 0.90), nil, nil)
 	if got != want {
 		t.Errorf("the verify review now differs by entry type:\nConcept:\n%s\nIncident:\n%s\n"+
 			"learning-loop.md §10 says the type is not read on this path — if that changed, the page's "+

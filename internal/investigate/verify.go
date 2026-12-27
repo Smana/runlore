@@ -37,8 +37,12 @@ rather than rejecting solely on a missing line. For each kept or downgraded root
 ungrounded_evidence the 0-based indices of any cited evidence items that do not trace to the tool
 transcript excerpt (empty array when all cited items trace).
 
+For each cause also answer: failure_seen (a tool result shows the failure itself), link_seen (a
+tool result shows how the cause leads to it, beyond timing) and depends_on_gaps (the numbers of
+the listed gaps the cause rests on, else empty).
+
 Call submit_verdicts once: one verdict per root cause by index, with a calibrated confidence,
-ungrounded_evidence indices, and a short reason.` + "\n\n" + untrusted.SystemNotice
+ungrounded_evidence indices, those answers and a short reason.` + "\n\n" + untrusted.SystemNotice
 
 const submitVerdictsName = "submit_verdicts"
 
@@ -50,7 +54,10 @@ func submitVerdictsSpec() providers.ToolSpec {
 		Schema: `{"type":"object","properties":{"verdicts":{"type":"array","items":{"type":"object","properties":` +
 			`{"index":{"type":"integer"},"verdict":{"type":"string","enum":["keep","downgrade","reject"]},` +
 			`"confidence":{"type":"number"},"reason":{"type":"string"},` +
-			`"ungrounded_evidence":{"type":"array","items":{"type":"integer"}}},"required":["index","verdict"]}}},"required":["verdicts"]}`,
+			`"ungrounded_evidence":{"type":"array","items":{"type":"integer"}},` +
+			`"failure_seen":{"type":"boolean"},"link_seen":{"type":"boolean"},` +
+			`"depends_on_gaps":{"type":"array","items":{"type":"integer"}}},` +
+			`"required":["index","verdict","failure_seen","link_seen"]}}},"required":["verdicts"]}`,
 	}
 }
 
@@ -60,6 +67,19 @@ type verdict struct {
 	Confidence         float64 `json:"confidence"`
 	Reason             string  `json:"reason"`
 	UngroundedEvidence []int   `json:"ungrounded_evidence"`
+	// Raw, so that an answer of the wrong type reads as "no" and loses nothing else.
+	FailureSeen   json.RawMessage `json:"failure_seen"`
+	LinkSeen      json.RawMessage `json:"link_seen"`
+	DependsOnGaps json.RawMessage `json:"depends_on_gaps"`
+}
+
+// reviewContext is what the loop knows that the review and its scoring need.
+type reviewContext struct {
+	shown []changeResult // every result of the tools that show changes, kept apart from the compacted history
+	gaps  []string       // the gaps as numbered for the review; set by verifyFindings
+	// afford reports whether a request of this many tokens still fits the spending
+	// limits. nil means no limit.
+	afford func(estimate int) bool
 }
 
 func parseVerdicts(args string) ([]verdict, error) {
@@ -88,12 +108,15 @@ func parseVerdicts(args string) ([]verdict, error) {
 // to a path that DID gather evidence downgrades sound findings on principle, as the
 // recall path once did (see confirmRecall).
 //
+// A call that fails or gives no usable verdict is made once more, spending limits
+// permitting. After that every cause is marked Unreviewed.
+//
 // The second return, verified, reports whether an adversarial review actually
 // happened: true when the returned investigation reflects a completed review
 // (including the trivial case of no root causes to review — there is nothing an
 // adversarial pass could reject), false when the review could not be completed (a
-// model error, or a response with no usable verdicts) and inv is returned exactly as
-// given.
+// model error, or a response with no usable verdicts) and inv is returned as given,
+// its causes marked Unreviewed.
 //
 // Callers differ in how load-bearing that signal is, and MUST differ deliberately:
 //   - The full-investigation call site (loop.go, after the ReAct loop) may ignore
@@ -109,7 +132,7 @@ func parseVerdicts(args string) ([]verdict, error) {
 //     is the ENTIRE adversarial check. Passing it through unreviewed on a model error
 //     would let untrusted catalog content bypass review by the simple expedient of the
 //     reviewer being unavailable.
-func (li *LoopInvestigator) verifyFindings(ctx context.Context, req Request, inv providers.Investigation, transcript []providers.Message, totals *providers.UsageTotals) (result providers.Investigation, verified bool) {
+func (li *LoopInvestigator) verifyFindings(ctx context.Context, req Request, inv providers.Investigation, transcript []providers.Message, totals *providers.UsageTotals, rc reviewContext) (result providers.Investigation, verified bool) {
 	if len(inv.RootCauses) == 0 {
 		return inv, true
 	}
@@ -117,14 +140,38 @@ func (li *LoopInvestigator) verifyFindings(ctx context.Context, req Request, inv
 	// otherwise reuse the main investigation model. Verify always runs (the honesty
 	// guarantee) — this only lowers its cost, it never disables it.
 	m := li.Verifier.modelOr(li.Model)
-	resp, err := m.Complete(ctx, providers.CompletionRequest{
+	rc.gaps = renderGaps(gapsFrom(ctx))
+	request := providers.CompletionRequest{
 		System:   verifyPrompt,
-		Messages: []providers.Message{{Role: "user", Content: renderForReview(req, inv, transcript)}},
+		Messages: []providers.Message{{Role: "user", Content: renderForReview(req, inv, transcript, rc.gaps)}},
 		Tools:    []providers.ToolSpec{submitVerdictsSpec()},
 		// Force the tool: a reviewer that answers in prose silently skips the
 		// honesty check (no verdicts ⇒ findings pass through unreviewed).
 		ToolChoice: submitVerdictsName,
-	})
+	}
+	for attempt := 1; ; attempt++ {
+		verds := li.askReviewer(ctx, m, request, req, len(inv.RootCauses), totals)
+		if verds != nil {
+			return applyVerdicts(li, req, inv, verds, transcriptExcerpt(transcript) != "", rc), true
+		}
+		if attempt == 2 || ctx.Err() != nil ||
+			(rc.afford != nil && !rc.afford(estimateTokens(request.System, request.Messages, request.Tools))) {
+			break
+		}
+	}
+	causes := slices.Clone(inv.RootCauses)
+	for i := range causes {
+		causes[i].Unreviewed = true
+	}
+	inv.RootCauses = causes
+	return inv, false
+}
+
+// askReviewer makes one review call. It returns nil when the call failed or gave no
+// verdict on any actual cause.
+func (li *LoopInvestigator) askReviewer(ctx context.Context, m providers.ModelProvider, request providers.CompletionRequest,
+	req Request, causes int, totals *providers.UsageTotals) []verdict {
+	resp, err := m.Complete(ctx, request)
 	// Count the verify completion toward the per-investigation token/cost total —
 	// BEFORE the failure branch, not after it. A reviewer that reported its prompt
 	// cost and then died mid-stream billed for those tokens all the same (the client
@@ -135,7 +182,7 @@ func (li *LoopInvestigator) verifyFindings(ctx context.Context, req Request, inv
 	}
 	if err != nil {
 		li.Log.Warn("verify pass failed; keeping findings as-is", "title", req.Title, "err", err)
-		return inv, false
+		return nil
 	}
 	var verds []verdict
 	for _, tc := range resp.ToolCalls {
@@ -150,29 +197,23 @@ func (li *LoopInvestigator) verifyFindings(ctx context.Context, req Request, inv
 		// practical outcome as an error. Logged distinctly (there is no `err` here) so
 		// this degenerate case is not silently indistinguishable from a genuine approval.
 		li.Log.Warn("verify pass returned no usable verdicts; keeping findings as-is", "title", req.Title)
-		return inv, false
+		return nil
 	}
-	// Non-empty is not the same as "a review happened". applyVerdicts keeps any cause
-	// the reviewer did not mention, so a response whose indices all fall outside
-	// [0, len(RootCauses)) — {"verdicts":[{"index":7,"verdict":"reject"}]} against a
-	// one-cause investigation — reviewed NOTHING while returning verified=true. On the
-	// recall path that lets catalog text short-circuit an incident stamped
-	// `Verified: true`; on the full path it launders an unreviewed finding.
+	// Non-empty is not the same as "a review happened": a response whose indices all
+	// fall outside [0, causes) — {"verdicts":[{"index":7,"verdict":"reject"}]} against a
+	// one-cause investigation — reviewed NOTHING. On the recall path that would let
+	// catalog text short-circuit an incident stamped `Verified: true`.
 	//
 	// Reachable exactly where this repo already documents flaky forced tool_choice
 	// (local OpenAI-compatible servers), which is when a fail-closed gate matters most.
-	covered := 0
 	for _, v := range verds {
-		if v.Index >= 0 && v.Index < len(inv.RootCauses) {
-			covered++
+		if v.Index >= 0 && v.Index < causes {
+			return verds
 		}
 	}
-	if covered == 0 {
-		li.Log.Warn("verify pass returned verdicts that reference no actual root cause; treating as unreviewed",
-			"title", req.Title, "verdicts", len(verds), "root_causes", len(inv.RootCauses))
-		return inv, false
-	}
-	return applyVerdicts(li, req, inv, verds, transcriptExcerpt(transcript) != ""), true
+	li.Log.Warn("verify pass returned verdicts that reference no actual root cause; treating as unreviewed",
+		"title", req.Title, "verdicts", len(verds), "root_causes", causes)
+	return nil
 }
 
 // applyVerdicts rewrites the investigation per the review: rejected root causes
@@ -181,7 +222,12 @@ func (li *LoopInvestigator) verifyFindings(ctx context.Context, req Request, inv
 // equal or LOWER it, never raise. So a verdict's confidence is applied as a
 // monotonic floor (min with the score the hypothesis entered with), both
 // per-hypothesis and for the recomputed overall confidence.
-func applyVerdicts(li *LoopInvestigator, req Request, inv providers.Investigation, verds []verdict, hasTranscript bool) providers.Investigation {
+//
+// Each judged cause is also scored by the rules (see Facts), except on a recalled
+// finding, whose confidence the recall pipeline computes. RulesConfidence says which of
+// the two scores is delivered. A cause the review did not mention cannot lead while a
+// judged one exists.
+func applyVerdicts(li *LoopInvestigator, req Request, inv providers.Investigation, verds []verdict, hasTranscript bool, ctx reviewContext) providers.Investigation {
 	byIndex := map[int]verdict{}
 	for _, v := range verds {
 		byIndex[v.Index] = v
@@ -199,6 +245,10 @@ func applyVerdicts(li *LoopInvestigator, req Request, inv providers.Investigatio
 		// path that discards a real, evidenced finding and forces the verdict to
 		// inconclusive, with nothing logged to say why.
 		verd := strings.ToLower(strings.TrimSpace(v.Verdict))
+		rc.Unreviewed = !ok
+		if ok && !inv.Recalled {
+			scoreCause(&rc, v, hasTranscript, ctx)
+		}
 		switch {
 		case !ok || verd == "keep":
 			// A keep carrying a confidence may only lower the score, never raise
@@ -239,20 +289,25 @@ func applyVerdicts(li *LoopInvestigator, req Request, inv providers.Investigatio
 			from = append(from, i)
 		}
 	}
-	kept, inv.Actions = sortByScore(kept, from, inv.Actions, len(inv.RootCauses))
+	rules := li.RulesConfidence && !inv.Recalled
+	kept, inv.Actions = sortByScore(kept, from, inv.Actions, len(inv.RootCauses), rules)
 	inv.RootCauses = kept
 	inv.SelfHealed = transientCause(kept) // the top cause may be the one the review dropped
-	inv.Verified = len(kept) > 0
 	if len(kept) == 0 && inv.Verdict != "" {
 		// Everything the model concluded was refuted by the adversarial pass — an
 		// actionable verdict would be a confident claim with no surviving support.
 		inv.Verdict = providers.VerdictInconclusive
 	}
-	var maxc float64
+	// A cause nobody judged adds nothing to the score while a judged one survived.
+	reviewedTop := len(kept) > 0 && !kept[0].Unreviewed
+	var modelMax, ruleMax float64
 	var tracedSum, totalSum int
 	for _, rc := range kept {
-		if rc.Confidence > maxc {
-			maxc = rc.Confidence
+		if !reviewedTop || !rc.Unreviewed {
+			modelMax = max(modelMax, rc.Confidence)
+		}
+		if !rc.Unreviewed {
+			ruleMax = max(ruleMax, rc.RuleConfidence)
 		}
 		if rc.Grounding != nil {
 			tracedSum += rc.Grounding.Traced
@@ -264,22 +319,83 @@ func applyVerdicts(li *LoopInvestigator, req Request, inv providers.Investigatio
 	} else {
 		inv.Grounding = nil
 	}
-	// Never raise the overall above what it was before the review.
-	inv.Confidence = min(preVerifyOverall, maxc)
+	// Never raise the model's overall above what it was before the review.
+	inv.ModelConfidence = min(preVerifyOverall, modelMax)
+	inv.Confidence = inv.ModelConfidence
+	inv.Reviewed = true
+	inv.Verified = reviewedTop
+	switch {
+	case inv.Recalled:
+		inv.ActionConfidence = inv.Confidence
+	case len(kept) > 0 && !reviewedTop:
+		inv.ActionConfidence = 0 // nothing runs on a finding that says "not reviewed"
+	default:
+		// The lower of the two, so the rules can never make RunLore act where the
+		// model's score would not.
+		inv.ActionConfidence = min(inv.ModelConfidence, ruleMax)
+	}
+	if rules && reviewedTop {
+		for i := range kept {
+			if !kept[i].Unreviewed {
+				kept[i].Confidence = kept[i].RuleConfidence
+			}
+		}
+		inv.Confidence = ruleMax
+		inv.ConfidenceFacts = kept[0].Facts
+	}
 	return inv
 }
 
-// sortByScore orders the surviving causes by confidence and carries the actions with them:
+// scoreCause records what the rules make of one judged cause. Code establishes what was
+// cited, whether the blamed change's diff was read and that something was read at all;
+// the rest is the reviewer's answers.
+func scoreCause(rc *providers.Hypothesis, v verdict, hasTranscript bool, ctx reviewContext) {
+	depends := gapNumbers(v.DependsOnGaps, len(ctx.gaps))
+	ref := strings.TrimSpace(rc.ChangeRef)
+	f := Facts{
+		FailureSeen:  hasTranscript && yes(v.FailureSeen),
+		LinkSeen:     hasTranscript && yes(v.LinkSeen),
+		Cited:        len(rc.Evidence),
+		BlamesChange: blamesChange(ref),
+		ChangeRead:   changeRead(ref, ctx.shown),
+		DependsOnGap: len(depends) > 0,
+	}
+	if hasTranscript {
+		f.Traced = buildGrounding(v.UngroundedEvidence, f.Cited).Traced
+	}
+	rc.RuleConfidence, rc.Facts = f.Score(), f.String()
+	rc.Gaps = nil
+	for _, i := range depends {
+		rc.Gaps = append(rc.Gaps, ctx.gaps[i])
+	}
+}
+
+// sortByScore orders the surviving causes, judged ones first and then by the delivered
+// score (the rules' when rules is set, the model's breaking ties), and carries the actions with them:
 // kept[k] was cause from[k] of total. An action of a rejected cause is dropped — a
 // remediation motivated by a rejected hypothesis must not survive the review (the exact
 // failure the verify pass exists to prevent) — and so is one that names no cause, once any
 // cause was rejected.
-func sortByScore(kept []providers.Hypothesis, from []int, actions []providers.Action, total int) ([]providers.Hypothesis, []providers.Action) {
+func sortByScore(kept []providers.Hypothesis, from []int, actions []providers.Action, total int, rules bool) ([]providers.Hypothesis, []providers.Action) {
 	order := make([]int, len(kept))
 	for i := range order {
 		order[i] = i
 	}
-	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(kept[b].Confidence, kept[a].Confidence) })
+	slices.SortStableFunc(order, func(a, b int) int {
+		x, y := kept[a], kept[b]
+		if x.Unreviewed != y.Unreviewed {
+			if x.Unreviewed {
+				return 1
+			}
+			return -1
+		}
+		if rules {
+			if c := cmp.Compare(y.RuleConfidence, x.RuleConfidence); c != 0 {
+				return c
+			}
+		}
+		return cmp.Compare(y.Confidence, x.Confidence)
+	})
 	sorted := make([]providers.Hypothesis, len(kept))
 	moved := map[int]int{} // index before the review -> index after it
 	for i, k := range order {
@@ -343,7 +459,7 @@ func clampUngrounded(raw []int, total int) []int {
 // renderForReview presents the incident + ranked root causes (with their evidence)
 // for the adversarial reviewer to judge, followed by a bounded, redacted excerpt of
 // the tool transcript so groundedness can be verified against the actual tool output.
-func renderForReview(req Request, inv providers.Investigation, transcript []providers.Message) string {
+func renderForReview(req Request, inv providers.Investigation, transcript []providers.Message, gaps []string) string {
 	var b strings.Builder
 	incident := fmt.Sprintf("Incident: %s. Workload: %s/%s. Reason: %s.",
 		req.Title, req.Workload.Namespace, req.Workload.Name, req.Reason)
@@ -360,6 +476,14 @@ func renderForReview(req Request, inv providers.Investigation, transcript []prov
 	}
 	b.WriteString(untrusted.Wrap("proposed_findings", strings.TrimSuffix(causes.String(), "\n")))
 	b.WriteByte('\n')
+	if len(gaps) > 0 {
+		var list strings.Builder
+		for i, g := range gaps {
+			fmt.Fprintf(&list, "[%d] %s\n", i, g)
+		}
+		fmt.Fprintf(&b, "\nGaps (what could not be read):\n%s\n",
+			untrusted.Wrap("gaps", strings.TrimSuffix(list.String(), "\n")))
+	}
 	if ex := transcriptExcerpt(transcript); ex != "" {
 		fmt.Fprintf(&b, "\nTool transcript excerpt (every tool result in order, long ones cut in the middle — "+
 			"check each cited evidence against it):\n%s", untrusted.Wrap("tool_transcript", ex))
@@ -367,12 +491,13 @@ func renderForReview(req Request, inv providers.Investigation, transcript []prov
 	return b.String()
 }
 
-// maxVerifyTranscriptBytes hard-caps the tool-transcript excerpt fed into the verify pass.
+// MaxTranscriptExcerptBytes hard-caps the tool-transcript excerpt fed into the verify pass,
+// and into the eval judge, so that the judge sees what the review saw.
 // The reviewer lists each cited item it cannot trace and marks the cause down for it, so this
 // must hold the evidence of a whole investigation: at 4000 it held the last two or three
 // results, and correct findings came back with most of their evidence untraced. About 16k
 // tokens, well under what the loop itself sends in one request.
-const maxVerifyTranscriptBytes = 64_000
+const MaxTranscriptExcerptBytes = 64_000
 
 // excerptCut marks where the middle of a long tool result was left out.
 const excerptCut = "\n… [cut] …\n"
@@ -380,7 +505,7 @@ const excerptCut = "\n… [cut] …\n"
 // transcriptExcerpt builds a bounded excerpt of the tool results in a loop's message
 // history, for grounding the verify pass. Every result is in it, in order, behind the name of
 // its tool: short ones whole, long ones cut in the middle to an equal share of
-// maxVerifyTranscriptBytes. Tool output is ALREADY redacted when it enters history (loop.go's
+// MaxTranscriptExcerptBytes. Tool output is ALREADY redacted when it enters history (loop.go's
 // egress boundary); redact.Secrets is re-applied here, before the cut can split a secret, as
 // idempotent defense in depth. Returns "" when there are no tool results — a loop that
 // concluded without calling a tool, or a recall whose confirm step gathered nothing (a
@@ -407,7 +532,7 @@ func transcriptExcerpt(transcript []providers.Message) string {
 		block := fmt.Sprintf("[%s] %s", cmp.Or(names[m.ToolCallID], "tool"), redact.Secrets(raw))
 		blocks, sizes = append(blocks, block), append(sizes, len(block)+1) // +1 for the join newline
 	}
-	share := excerptShare(sizes, maxVerifyTranscriptBytes) - 1
+	share := excerptShare(sizes, MaxTranscriptExcerptBytes) - 1
 	for i, b := range blocks {
 		if len(b) > share {
 			blocks[i] = cutMiddle(b, share)

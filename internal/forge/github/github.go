@@ -455,8 +455,16 @@ func issueTitle(inv providers.Investigation) string {
 
 func issueBody(inv providers.Investigation) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Confidence %.0f%%.\n\n", inv.Confidence*100)
+	if inv.NotReviewed() {
+		b.WriteString("Not reviewed.\n\n")
+	} else {
+		fmt.Fprintf(&b, "Confidence %.0f%%.\n\n", inv.Confidence*100)
+	}
 	for i, rc := range inv.RootCauses {
+		if rc.Unreviewed {
+			fmt.Fprintf(&b, "%d. %s (not reviewed)\n", i+1, rc.Summary)
+			continue
+		}
 		fmt.Fprintf(&b, "%d. %s (%.0f%%)\n", i+1, rc.Summary, rc.Confidence*100)
 	}
 	for _, u := range inv.Unresolved {

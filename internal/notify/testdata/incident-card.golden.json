@@ -1097,5 +1097,136 @@
       ],
       "text": "🔍 KubeNodeNotReady on ip-10-20-24-144.ec2.internal (tmem175-0): transient, self-healed Karpenter node churn — no application impact — Inconclusive (confidence not stated)"
     }
+  },
+  {
+    "fixture": "not_reviewed",
+    "card": {
+      "blocks": [
+        {
+          "text": {
+            "emoji": true,
+            "text": "🔍 payments-api returns 502",
+            "type": "plain_text"
+          },
+          "type": "header"
+        },
+        {
+          "text": {
+            "text": "🔥 *Action required*",
+            "type": "mrkdwn"
+          },
+          "type": "section"
+        },
+        {
+          "elements": [
+            {
+              "text": "⚪ *not reviewed*",
+              "type": "mrkdwn"
+            }
+          ],
+          "type": "context"
+        },
+        {
+          "text": {
+            "text": "*Why:* the readiness probe path changed",
+            "type": "mrkdwn"
+          },
+          "type": "section"
+        },
+        {
+          "elements": [
+            {
+              "text": "_…1 more hypothesis below_",
+              "type": "mrkdwn"
+            }
+          ],
+          "type": "context"
+        },
+        {
+          "type": "divider"
+        },
+        {
+          "text": {
+            "text": "*🛠 No next steps proposed* — the verdict says a human should act, but the investigation did not supply a remedy. Work from the analysis above and any data gaps in the thread.",
+            "type": "mrkdwn"
+          },
+          "type": "section"
+        },
+        {
+          "type": "divider"
+        },
+        {
+          "text": {
+            "text": "*Full analysis*",
+            "type": "mrkdwn"
+          },
+          "type": "section"
+        },
+        {
+          "text": {
+            "text": "*1. the readiness probe path changed*  `not reviewed`",
+            "type": "mrkdwn"
+          },
+          "type": "section"
+        },
+        {
+          "text": {
+            "text": "*2. the database is out of connections*  `not reviewed`",
+            "type": "mrkdwn"
+          },
+          "type": "section"
+        }
+      ],
+      "text": "🔍 payments-api returns 502 — Action required (not reviewed)"
+    }
+  },
+  {
+    "fixture": "scored_by_rules",
+    "card": {
+      "blocks": [
+        {
+          "text": {
+            "emoji": true,
+            "text": "🔍 payments-api returns 502",
+            "type": "plain_text"
+          },
+          "type": "header"
+        },
+        {
+          "text": {
+            "text": "🔥 *Action required*",
+            "type": "mrkdwn"
+          },
+          "type": "section"
+        },
+        {
+          "elements": [
+            {
+              "text": "🟢 *High confidence* · 80%\n_failure seen, link seen, 4 of 5 citations found_",
+              "type": "mrkdwn"
+            }
+          ],
+          "type": "context"
+        },
+        {
+          "text": {
+            "text": "*Why:* the readiness probe path changed",
+            "type": "mrkdwn"
+          },
+          "type": "section"
+        },
+        {
+          "type": "divider"
+        },
+        {
+          "text": {
+            "text": "*🛠 No next steps proposed* — the verdict says a human should act, but the investigation did not supply a remedy. Work from the analysis above and any data gaps in the thread.",
+            "type": "mrkdwn"
+          },
+          "type": "section"
+        }
+      ],
+      "text": "🔍 payments-api returns 502 — Action required (High confidence · 80%)"
+    }
   }
 ]

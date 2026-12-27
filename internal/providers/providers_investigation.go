@@ -86,7 +86,18 @@ type Investigation struct {
 	// notifiers render each as "not checked: …" ahead of DataGaps.
 	Unchecked  []string
 	Confidence float64
-	Grounding  *EvidenceGrounding `json:"grounding,omitempty"` // server-computed rollup across surviving RootCauses; nil when unmeasured
+	// The next five are set by RunLore from the review, never by the model.
+	Reviewed bool // the adversarial review ran and judged at least one cause
+	// ModelConfidence is the score the model and the review's verdicts give, whichever
+	// score Confidence delivers.
+	ModelConfidence float64
+	// ActionConfidence is what automatic actions read: the lower of the model's score and
+	// the rules'. Zero on a finding that was not reviewed.
+	ActionConfidence float64
+	// ConfidenceFacts is the line of facts behind a score the rules computed; empty when
+	// Confidence is the model's.
+	ConfidenceFacts string
+	Grounding       *EvidenceGrounding `json:"grounding,omitempty"` // server-computed rollup across surviving RootCauses; nil when unmeasured
 	// Resolutions are the fixes RunLore verified after merge. Set by RunLore at
 	// runtime, never by the model.
 	Resolutions []AppliedResolution
@@ -165,6 +176,12 @@ type Investigation struct {
 	// Notifiers render it only when Prior == nil (the recurrence block already covers the
 	// "seen before" case — don't double-render).
 	MatchedKnowledge *MatchedEntry
+}
+
+// NotReviewed reports that the review was tried and did not judge the leading cause, so
+// no confidence is shown for the finding.
+func (inv Investigation) NotReviewed() bool {
+	return len(inv.RootCauses) > 0 && inv.RootCauses[0].Unreviewed
 }
 
 // UnaccountedInconclusive reports whether inv claims it could not determine the
@@ -341,4 +358,12 @@ type Hypothesis struct {
 	// Transient marks a cause of the "transient" category. It only feeds
 	// Investigation.SelfHealed.
 	Transient bool `json:"-"`
+	// The rest is set by RunLore from the review. RuleConfidence is the score the rules
+	// compute from the facts that Facts states, and Gaps are the unchecked things the
+	// cause rests on. Unreviewed marks a cause the review was asked about and did not
+	// judge: no confidence is shown for it.
+	RuleConfidence float64
+	Facts          string
+	Gaps           []string
+	Unreviewed     bool
 }

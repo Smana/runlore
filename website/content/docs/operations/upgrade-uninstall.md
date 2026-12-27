@@ -5,6 +5,41 @@ weight: 30
 
 How to upgrade RunLore in place, what survives a restart, and how to remove it cleanly.
 
+## Changes in 0.23.0
+
+**Evidence you can trust: tools say what they could not read, and a score computed from facts is
+logged next to the model's.** Nothing to do before you upgrade: the delivered confidence stays the
+model's.
+
+**New setting**
+
+| Key | Default | Other value |
+|---|---|---|
+| `investigation.confidence` | `model` | `rules`: deliver the [score computed from facts]({{< relref "/docs/concepts/design.md#the-score" >}}) |
+
+**What changes for you, whatever the setting**
+
+- **A failed review is tried once more.** The second call is billed to the investigation. After a
+  second failure the finding says `not reviewed` instead of a percentage, and nothing runs on it. The
+  webhook payload then has `not_reviewed: true` and `confidence: 0`.
+- **A cause the review did not mention** is marked `not reviewed` and no longer leads the finding.
+- **`actions.mode: auto`** uses the lower of the model's score and the computed one, so it can act
+  less often than before, never more. Read `msg=confidence` in the logs to see both.
+- **The review asks three more questions**, and `lore eval`'s judge now reads as much of the tool
+  transcript as the review does, so judging costs more tokens.
+
+- **Findings list what could not be checked**, as `not checked: …` lines under Data gaps and in the
+  webhook payload's `unchecked`. A namespace `pod_logs` may not read appears there too.
+- **"(reversible)" is decided by code.** A suggestion that can lose data says `⚠️ may lose data, check
+  first`. With `actions.allow.reversible_only`, such a suggestion is withheld.
+- **`revert_pr` is offered less often**: only for a commit whose own diff was shown, so never when a
+  failing app is several commits behind.
+- **`kube_events` groups similar events**, `pod_logs`, `controller_logs` and `incident_timeline` keep
+  the newest lines, and a Flux owner that is not Ready is no longer reported as drift.
+
+**Before you set `rules`**, run `lore eval --confidence-report -n 5` with your model: it replays the
+recorded incidents and prints both scores side by side.
+
 ## Changes in 0.22.0
 
 **RunLore now tries not to lose an incident, and says so when it gives up on one.** Check one thing

@@ -48,7 +48,7 @@ func TestVerdictsSelfHealedFollowsTheSurvivingCause(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			out := applyVerdicts(li, Request{}, inv, []verdict{{Index: tc.drop, Verdict: "reject"}}, false)
+			out := applyVerdicts(li, Request{}, inv, []verdict{{Index: tc.drop, Verdict: "reject"}}, false, reviewContext{})
 			if out.SelfHealed != tc.want {
 				t.Fatalf("SelfHealed = %v, want %v", out.SelfHealed, tc.want)
 			}

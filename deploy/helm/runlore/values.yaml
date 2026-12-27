@@ -157,6 +157,10 @@ config:
     # max_cost_per_investigation: 2.50
     # Cap each tool result fed back to the model (truncates large logs/diffs). -1 = unlimited.
     max_tool_output_bytes: 32768
+    # Which score a finding delivers: "model" (default), the model's own, or "rules",
+    # computed by code from what the review established. Both are logged, and
+    # actions.mode: auto always uses the lower one.
+    # confidence: model
     # How mid-loop history compaction treats the older tool outputs it elides once the
     # estimate crosses the compaction target: 0.7x the PER-REQUEST budget, itself a
     # quarter of max_tokens_per_investigation. "elide" (default) drops their

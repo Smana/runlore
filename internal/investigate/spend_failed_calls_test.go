@@ -114,6 +114,9 @@ func TestFailedVerifyPassIsChargedToTheInvestigation(t *testing.T) {
 		// step 1: the verify pass reports its prompt cost and then dies mid-stream.
 		{resp: providers.CompletionResponse{Usage: providers.Usage{InputTokens: 4_000, OutputTokens: 20}},
 			err: errors.New("read stream: unexpected EOF")},
+		// step 2: the retry, which fails the same way and is billed too.
+		{resp: providers.CompletionResponse{Usage: providers.Usage{InputTokens: 4_000, OutputTokens: 20}},
+			err: errors.New("read stream: unexpected EOF")},
 	}}
 	var got providers.Investigation
 	li := &LoopInvestigator{
@@ -126,11 +129,11 @@ func TestFailedVerifyPassIsChargedToTheInvestigation(t *testing.T) {
 	if err := li.Investigate(context.Background(), Request{Title: "verify-down", Fingerprint: "fp-vd"}); err != nil {
 		t.Fatalf("Investigate: %v", err)
 	}
-	if want := 5_000; got.Usage.InputTokens != want {
+	if want := 9_000; got.Usage.InputTokens != want {
 		t.Fatalf("the failed verify pass's reported input tokens must be in the investigation's total: "+
-			"got %d, want %d (1000 loop + 4000 verify)", got.Usage.InputTokens, want)
+			"got %d, want %d (1000 loop + 2x4000 verify)", got.Usage.InputTokens, want)
 	}
-	if want := 70; got.Usage.OutputTokens != want {
+	if want := 90; got.Usage.OutputTokens != want {
 		t.Fatalf("the failed verify pass's reported output tokens must be in the total: got %d, want %d",
 			got.Usage.OutputTokens, want)
 	}

@@ -283,6 +283,9 @@ func Format(inv providers.Investigation) string {
 	if note := recallConfidenceNote(inv, pct); note != "" {
 		fmt.Fprintf(&b, "   (%s)\n", note)
 	}
+	if inv.ConfidenceFacts != "" {
+		fmt.Fprintf(&b, "   (%s)\n", inv.ConfidenceFacts)
+	}
 	// Seen-before block: only when this is a repeat of a known incident (a first
 	// sighting — Occurrences ≤ 1, or 0 = ledger disabled — prints nothing). When
 	// the completion pipeline found the merged KB entry for this incident
@@ -347,9 +350,12 @@ func Format(inv providers.Investigation) string {
 	for i, rc := range inv.RootCauses {
 		// An unstated per-cause confidence renders as nothing rather than "(0%)" —
 		// same reason as the headline; see confidenceText.
-		if rc.Confidence > 0 {
+		switch {
+		case rc.Unreviewed:
+			fmt.Fprintf(&b, "%d. *%s* (not reviewed)\n", i+1, rc.Summary)
+		case rc.Confidence > 0:
 			fmt.Fprintf(&b, "%d. *%s* (%.0f%%)\n", i+1, rc.Summary, rc.Confidence*100)
-		} else {
+		default:
 			fmt.Fprintf(&b, "%d. *%s*\n", i+1, rc.Summary)
 		}
 		// The change the root cause pins the incident on — previously rendered only
