@@ -30,6 +30,8 @@ type Client struct {
 	headers    map[string]string // static extra request headers (e.g. X-Scope-OrgID)
 	maxLines   int               // per-query line cap (Loki `limit` param)
 	levelField string            // severity label Hits splits by; "" ⇒ defaultLevelField
+	nsField    string            // label the namespace limit matches on
+	namespaces []string          // namespace limit; nil ⇒ none
 	http       *http.Client
 }
 
@@ -117,6 +119,10 @@ func (c *Client) queryRange(ctx context.Context, v url.Values) (queryResponse, e
 // exactly the limit, more entries likely matched and the shared truncation
 // sentinel is appended (providers.TruncationLine).
 func (c *Client) Query(ctx context.Context, query string, w providers.TimeWindow) (providers.LogResult, error) {
+	query, err := c.limit(ctx, query)
+	if err != nil {
+		return nil, err
+	}
 	v := url.Values{
 		"query":     {query},
 		"limit":     {strconv.Itoa(c.maxLines)},
@@ -225,6 +231,10 @@ func (c *Client) Hits(ctx context.Context, query string, w providers.TimeWindow,
 		step = time.Minute
 	}
 	stepStr := fmt.Sprintf("%ds", int(step.Seconds()))
+	query, err := c.limit(ctx, query)
+	if err != nil {
+		return nil, err
+	}
 	metricQ := fmt.Sprintf("sum by (%s) (count_over_time(%s [%s]))", c.levelField, query, stepStr)
 	v := url.Values{"query": {metricQ}, "step": {stepStr}}
 	setWindow(v, w)
@@ -337,6 +347,10 @@ func collapseNums(msg string) string { return reNumToken.ReplaceAllString(msg, "
 // degrades to labels-only; only both failing is an error.
 func (c *Client) FieldNames(ctx context.Context, query string, w providers.TimeWindow) ([]providers.FieldCount, error) {
 	var out []providers.FieldCount
+	query, err := c.limit(ctx, query)
+	if err != nil {
+		return nil, err
+	}
 
 	lv := url.Values{"query": {query}}
 	setWindow(lv, w)

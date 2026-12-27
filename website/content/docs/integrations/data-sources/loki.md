@@ -62,6 +62,17 @@ kubectl -n runlore logs deploy/runlore | grep -E 'tool=query_logs|tool=logs_erro
   `logs: { fields: { level_field: level, unpack_pipe: logfmt } }` (or `unpack_pipe: json`, matching
   your collector) to get level filtering working on Loki 2.x.
 
+## Limiting namespaces
+
+Set `investigation.log_namespaces` to limit every search to those namespaces plus the incident's
+own. Loki has no request parameter for this, so RunLore adds a namespace matcher to every stream
+selector. A query it cannot read with certainty is refused: `/` or `'` outside a string, an
+unfinished string or selector. The namespace field must be a Loki label. Before Loki 3.0,
+`/loki/api/v1/labels` may ignore the query and return label **names** (never log lines) from all
+namespaces.
+
+See [Security model → log database limit]({{< relref "/docs/security/security-model.md#log-database-limit" >}}).
+
 ## Reference
 
 - [Configuration → Other top-level keys]({{< relref "/docs/configuration/configuration.md#other-top-level-keys" >}})

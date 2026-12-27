@@ -20,6 +20,7 @@ import (
 	"github.com/Smana/runlore/internal/action"
 	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/embed"
+	"github.com/Smana/runlore/internal/logs"
 	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/provenance"
 	"github.com/Smana/runlore/internal/providers"
@@ -387,6 +388,8 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 	// originating workload (the alert/failure subject is always a legitimate action
 	// target), augmented by what_changed and the gitops inspector tools. reviewActions
 	// consults the set to guard executable targets (see guardUnobservedTargets).
+	// The limited log clients read this namespace in addition to log_namespaces.
+	ctx = logs.WithIncidentNamespace(ctx, req.Workload.Namespace)
 	ctx = WithObservedResources(ctx, req.Workload)
 	ctx = WithObservedChanges(ctx)
 	// What the tools could not read, named on whatever finding this run delivers.

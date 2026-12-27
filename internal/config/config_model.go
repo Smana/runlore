@@ -71,6 +71,12 @@ type Investigation struct {
 	// (e.g. [flux-system]); empty means the incident namespace only.
 	PodLogNamespaces []string `yaml:"pod_log_namespaces"`
 
+	// LogNamespaces limits every log-database search (query_logs, logs_error_summary,
+	// discover_log_fields) to these namespaces plus the incident's own. Absent: no
+	// limit. Present and empty: the incident's namespace only. The log clients enforce
+	// it, so no query the model writes can widen it.
+	LogNamespaces []string `yaml:"log_namespaces"`
+
 	// ProgressUpdates opts into interim progress notifications during a long
 	// investigation. Off by default (zero behaviour change, zero extra model calls).
 	ProgressUpdates ProgressUpdates `yaml:"progress_updates"`

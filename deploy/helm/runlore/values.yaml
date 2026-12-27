@@ -185,6 +185,10 @@ config:
     # rbac.controllerLogNamespaces so the two stay in sync automatically — set it
     # explicitly ONLY to widen/narrow beyond the RBAC scope.
     # pod_log_namespaces: [flux-system]
+    # Limit every search in the log database (query_logs and the other log tools) to
+    # these namespaces plus the incident's own. UNSET means no limit: pod_log_namespaces
+    # above limits pod_logs alone. [] means the incident's own namespace only.
+    # log_namespaces: [flux-system]
     coalesce:
       enabled: true             # fold a correlated alert storm into ONE investigation
       # debounce: 30s           # flush batch quiet for this long

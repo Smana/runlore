@@ -1041,6 +1041,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("logs.provider must be %q, %q, %q, %q, or empty (auto-detect); got %q",
 			LogsProviderVictoriaLogs, LogsProviderLoki, LogsProviderElasticsearch, LogsProviderOpenSearch, c.Logs.Provider)
 	}
+	if err := c.validateLogNamespaces(); err != nil {
+		return err
+	}
 	// logs.index goes straight into the request PATH
 	// (internal/logs/elasticsearch.Client.indexPath). The client escapes it, so a
 	// malformed value can no longer change the request's shape — but escaping

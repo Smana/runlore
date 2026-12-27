@@ -80,6 +80,13 @@ tools:**
 - The error-volume histogram is corpus-wide and server-side (`log.level` is `keyword`-typed under
   ECS).
 
+## Limiting namespaces
+
+`investigation.log_namespaces` works as on [Elasticsearch]({{< relref "elasticsearch.md#limiting-namespaces" >}}):
+a `filter` clause on a `keyword` namespace field, and no `discover_log_fields` under a limit.
+
+See [Security model → log database limit]({{< relref "/docs/security/security-model.md#log-database-limit" >}}).
+
 ## Reference
 
 - [Configuration → Other top-level keys]({{< relref "/docs/configuration/configuration.md#other-top-level-keys" >}})

@@ -322,6 +322,13 @@ incident webhook. Known keys: `alertmanager`, `gitops`, `pagerduty`, `custom`.
   `rbac.controllerLogNamespaces`** when you leave `config.investigation.pod_log_namespaces` unset, so the
   app-layer allowlist and the RBAC scope stay in sync automatically — set it explicitly only to widen or
   narrow beyond the RBAC scope. See [Security model → least-privilege RBAC]({{< relref "security-model.md" >}}).
+  It limits `pod_logs` only. The log database has its own list, `log_namespaces`.
+- `log_namespaces` — **limit on the log database** (`query_logs`, `logs_error_summary`,
+  `discover_log_fields`). When set, every search reads only these namespaces plus the incident's own.
+  **Absent ⇒ no limit** (the default). **`[]` ⇒ the incident's namespace only**; an incident without a
+  namespace (a node alert) then reads no logs. Names must be exact: patterns are refused at start.
+  RunLore enforces it on each request, so the model's query cannot widen it. It does not cover MCP
+  tools that reach a log database. See [Security model → log database limit]({{< relref "security-model.md#log-database-limit" >}}).
 
 ### `catalog` — the knowledge base & instant recall
 - `dir` — local OKF bundle / git-sync mirror path; `git` — `url`, `branch` (default `main`), `interval`
