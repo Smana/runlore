@@ -216,3 +216,25 @@ func TestKubeEventsToolZeroTimeOmitted(t *testing.T) {
 		t.Fatalf("kube_events must omit a zero timestamp, got:\n%s", out)
 	}
 }
+
+// Several workloads can fail in one namespace, so a group's mark names the pods that left.
+func TestKubeEventsNamesThePodsThatLeft(t *testing.T) {
+	var events []providers.KubeEvent
+	for _, p := range []string{"api-1", "web-1", "web-2", "web-3", "web-4"} {
+		events = append(events, providers.KubeEvent{Type: "Warning", Reason: "Unhealthy", Object: "Pod/" + p, Message: "probe failed", Count: 1})
+	}
+	for want, living := range map[string][]string{
+		"[1 of 5 pods gone or terminating: web-2]":                  {"api-1", "web-1", "web-3", "web-4"},
+		"[4 of 5 pods gone or terminating: web-1, web-2, web-3, …]": {"api-1"},
+		"[all pods gone or terminating]":                            nil,
+	} {
+		var pods []providers.PodStatus
+		for _, p := range living {
+			pods = append(pods, providers.PodStatus{Name: p})
+		}
+		out, err := KubeEventsTool{Kube: fakeKube{events: events, pods: pods}}.Call(context.Background(), `{"namespace":"apps"}`)
+		if err != nil || !strings.Contains(out, want) {
+			t.Errorf("want %q (err %v) in:\n%s", want, err, out)
+		}
+	}
+}

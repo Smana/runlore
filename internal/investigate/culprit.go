@@ -17,7 +17,8 @@ import (
 
 // CulpritChecker looks for signs that an entry's blamed resource is failing now.
 type CulpritChecker interface {
-	// Signs returns what shows ref ("namespace/name") failing, or nothing.
+	// Signs returns what shows ref failing, or nothing. ref is "namespace/name", which
+	// may follow a kind: "kind.group://namespace/name".
 	Signs(ctx context.Context, ref string) ([]string, error)
 }
 
@@ -41,11 +42,12 @@ type KubeCulprit struct {
 var _ CulpritChecker = KubeCulprit{}
 
 // Signs returns the unhealthy pods, then the recent Warning events, of the objects
-// named after ref, pods counting as their controller. A ref that is not
-// "namespace/name" (a bare namespace, an ARN) has no signs.
+// named after ref, pods counting as their controller. A kind in ref is not compared:
+// what fails is often an object that the named one manages, under the same name. A ref
+// without a namespace and a name (a bare namespace, an ARN) has no signs.
 func (k KubeCulprit) Signs(ctx context.Context, ref string) ([]string, error) {
-	ns, name, _ := strings.Cut(ref, "/")
-	if ns == "" || name == "" || strings.ContainsAny(name, "/:") {
+	ns, name, _ := strings.Cut(plainRef(ref), "/")
+	if ns == "" || name == "" || strings.ContainsAny(ns, ":") || strings.ContainsAny(name, "/:") {
 		return nil, nil
 	}
 	if k.Kube == nil {

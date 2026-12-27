@@ -56,7 +56,8 @@ upgrade:
   `metrics.url` and `logs.url`, to any destination. Review this if you relied on only 443 and 6443,
   and use `networkPolicy.strict: true` to open nothing by itself. It applies to the pod's port, which
   can differ from the Service's (Hubble Relay: 80 and 4245).
-- **The volume is kept** by `helm uninstall` and by a switch to a StatefulSet.
+- **The volume is kept** by `helm uninstall` and by a switch to a StatefulSet. The StatefulSet starts on
+  a new, empty volume: see [how to copy the old one](#moving-from-a-deployment-to-a-statefulset).
 - **`podSecurityContext.fsGroup: 65532`** is now the default, so RunLore can write to a block
   storage volume. The files on the volume get that group at the next start. On OpenShift, set
   `podSecurityContext.fsGroup: null`.
@@ -425,6 +426,43 @@ and PodDisruptionBudget. It does **not** remove three things, which you must cle
 
 The knowledge-catalog **Git repo** is yours and is untouched by any of the above — that's the point:
 your accumulated knowledge is portable and outlives the deployment.
+
+## Moving from a Deployment to a StatefulSet
+
+Each StatefulSet replica has a volume of its own, `catalog-<release>-0` for the first one. It starts
+empty. The outcome ledger and the audit log stay on the old volume, `<release>-data`, until you copy
+them. Switch with `workloadKind: StatefulSet`, then, for a release called `runlore`:
+
+```bash
+kubectl -n runlore scale statefulset/runlore --replicas=0
+kubectl -n runlore wait --for=delete pod/runlore-0 --timeout=2m
+kubectl -n runlore apply -f - <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: runlore-copy
+spec:
+  restartPolicy: Never
+  securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532}
+  containers:
+    - name: copy
+      image: busybox:1.37
+      command: ["sh", "-c", "cd /old && tar -c --exclude=./lost+found . | tar -x -C /new && ls -lA /new"]
+      volumeMounts:
+        - {name: old, mountPath: /old, readOnly: true}
+        - {name: new, mountPath: /new}
+  volumes:
+    - {name: old, persistentVolumeClaim: {claimName: runlore-data}}
+    - {name: new, persistentVolumeClaim: {claimName: catalog-runlore-0}}
+EOF
+kubectl -n runlore wait --for=jsonpath='{.status.phase}'=Succeeded pod/runlore-copy --timeout=5m
+kubectl -n runlore logs runlore-copy && kubectl -n runlore delete pod runlore-copy
+kubectl -n runlore scale statefulset/runlore --replicas=1
+```
+
+This replaces what RunLore wrote on the new volume since the switch. Under Flux, suspend the
+`HelmRelease` first, or it can scale RunLore up again during the copy. The old volume is kept: delete
+it yourself once you have checked the new one.
 
 ## StatefulSet upgrades from chart ≤ 0.7.0: one-time recreate
 

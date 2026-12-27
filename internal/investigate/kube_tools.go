@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -245,14 +246,18 @@ func (l leftPods) mark(object string) string {
 	return ""
 }
 
-// groupMark says how many of a group's pods have left or are leaving.
+// maxNamedLeft bounds how many pods a group's mark names.
+const maxNamedLeft = 3
+
+// groupMark says which of a group's pods have left or are leaving.
 func (l leftPods) groupMark(g eventGroup) string {
-	n := 0
+	var left []string
 	for o := range g.objects {
 		if l.state[o] != "" {
-			n++
+			left = append(left, strings.TrimPrefix(o, "Pod/"))
 		}
 	}
+	n := len(left)
 	switch {
 	case n == 0:
 		return ""
@@ -261,7 +266,12 @@ func (l leftPods) groupMark(g eventGroup) string {
 	case n == len(g.objects):
 		return " [all pods gone or terminating]"
 	}
-	return fmt.Sprintf(" [%d of %d pods gone or terminating]", n, len(g.objects))
+	slices.Sort(left)
+	more := ""
+	if n > maxNamedLeft {
+		left, more = left[:maxNamedLeft], ", …"
+	}
+	return fmt.Sprintf(" [%d of %d pods gone or terminating: %s%s]", n, len(g.objects), strings.Join(left, ", "), more)
 }
 
 // writeEventGroup renders one group as one line, led by its newest time.
