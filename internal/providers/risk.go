@@ -60,6 +60,18 @@ var (
 		"rm mkfs wipefs shred flushall flushdb")
 	lossParticiples = wordSet("deleted dropped wiped purged truncated pruned formatted reformatted forced destroyed")
 
+	// removalWords lose data only when what they act on holds some: "remove the backups", but
+	// not "remove the memory limit". The object ends at the first linkWord.
+	removalWords = wordSet("remove removes removing clear clears clearing empty empties emptying erase erases " +
+		"erasing clean cleans cleaning overwrite overwrites overwriting reset resets resetting " +
+		"recreate recreates recreating")
+	removalParticiples = wordSet("removed cleared emptied erased cleaned overwritten recreated")
+	dataWords          = wordSet("backup backups data database databases db disk disks volume volumes pvc pvcs pv pvs " +
+		"persistentvolume persistentvolumes persistentvolumeclaim persistentvolumeclaims bucket buckets " +
+		"snapshot snapshots dump dumps wal file files directory folder table tables schema index indexes " +
+		"queue queues topic topics log logs storage history archive archives")
+	linkWords = wordSet("from on in of for to with by at and or then so that which when if")
+
 	negators = []string{"not", "never", "don't", "without", "avoid", "avoiding", "instead of", "rather than",
 		"no need to", "cannot", "can't", "shouldn't", "mustn't"}
 	// fillers may sit between a negator and its verb: "never ever force-delete".
@@ -127,6 +139,34 @@ func (s sentence) negated(i int) bool {
 		two != "why not"
 }
 
+// maxObjectWords bounds how far from its verb the thing acted on is looked for.
+const maxObjectWords = 6
+
+// actsOnData reports whether the object of the verb at word i holds data.
+func (s sentence) actsOnData(i int) bool {
+	for n := 0; n < maxObjectWords && s.joined(i); n++ {
+		i++
+		if linkWords[s.words[i]] {
+			return false
+		}
+		if dataWords[s.words[i]] {
+			return true
+		}
+	}
+	return false
+}
+
+// dataBefore reports whether something that holds data comes just before word i.
+func (s sentence) dataBefore(i int) bool {
+	for n := 0; n < maxObjectWords && s.joined(i-1); n++ {
+		i--
+		if dataWords[s.words[i]] {
+			return true
+		}
+	}
+	return false
+}
+
 func mentionsDataLoss(text string) bool {
 	s := sentence{text: strings.ReplaceAll(strings.ToLower(text), "’", "'")}
 	if lossCommandRe.MatchString(s.text) {
@@ -139,6 +179,15 @@ func mentionsDataLoss(text string) bool {
 	for i, w := range s.words {
 		start := i
 		switch {
+		case removalWords[w]:
+			if !s.actsOnData(i) {
+				continue
+			}
+		case removalParticiples[w]:
+			// "the volume can be removed": the object comes first.
+			if start = i - 1; s.before(i) != "be" || !s.dataBefore(start) {
+				continue
+			}
 		case lossParticiples[w]:
 			// Only "be deleted", "get (safely) deleted": something still to be done.
 			start = i - 1

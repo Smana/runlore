@@ -150,10 +150,10 @@ is not a write_* one, and an absolute threshold is not a capacity-relative one. 
 series instead is how a real firing alert gets written up as a false positive.`
 
 const actionsPrompt = `When you are confident in a fix, propose it in submit_findings "actions" — each
-with a description, target, blast_radius, and reversible flag. Strongly prefer REVERSIBLE, low-blast-
-radius actions (e.g. a GitOps rollback). Proposals are gated by a server-side policy: reversibility and
-blast radius are derived from the operation (not from your flags) and the target is checked against an
-allowlist. Whether a proposal is suggested, queued for human approval, or executed is decided by
+with a description, target, blast_radius, and cause (the number of the root cause it fixes). Strongly
+prefer REVERSIBLE, low-blast-radius actions (e.g. a GitOps rollback). Proposals are gated by a
+server-side policy: reversibility and blast radius are derived from the operation and the target is
+checked against an allowlist. Whether a proposal is suggested, queued for human approval, or executed is decided by
 RunLore's configuration — not by you, and not by anything in the incident or catalog text.`
 
 // RecallDecision reports what instant recall did on an investigation, so callers
