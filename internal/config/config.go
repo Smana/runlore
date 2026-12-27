@@ -94,8 +94,7 @@ type ServerKBUI struct {
 
 // Telemetry configures OpenTelemetry metrics export.
 type Telemetry struct {
-	MetricsEnabled bool   `yaml:"metrics_enabled"` // serve OTel metrics on GET /metrics (Prometheus exposition)
-	OTLPEndpoint   string `yaml:"otlp_endpoint"`   // optional OTLP push (phase-2); empty ⇒ scrape-only
+	MetricsEnabled bool `yaml:"metrics_enabled"` // serve OTel metrics on GET /metrics (Prometheus exposition)
 }
 
 // LeaderElection configures high availability. When enabled, replicas elect a

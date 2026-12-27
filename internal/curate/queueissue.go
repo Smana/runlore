@@ -29,8 +29,8 @@ const (
 	maxIssueBody = 65536
 )
 
-// queueMarker is the hidden first line of the issue body: the instant of the rewrite. The command,
-// the CronJob and the sweeper agree on "the last rewrite" by reading it back, with no store.
+// queueMarker is the hidden first line of the issue body: the instant of the rewrite. The queue-issue command,
+// `lore curate` and the sweeper agree on "the last rewrite" by reading it back, with no store.
 func queueMarker(at time.Time) string {
 	return queueMarkerHead + at.UTC().Format(time.RFC3339) + " -->"
 }

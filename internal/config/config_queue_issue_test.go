@@ -51,7 +51,7 @@ func TestQueueIssueConfig(t *testing.T) {
 	}
 	bad := Config{Curate: Curate{QueueIssue: QueueIssue{Schedule: "monday 8am"}}}
 	err := bad.Validate()
-	if err == nil || err.Error() != `curate.queue_issue.schedule must be "<Day> HH:MM" (UTC)` {
+	if err == nil || !strings.Contains(err.Error(), `curate.queue_issue.schedule`) || !strings.Contains(err.Error(), `"<Day> HH:MM"`) {
 		t.Fatalf("got %v", err)
 	}
 }

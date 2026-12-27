@@ -245,9 +245,6 @@ func BuildModelAndTools(ctx context.Context, cfg *config.Config, gp providers.Gi
 		if cfg.Network.Hubble.URL != "" {
 			tools = append(tools, investigate.NetworkDropsTool{Network: hubble.New(cfg.Network.Hubble.URL, cfg.Network.Hubble.TLS)})
 			log.Info("network provider enabled", "provider", config.NetworkHubble, "url", cfg.Network.Hubble.URL, "tls", cfg.Network.Hubble.TLS)
-			if cfg.Network.URL != "" {
-				log.Warn("config.network.url is deprecated; set config.network.provider=hubble and config.network.hubble.url")
-			}
 		}
 	case config.NetworkAWSVPCFlowLogs:
 		// Resolve the optional custom field-index map: nil → v2 default layout.

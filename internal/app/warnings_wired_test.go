@@ -310,6 +310,11 @@ func scanWarningsIn(t *testing.T, roots []string) (declared map[string]string, s
 				return perr
 			}
 			scanned++
+			// `lore config check` raises the same warnings a second time, without
+			// starting: that is not a second start-up raise.
+			if d.Name() == "config_check.go" {
+				return nil
+			}
 			for _, decl := range f.Decls {
 				fn, ok := decl.(*ast.FuncDecl)
 				if !ok || fn.Body == nil {

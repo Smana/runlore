@@ -194,7 +194,7 @@ func TestValidateRevertPR(t *testing.T) {
 }
 
 func TestPrivateKeyRefRefused(t *testing.T) {
-	app := GitHubApp{AppID: 1, InstallationID: 2, PrivateKeyRef: "runlore-github-app"}
+	app := GitHubApp{AppID: 1, InstallationID: 2} // no private_key_env
 	for name, set := range map[string]func(*Config){
 		"dedicated": func(c *Config) { c.Actions.RevertPR.Forge = &RevertPRForge{GitHubApp: app} },
 		"reused": func(c *Config) {

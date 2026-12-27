@@ -631,3 +631,28 @@ func TestCostCeilingWarningIgnoresVerifyPricing(t *testing.T) {
 		t.Fatal("model.verify.pricing alone leaves the loop unpriced — the ceiling still cannot fire, so the warning must stand")
 	}
 }
+
+func TestSlackSigningSecretWarning(t *testing.T) {
+	webhook := config.SlackNotify{WebhookURLEnv: "H"}
+	for name, tc := range map[string]struct {
+		slack  config.SlackNotify
+		mode   config.ActionMode
+		secret string
+		want   string // "" = silent
+	}{
+		"no button":            {slack: webhook},
+		"approvals":            {slack: webhook, mode: config.ActionApprove, want: "approvals"},
+		"approvals, no Slack":  {mode: config.ActionApprove},
+		"suggest shows none":   {slack: webhook, mode: config.ActionSuggest},
+		"feedback":             {slack: config.SlackNotify{FeedbackButtons: true}, want: "feedback_buttons"},
+		"silence":              {slack: config.SlackNotify{SilenceButton: true}, want: "silence_button"},
+		"silence, with secret": {slack: config.SlackNotify{SilenceButton: true}, secret: "x"},
+	} {
+		cfg := &config.Config{}
+		cfg.Notify.Slack, cfg.Actions.Mode = tc.slack, tc.mode
+		msg := SlackSigningSecretWarning(cfg, tc.secret)
+		if (tc.want == "") != (msg == "") || !strings.Contains(msg, tc.want) {
+			t.Errorf("%s: %q, want %q", name, msg, tc.want)
+		}
+	}
+}

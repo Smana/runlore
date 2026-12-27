@@ -174,10 +174,8 @@ func RunServe(version string, args []string) error {
 	if msg := CostCeilingWithoutPricingWarning(cfg); msg != "" {
 		log.Warn(msg)
 	}
-	// An unrecognised gitops.engine resolves to flux without a word, so an Argo CD
-	// deployment that typed "argo" gets the whole Flux path — including GitOps tools
-	// scoped to kinds its cluster cannot own, which is runlore#503 reached by a typo.
-	if msg := UnknownGitopsEngineWarning(cfg.GitOps.Engine); msg != "" {
+	// Buttons that are shown and cannot work look like a feature that is on.
+	if msg := SlackSigningSecretWarning(cfg, slackSigningSecret); msg != "" {
 		log.Warn(msg)
 	}
 
@@ -305,9 +303,7 @@ func RunServe(version string, args []string) error {
 		log.Info("investigation rate limit configured",
 			"max_per_window", *rl.MaxPerWindow, "window", w, "max_wait", maxWait)
 	}
-	if rl.MaxRequeues > 0 {
-		log.Warn("investigation.rate_limit.max_requeues has no effect since 0.22; use max_wait")
-	}
+	warnIgnoredSettings(cfg, log)
 	// Always wire metrics into the Queue so InvestigationsStarted emits even when
 	// rate-limiting is unconfigured (max_per_window == 0).
 	queue.ConfigureRateLimit(rlStarts, maxWait, metrics)

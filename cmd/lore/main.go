@@ -30,6 +30,7 @@ Usage:
   lore demo investigate [--scenario <name>]           watch a full investigation against fake providers (no cluster; needs a model API key)
   lore serve [--config <path>] [--addr <addr>]        run the in-cluster agent (react to incidents)
   lore catalog sync [--config <path>]                 clone/pull + index the knowledge catalog
+  lore config check --config <file>                   say whether serve would start with this config: every error and start-up warning
   lore kb search <query> [--config <path>] [--dir <catalog>] [-k 10] [--json] [--ledger <jsonl>]   search the knowledge base
   lore kb show <entry> [--config <path>] [--dir <catalog>]   print one KB entry (frontmatter card + body)
   lore kb serve [--config <path>] [--dir <catalog>] [--ledger <jsonl>] [--addr 127.0.0.1:8081]   serve the read-only KB HTML explorer locally
@@ -110,6 +111,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, "mcp:", err)
 			os.Exit(1)
 		}
+	case "config":
+		os.Exit(runConfig(os.Args[2:], os.Stdout, os.Stderr))
 	case "audit":
 		if err := runAudit(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "audit:", err)

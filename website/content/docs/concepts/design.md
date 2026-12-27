@@ -575,7 +575,7 @@ delivery, safety/ops, guards, and non-Go assets — is maintained in
      github_app:
        app_id: 123456
        installation_id: 7891011
-       private_key_ref: runlore-github-app   # Secret name/key
+       private_key_env: GITHUB_APP_PRIVATE_KEY   # env var fed from the Secret
    ```
    Non-GitHub hosts (GitLab, self-hosted) fall back to a scoped access token / deploy key — auth is
    per-host. Local `lore investigate` can use ambient git credentials instead of the App.

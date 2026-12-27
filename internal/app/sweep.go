@@ -41,7 +41,7 @@ func BuildSweeper(cfg *config.Config, ledger *outcome.Ledger, cat *catalog.Catal
 	}
 	// The LIVE serve ledger: the ledger-backed passes see the same episodes the
 	// investigation loop records — no shared-volume mount to misconfigure (the
-	// CronJob's classic footgun; see LogLedgerStartup in curate.go).
+	// risk of running `lore curate` apart; see LogLedgerStartup in curate.go).
 	var l *outcome.Ledger
 	if ledger != nil && ledger.Enabled() {
 		l = ledger
