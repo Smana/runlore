@@ -173,6 +173,11 @@ type genResponse struct {
 		ThoughtsTokenCount      int `json:"thoughtsTokenCount"`
 		CachedContentTokenCount int `json:"cachedContentTokenCount"`
 	} `json:"usageMetadata"`
+	// PromptFeedback carries a block reason when the prompt itself was refused; there
+	// is then no candidate.
+	PromptFeedback *struct {
+		BlockReason string `json:"blockReason"`
+	} `json:"promptFeedback"`
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
@@ -269,6 +274,11 @@ func accumulate(r io.Reader) (providers.CompletionResponse, error) {
 			}
 		}
 		if len(gr.Candidates) == 0 {
+			// A blocked prompt is a complete answer, a refusal: retrying it is useless.
+			if pf := gr.PromptFeedback; pf != nil && pf.BlockReason != "" {
+				sawFinish = true
+				out.StopReason = blockedStopReason(pf.BlockReason)
+			}
 			continue
 		}
 		cand := gr.Candidates[0]
@@ -352,6 +362,15 @@ func accumulate(r io.Reader) (providers.CompletionResponse, error) {
 	return out, nil
 }
 
+// blockedStopReason keeps Gemini's reason when Refused() knows it, so it shows in
+// logs; any other block is still a refusal.
+func blockedStopReason(reason string) string {
+	if (providers.CompletionResponse{StopReason: reason}).Refused() {
+		return reason
+	}
+	return "PROMPT_BLOCKED"
+}
+
 // toContents maps engine-agnostic messages to Gemini contents. Assistant turns
 // become role "model" (text + functionCall parts); consecutive tool results are
 // coalesced into a single role "user" turn of functionResponse parts. Each call/
@@ -401,7 +420,10 @@ func toContents(in []providers.Message) []content {
 					Args: clientcore.RawObject(tc.Args),
 				}})
 			}
-			out = append(out, content{Role: "model", Parts: parts})
+			// A turn with nothing to send is skipped: the API rejects a turn without parts.
+			if len(parts) > 0 {
+				out = append(out, content{Role: "model", Parts: parts})
+			}
 		case "tool":
 			var parts []part
 			for i < len(in) && in[i].Role == "tool" {
@@ -420,6 +442,9 @@ func toContents(in []providers.Message) []content {
 			i-- // outer loop will increment
 			out = append(out, content{Role: "user", Parts: parts})
 		default: // user (and any other) → a text part
+			if m.Content == "" {
+				continue
+			}
 			out = append(out, content{Role: "user", Parts: []part{{Text: m.Content}}})
 		}
 	}

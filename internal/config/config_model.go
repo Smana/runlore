@@ -140,7 +140,7 @@ type DecisionModel struct {
 // "anthropic" (native Messages API). When unconfigured, serve uses the log-only
 // investigator.
 type Model struct {
-	Provider  string `yaml:"provider"`    // "openai" (default) | "anthropic" | "gemini"
+	Provider  string `yaml:"provider"`    // "openai" (default) | "anthropic" | "gemini" | "mistral"
 	BaseURL   string `yaml:"base_url"`    // OpenAI: required; Anthropic/Gemini: optional (built-in default endpoint). Must be https when api_key_env is set on a public host (validated).
 	Model     string `yaml:"model"`       // model name
 	APIKeyEnv string `yaml:"api_key_env"` // env var holding the API key (empty = keyless)
@@ -149,7 +149,7 @@ type Model struct {
 	// max_tokens, Gemini generationConfig.maxOutputTokens); a too-low value truncates.
 	MaxTokens int `yaml:"max_tokens"`
 	// Effort opts into deeper model reasoning per request. Provider-specific
-	// vocabulary, validated at startup: anthropic low|medium|high|max (sent as
+	// vocabulary, validated at startup: anthropic low|medium|high|xhigh|max (sent as
 	// output_config.effort), openai minimal|low|medium|high (sent as
 	// reasoning_effort), gemini minimal|low|medium|high|xhigh (sent uppercase as
 	// generationConfig.thinkingConfig.thinkingLevel). Empty = omitted from
@@ -191,10 +191,10 @@ type Model struct {
 }
 
 // Configured reports whether m names a usable model: a provider with a built-in default
-// endpoint (anthropic, gemini), or any provider with a base_url.
+// endpoint (anthropic, gemini, mistral), or any provider with a base_url.
 func (m Model) Configured() bool {
 	switch m.Provider {
-	case "anthropic", "gemini":
+	case "anthropic", "gemini", "mistral":
 		return true
 	default:
 		return m.BaseURL != ""

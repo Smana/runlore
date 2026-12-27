@@ -256,6 +256,11 @@ var knownHostBoundaries = map[string]string{
 // is where "this one is protected, and by what" gets written down, which is
 // exactly the knowledge #495 was missing when it reused a fold that predated it.
 var knownHostComparisons = map[string]string{
+	"model openai isOpenAI": "only picks which name the output cap is sent under (max_completion_tokens " +
+		"for OpenAI's own API, max_tokens otherwise). SAFE: the request and its API key go to the " +
+		"operator's base_url whatever this returns, so a fold/IDNA disagreement can at worst make " +
+		"that server refuse the field.",
+
 	"provenance NormalizeRepoHTTPS": "maps an observed Git remote's hostname to a forge URL style " +
 		"(GitHub vs GitLab) for display-only HTTPS permalinks. PROTECTED by asciiLowerHost, which " +
 		"refuses any byte >= 0x80 before folding to lowercase so simple folding and IDNA cannot " +

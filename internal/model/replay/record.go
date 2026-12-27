@@ -46,6 +46,11 @@ func (r *Recorder) Complete(ctx context.Context, req providers.CompletionRequest
 	return resp, nil
 }
 
+// AfterEdit forwards a history edit to the recorded model (see providers.HistoryEditor).
+func (r *Recorder) AfterEdit(messages []providers.Message) []providers.Message {
+	return providers.AfterEdit(r.inner, messages)
+}
+
 // Write serializes the captured turns to path. recordedAt is passed in rather than
 // read from the clock so callers stay testable.
 func (r *Recorder) Write(path, recordedAt string) error {

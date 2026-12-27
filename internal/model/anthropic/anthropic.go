@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/Smana/runlore/internal/model/clientcore"
@@ -45,7 +46,22 @@ func New(baseURL, model, apiKey string, maxTokens int, effort, thinking string) 
 	}
 }
 
-var _ providers.ModelProvider = (*Client)(nil)
+var (
+	_ providers.ModelProvider = (*Client)(nil)
+	_ providers.HistoryEditor = (*Client)(nil)
+)
+
+// AfterEdit removes the thinking blocks of every turn. Each one is checked against all
+// that came before it, so the API rejects it once an earlier message changed; leaving
+// all of them out is allowed, and later thinking is replayed as usual:
+// https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks
+func (c *Client) AfterEdit(messages []providers.Message) []providers.Message {
+	out := slices.Clone(messages)
+	for i := range out {
+		out[i].Opaque = nil
+	}
+	return out
+}
 
 // cacheControl marks a content block as a prompt-cache breakpoint: Anthropic
 // caches the request prefix up to and including the marked block. The default
@@ -279,7 +295,8 @@ func anthropicErrorDetail(body []byte) string {
 // CompletionResponse: text_delta fragments concatenate into Text, input_json_delta
 // fragments per content-block index reassemble each tool_use's JSON args, usage is
 // summed across message_start (input) and message_delta (output), and the
-// message_delta stop_reason maps to StopReason (and Truncated when "max_tokens").
+// message_delta stop_reason maps to StopReason (and Truncated when "max_tokens" or
+// "model_context_window_exceeded").
 // A stream that ends before message_stop (a mid-stream drop) is an error.
 //
 // Every error return carries out.CostOnly() rather than a zero response: input
@@ -358,7 +375,7 @@ func accumulate(r io.Reader) (providers.CompletionResponse, error) {
 		case "message_delta":
 			if ev.Delta != nil && ev.Delta.StopReason != "" {
 				out.StopReason = ev.Delta.StopReason
-				out.Truncated = ev.Delta.StopReason == "max_tokens"
+				out.Truncated = ev.Delta.StopReason == "max_tokens" || ev.Delta.StopReason == "model_context_window_exceeded"
 			}
 			if ev.Usage != nil && ev.Usage.OutputTokens != 0 {
 				out.Usage.OutputTokens = ev.Usage.OutputTokens
@@ -470,7 +487,10 @@ func toMessages(in []providers.Message, includeThinking bool) []message {
 			for _, tc := range m.ToolCalls {
 				blocks = append(blocks, block{Type: "tool_use", ID: tc.ID, Name: tc.Name, Input: clientcore.RawObject(tc.Args)})
 			}
-			out = append(out, message{Role: "assistant", Content: blocks})
+			// A turn with nothing to send is skipped: the API rejects empty content.
+			if len(blocks) > 0 {
+				out = append(out, message{Role: "assistant", Content: blocks})
+			}
 		case "tool":
 			var results []block
 			for i < len(in) && in[i].Role == "tool" {
@@ -480,6 +500,9 @@ func toMessages(in []providers.Message, includeThinking bool) []message {
 			i-- // outer loop will increment
 			out = append(out, message{Role: "user", Content: results})
 		default: // user (and any other) → a text block
+			if m.Content == "" {
+				continue
+			}
 			out = append(out, message{Role: "user", Content: []block{{Type: "text", Text: m.Content}}})
 		}
 	}

@@ -119,6 +119,10 @@ type budgetedModel struct {
 	inner  providers.ModelProvider
 }
 
+func (m *budgetedModel) AfterEdit(messages []providers.Message) []providers.Message {
+	return providers.AfterEdit(m.inner, messages)
+}
+
 func (m *budgetedModel) Complete(ctx context.Context, req providers.CompletionRequest) (providers.CompletionResponse, error) {
 	if m.budget.Exceeded() {
 		// Refused here, so it never reached the provider and was never billed: nothing

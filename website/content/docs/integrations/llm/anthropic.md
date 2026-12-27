@@ -45,18 +45,14 @@ kubectl -n runlore logs deploy/runlore | grep -E 'msg=findings|msg=incident'
 - **`base_url` is optional** — unset, it defaults to `https://api.anthropic.com`; set it to point at
   a compatible in-cluster gateway instead.
 - Requests carry `anthropic-version: 2023-06-01`.
-- Every forced-tool path RunLore relies on (the adversarial verify pass, the recall reranker, the eval
-  judge, semantic KB validation, `kb import --model`) sends Anthropic's native forced-`tool_choice`
-  form (`{"type":"tool","name":"…"}`) — this is the reference-quality provider for those paths; see
-  [OpenAI-compatible]({{< relref "openai-compatible.md" >}}) for what happens on an endpoint that
-  doesn't honour it correctly.
-- **`effort`** (`low`/`medium`/`high`/`max`, sent as `output_config.effort`) and **`thinking:
-  adaptive`** (sent as `thinking: {type: "adaptive"}`) are both supported, Anthropic-only. The client
-  replays the model's *signed* thinking blocks verbatim across the tool loop — give `max_tokens`
-  headroom when `thinking: adaptive` is on, since thinking consumes output tokens. On the loop's
-  forced final-submission step, and for the always-forced verify pass, the client drops `thinking`
-  and strips replayed thinking blocks for that one request (a forced `tool_choice` is incompatible
-  with adaptive thinking in the API).
+- RunLore never forces a tool call (`tool_choice`), which several Claude models reject. It asks for
+  the tool, and accepts the same answer as JSON text.
+- **`effort`** (`low`/`medium`/`high`/`xhigh`/`max`, sent as `output_config.effort`) and **`thinking:
+  adaptive`** (sent as `thinking: {type: "adaptive"}`) are both supported. Not every model has every
+  level. The client replays the model's *signed* thinking blocks verbatim across the tool loop, so
+  give `max_tokens` headroom when `thinking: adaptive` is on: thinking consumes output tokens.
+- When a long investigation shortens its history, the earlier thinking blocks are left out: each one
+  is tied to the text before it, and the API would reject it. Later thinking is replayed as usual.
 - `model.verify` (a separate, optionally cheaper model for the adversarial verify pass) and
   `model.embeddings` (OpenAI-compatible `/embeddings` endpoint for hybrid recall — Anthropic has no
   embeddings API of its own) both work alongside this provider.

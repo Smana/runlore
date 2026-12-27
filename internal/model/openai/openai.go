@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/Smana/runlore/internal/httpx"
@@ -22,6 +23,9 @@ import (
 type Client struct {
 	clientcore.Base
 	effort string
+	// NoStreamOptions leaves stream_options out, for a server that refuses unknown
+	// fields and reports usage without being asked.
+	NoStreamOptions bool
 }
 
 // New builds a client. apiKey may be empty (keyless vLLM/Ollama). maxTokens caps
@@ -44,7 +48,10 @@ type chatRequest struct {
 	Messages  []any      `json:"messages"` // chatMessage | toolMessage
 	Tools     []chatTool `json:"tools,omitempty"`
 	MaxTokens int        `json:"max_tokens,omitempty"`
-	Stream    bool       `json:"stream"`
+	// MaxCompletionTokens replaces MaxTokens on OpenAI's own API, which deprecates
+	// max_tokens and whose reasoning models reject it.
+	MaxCompletionTokens int  `json:"max_completion_tokens,omitempty"`
+	Stream              bool `json:"stream"`
 	// ToolChoice forces the model to call one named function this turn
 	// ({"type":"function","function":{"name":...}}). Omitted (nil) = auto.
 	ToolChoice *toolChoice `json:"tool_choice,omitempty"`
@@ -119,6 +126,9 @@ type chatFunction struct {
 // followed by a literal `[DONE]` sentinel. Only the accumulated fields are decoded.
 type chatChunk struct {
 	Choices []chunkChoice `json:"choices"`
+	// Error is how a server reports a failure once the stream has started: an object,
+	// or a bare string on some servers.
+	Error json.RawMessage `json:"error"`
 	// Usage is the per-request token count, present only on the trailing usage chunk;
 	// a pointer so an absent block parses to nil (unknown) rather than a misleading {0,0}.
 	Usage *struct {
@@ -138,8 +148,32 @@ type chunkChoice struct {
 }
 
 type chunkDelta struct {
-	Content   string          `json:"content"`
+	Content   contentText     `json:"content"`
 	ToolCalls []chunkToolCall `json:"tool_calls"`
+}
+
+// contentText is a delta's visible text. Mistral's reasoning models send a list of
+// typed parts while they think, and a plain string afterwards; only text parts count.
+type contentText string
+
+// UnmarshalJSON accepts a string, null or a list of parts.
+func (c *contentText) UnmarshalJSON(b []byte) error {
+	if len(b) == 0 || b[0] != '[' {
+		return json.Unmarshal(b, (*string)(c))
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(b, &parts); err != nil {
+		return err
+	}
+	for _, p := range parts {
+		if p.Type == "text" {
+			*c += contentText(p.Text)
+		}
+	}
+	return nil
 }
 
 // chunkToolCall is one tool-call fragment. Fragments are keyed by Index: the first
@@ -173,6 +207,10 @@ func (c *Client) Complete(ctx context.Context, req providers.CompletionRequest) 
 			msgs = append(msgs, toolMessage{Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID})
 			continue
 		}
+		// A message with neither text nor a tool call is rejected: skip it.
+		if m.Content == "" && len(m.ToolCalls) == 0 {
+			continue
+		}
 		cm := chatMessage{Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID}
 		for _, tc := range m.ToolCalls {
 			cm.ToolCalls = append(cm.ToolCalls, chatToolCall{
@@ -193,10 +231,16 @@ func (c *Client) Complete(ctx context.Context, req providers.CompletionRequest) 
 		Model:           c.Model,
 		Messages:        msgs,
 		Tools:           tools,
-		MaxTokens:       c.MaxTokens,
 		Stream:          true,
-		StreamOptions:   &streamOptions{IncludeUsage: true},
 		ReasoningEffort: c.effort,
+	}
+	if isOpenAI(c.BaseURL) {
+		creq.MaxCompletionTokens = c.MaxTokens
+	} else {
+		creq.MaxTokens = c.MaxTokens
+	}
+	if !c.NoStreamOptions {
+		creq.StreamOptions = &streamOptions{IncludeUsage: true}
 	}
 	if req.ToolChoice != "" {
 		creq.ToolChoice = &toolChoice{Type: "function", Function: toolChoiceFunction{Name: req.ToolChoice}}
@@ -213,6 +257,31 @@ func (c *Client) Complete(ctx context.Context, req providers.CompletionRequest) 
 		},
 		ErrorDetail: openaiErrorDetail,
 	}, accumulate)
+}
+
+// isOpenAI reports whether baseURL is OpenAI's own API, a regional host included.
+func isOpenAI(baseURL string) bool {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "api.openai.com" || strings.HasSuffix(host, ".api.openai.com")
+}
+
+// streamError turns the error a chunk carries into an error, or nil when it has none.
+func streamError(raw json.RawMessage) error {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var e struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &e); err != nil {
+		_ = json.Unmarshal(raw, &e.Message)
+	}
+	return fmt.Errorf("server reported an error in the stream%s", clientcore.Detail(e.Type, e.Message))
 }
 
 // openaiErrorDetail extracts a sanitized ": type: message" suffix from an
@@ -274,11 +343,15 @@ func accumulate(r io.Reader) (providers.CompletionResponse, error) {
 			}
 			out.Usage = u
 		}
+		// After the usage, so that a failed call is still billed.
+		if err := streamError(ck.Error); err != nil {
+			return out.CostOnly(), err
+		}
 		if len(ck.Choices) == 0 {
 			continue // usage-only (or empty) chunk: no delta to fold
 		}
 		choice := ck.Choices[0]
-		out.Text += choice.Delta.Content
+		out.Text += string(choice.Delta.Content)
 		for _, tc := range choice.Delta.ToolCalls {
 			acc := toolByIndex[tc.Index]
 			if acc == nil {
@@ -295,6 +368,9 @@ func accumulate(r io.Reader) (providers.CompletionResponse, error) {
 			acc.args.WriteString(tc.Function.Arguments)
 		}
 		if choice.FinishReason != "" {
+			if choice.FinishReason == "error" {
+				return out.CostOnly(), fmt.Errorf("the server ended the reply with an error")
+			}
 			out.StopReason = choice.FinishReason
 			out.Truncated = choice.FinishReason == "length"
 			done = true
@@ -302,6 +378,10 @@ func accumulate(r io.Reader) (providers.CompletionResponse, error) {
 	}
 	if !done {
 		return out.CostOnly(), fmt.Errorf("stream ended before finish_reason or [DONE] (truncated upstream)")
+	}
+	// [DONE] with no end reason and nothing else is a failure that was not reported.
+	if out.StopReason == "" && out.Text == "" && len(order) == 0 {
+		return out.CostOnly(), fmt.Errorf("stream ended with no reply and no finish_reason")
 	}
 	for _, idx := range order {
 		acc := toolByIndex[idx]

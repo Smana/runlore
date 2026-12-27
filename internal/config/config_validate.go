@@ -267,7 +267,8 @@ func checkSecureKeyEndpoint(urlField, keyField, baseURL, apiKeyEnv string) error
 // Unknown provider names use the "openai" set (NewModelClient routes them to the
 // OpenAI-compatible client).
 var effortLevels = map[string]map[string]bool{
-	"anthropic": {"low": true, "medium": true, "high": true, "max": true},
+	"anthropic": {"low": true, "medium": true, "high": true, "xhigh": true, "max": true},
+	"mistral":   {}, // no reasoning knob is sent to Mistral
 	"gemini":    {"minimal": true, "low": true, "medium": true, "high": true, "xhigh": true},
 	"openai":    {"minimal": true, "low": true, "medium": true, "high": true},
 }
@@ -291,6 +292,9 @@ func validateEffort(field, provider, effort string) error {
 	levels, ok := effortLevels[provider]
 	if !ok {
 		levels = effortLevels["openai"] // "", vllm, ollama, … → OpenAI-compatible client
+	}
+	if len(levels) == 0 {
+		return fmt.Errorf("%s: effort is not supported for provider %s", field, provider)
 	}
 	if !levels[effort] {
 		valid := make([]string, 0, len(levels))

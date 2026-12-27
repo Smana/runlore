@@ -1185,7 +1185,8 @@ func (li *LoopInvestigator) enforceBudget(ctx context.Context, req Request, sys 
 			if li.Compaction == compactionSummarize {
 				li.summarizeElided(ctx, compacted, removed, verifyTotals)
 			}
-			*messages = compacted
+			// The client drops whatever it replays that was tied to the text just removed.
+			*messages = providers.AfterEdit(li.Model, compacted)
 			est = calib.estimate(sys, *messages, specs)
 			if !*compactionLogged {
 				mode := li.Compaction

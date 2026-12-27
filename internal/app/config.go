@@ -14,7 +14,7 @@ import (
 // ModelProvider returns the configured model provider name (default "openai").
 func ModelProvider(cfg *config.Config) string {
 	switch cfg.Model.Provider {
-	case "anthropic", "gemini":
+	case "anthropic", "gemini", "mistral":
 		return cfg.Model.Provider
 	default:
 		return "openai"
@@ -22,7 +22,7 @@ func ModelProvider(cfg *config.Config) string {
 }
 
 // ModelConfigured reports whether a usable model is configured: a provider with a
-// built-in default endpoint (anthropic, gemini), or any provider with a base_url.
+// built-in default endpoint (anthropic, gemini, mistral), or any provider with a base_url.
 func ModelConfigured(cfg *config.Config) bool { return cfg.Model.Configured() }
 
 // CatalogConfigured reports whether the operator asked for a knowledge catalog

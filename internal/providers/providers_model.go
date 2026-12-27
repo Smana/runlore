@@ -13,6 +13,22 @@ type ModelProvider interface {
 	Complete(ctx context.Context, req CompletionRequest) (CompletionResponse, error)
 }
 
+// HistoryEditor is implemented by a client whose replayed content depends on the turns
+// before it. After history was edited, the loop calls AfterEdit and keeps its result.
+type HistoryEditor interface {
+	AfterEdit(messages []Message) []Message
+}
+
+// AfterEdit passes edited history through m when m is a HistoryEditor, and returns it
+// unchanged otherwise. A wrapper around a client forwards with it, so that wrapping
+// never hides the interface.
+func AfterEdit(m ModelProvider, messages []Message) []Message {
+	if e, ok := m.(HistoryEditor); ok {
+		return e.AfterEdit(messages)
+	}
+	return messages
+}
+
 // QuestionKind is the primitive a Question asks for. The names are the wire values
 // of TypeSafe's System One API, carried verbatim — "noul" is that vendor's own name
 // for its boolean primitive and is not a typo for "bool".
@@ -164,7 +180,8 @@ func (r CompletionResponse) CostOnly() CompletionResponse {
 // refusalStopReasons is the set of stop reasons (across providers, lower-cased) that
 // mean the model declined the request on safety/policy grounds rather than producing
 // an answer. Anthropic emits "refusal"; OpenAI "content_filter"; Gemini "SAFETY",
-// "PROHIBITED_CONTENT", "BLOCKLIST", "SPII".
+// "PROHIBITED_CONTENT", "BLOCKLIST", "SPII". "PROMPT_BLOCKED" is the Gemini client's
+// own name for a prompt blocked for a reason outside that list.
 var refusalStopReasons = map[string]bool{
 	"refusal":            true,
 	"content_filter":     true,
@@ -172,6 +189,7 @@ var refusalStopReasons = map[string]bool{
 	"prohibited_content": true,
 	"blocklist":          true,
 	"spii":               true,
+	"prompt_blocked":     true,
 }
 
 // Refused reports whether the model declined the request on safety/policy grounds
