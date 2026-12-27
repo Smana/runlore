@@ -17,7 +17,7 @@ func TestBuildInvestigationSelfHealed(t *testing.T) {
 		{"top transient, second change", `{"root_causes":[{"summary":"a","category":"transient"},{"summary":"b","category":"change"}]}`, true},
 		{"spelled loosely", `{"root_causes":[{"summary":"a","category":" Transient "}]}`, true},
 		{"top change, second transient", `{"root_causes":[{"summary":"a","category":"change"},{"summary":"b","category":"transient"}]}`, false},
-		{"no root cause", `{}`, false},
+		{"no root cause", `{"root_causes":[]}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inv, err := parseFindings(tc.json)

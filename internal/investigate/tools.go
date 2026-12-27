@@ -5,6 +5,7 @@ package investigate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -185,21 +186,31 @@ func unwrapToolArgs(args string) string {
 	return s
 }
 
-// parseFindings turns submit_findings arguments into a providers.Investigation.
-// It first parses the arguments verbatim; only if that fails does it retry against
-// a normalized payload (fence-stripped / one level un-double-encoded), so
-// well-formed args follow the fast path unchanged.
+// parseFindings turns submit_findings arguments into a providers.Investigation. It
+// parses them verbatim first, and only if that fails retries against a normalized
+// payload (fence-stripped / one level un-double-encoded).
+//
+// An object with none of the keys that carry a conclusion is an error: a weak model
+// sometimes calls submit_findings with another tool's arguments, and delivering that
+// would end the investigation with nothing in it. A thin answer is still an answer.
 func parseFindings(args string) (providers.Investigation, error) {
 	var f findings
 	if err := json.Unmarshal([]byte(args), &f); err != nil {
-		if cleaned := unwrapToolArgs(args); cleaned != args {
-			if err2 := json.Unmarshal([]byte(cleaned), &f); err2 == nil {
-				return buildInvestigation(f), nil
-			}
+		cleaned := unwrapToolArgs(args)
+		if cleaned == args || json.Unmarshal([]byte(cleaned), &f) != nil {
+			return providers.Investigation{}, fmt.Errorf("parse findings: %w", err)
 		}
-		return providers.Investigation{}, fmt.Errorf("parse findings: %w", err)
+		args = cleaned
 	}
-	return buildInvestigation(f), nil
+	var keys map[string]json.RawMessage
+	_ = json.Unmarshal([]byte(args), &keys) // it parsed above; null leaves no keys
+	for _, k := range []string{"root_causes", "verdict", "unresolved", "data_gaps", "ruled_out"} {
+		if _, ok := keys[k]; ok {
+			return buildInvestigation(f), nil
+		}
+	}
+	return providers.Investigation{}, errors.New("these are not findings: give root_causes with their evidence, " +
+		"or a verdict with what is unresolved or could not be read")
 }
 
 // unaccountedInconclusive reports whether a submitted finding claims it could not
