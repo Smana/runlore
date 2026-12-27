@@ -1,8 +1,8 @@
 {{- if .Values.networkPolicy.enabled -}}
 # Network posture for the agent. Ingress: only the webhook/health port is reachable. Egress:
-# DNS is scoped to the cluster DNS service, and HTTPS + the Kubernetes API are allowed to any
-# destination by default. Set networkPolicy.strict=true to deny egress by default and allow only
-# the destinations declared in networkPolicy.egress (model/forge/observability CIDRs, in-cluster
+# DNS is scoped to the cluster DNS service, and HTTPS, the Kubernetes API and the ports of the
+# addresses under `config` are allowed to any destination by default. Set
+# networkPolicy.strict=true to deny egress by default and allow only the destinations declared in networkPolicy.egress (model/forge/observability CIDRs, in-cluster
 # namespaceSelectors, and the API server); networkPolicy.extraEgress is appended in either mode.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -35,9 +35,8 @@ spec:
   egress:
     # Replica-to-replica forwarding (#264): a non-leader replica proxies
     # work-bearing requests to the leader pod on the serve port. Allowed in BOTH
-    # egress modes — the permissive default only opens 443/6443 and strict mode
-    # denies by default, so without this rule forwarding would be silently
-    # dropped by the CNI.
+    # egress modes — neither opens the serve port by itself, so without this rule
+    # forwarding would be silently dropped by the CNI.
     - to:
         - podSelector:
             matchLabels:
@@ -91,12 +90,19 @@ spec:
           port: 6443
     {{- end }}
     {{- else }}
-    # permissive default: HTTPS (model/git/observability) + the Kubernetes API to any destination.
+    # permissive default: HTTPS (model/git/observability), the Kubernetes API, and the ports of
+    # the addresses under `config`, to any destination.
     - ports:
         - protocol: TCP
           port: 443
         - protocol: TCP
           port: 6443
+      {{- range $port, $settings := (include "runlore.addresses" . | fromJson).ports }}
+      {{- if not (has $port (list "443" "6443")) }}
+        - protocol: TCP
+          port: {{ $port }} # {{ join ", " $settings }}
+      {{- end }}
+      {{- end }}
     {{- end }}
     {{- with .Values.networkPolicy.extraEgress }}
     {{- toYaml . | nindent 4 }}

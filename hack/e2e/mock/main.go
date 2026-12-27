@@ -110,10 +110,12 @@ func chatCompletions(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(body, &req)
 	for _, t := range req.Tools {
 		if t.Function.Name == "submit_verdicts" {
-			// Verify pass: keep the (single) root cause so the finding is Verified.
+			// Verify pass: keep the (single) root cause so the finding is Verified. The two
+			// facts count too: automatic actions use the lower of the model's score and the
+			// one computed from them.
 			log.Printf("MOCK chat/completions: verify -> submit_verdicts (keep)")
 			writeToolCallSSE(w, "v0", "submit_verdicts",
-				`{"verdicts":[{"index":0,"verdict":"keep","confidence":0.9,"reason":"mock: evidence supports the cause"}]}`)
+				`{"verdicts":[{"index":0,"verdict":"keep","confidence":0.9,"failure_seen":true,"link_seen":true,"reason":"mock: evidence supports the cause"}]}`)
 			return
 		}
 	}

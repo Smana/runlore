@@ -30,14 +30,60 @@ investigations at will. Set networkPolicy.ingressFrom to your Alertmanager
 namespace and config.server.webhook_token_env — see docs/security-model.md.
 {{- end }}
 
-{{- if and .Values.curate.cronjob.enabled (dig "outcome" "ledger_path" "" .Values.config) (not .Values.persistence.enabled) }}
+{{- if .Values.networkPolicy.enabled }}
+{{- $addresses := include "runlore.addresses" . | fromJson }}
+{{- $notify := .Values.config.notify | default dict }}
+{{- if .Values.networkPolicy.strict }}
 
-WARNING: the curate CronJob is enabled with config.outcome.ledger_path set, but
-persistence.enabled is false. The Deployment and the CronJob then each get their
-OWN ephemeral catalog volume, so the CronJob's `lore curate` reads an EMPTY
-outcome ledger and the Queue + Recurrence passes silently do nothing.
-Enable persistence (a ReadWriteMany volume) and keep outcome.ledger_path under
-catalog.mountPath ({{ .Values.catalog.mountPath }}) so both pods share the ledger.
+NOTE: networkPolicy.strict is on, so the chart opens no port for the addresses under `config`.
+Allow each of them yourself:
+  443: networkPolicy.egress.allowedCIDRs or egress.namespaceSelectors
+  6443: networkPolicy.egress.apiServerCIDRs
+  any other port: a networkPolicy.extraEgress rule
+{{- $extra := list }}
+{{- range .Values.networkPolicy.extraEgress }}
+{{-   range .ports }}
+{{-     $extra = append $extra (toString .port) }}
+{{-   end }}
+{{- end }}
+{{- range $port, $settings := $addresses.ports }}
+{{- $pod := $port }}
+{{- $label := join ", " $settings }}
+{{- /* Hubble Relay's Service is on 80 and its pods, which a policy sees, on 4245. */}}
+{{- if and (eq $port "80") (eq $label "network.hubble.url") }}
+{{-   $pod = "4245" }}
+{{-   $label = "network.hubble.url: Hubble Relay's Service is on 80, its pods on 4245" }}
+{{- end }}
+  {{ $pod }} ({{ $label }}){{ if not (or (has $pod (list "443" "6443")) (has $pod $extra)) }} — no extraEgress rule names this port{{ end }}
+{{- end }}
+{{- else }}
+{{- $opened := list }}
+{{- range $port, $settings := $addresses.ports }}
+{{-   if not (has $port (list "443" "6443")) }}
+{{-     $opened = append $opened (printf "%s (%s)" $port (join ", " $settings)) }}
+{{-   end }}
+{{- end }}
+{{- with $opened }}
+
+The network rule also opens, to any destination: {{ join "; " . }}.
+It applies to the pod's port: if a Service forwards to another one, add that port in
+networkPolicy.extraEgress.
+{{- end }}
+{{- if has "network.hubble.url" (get $addresses.ports "80" | default list) }}
+Hubble Relay is such a Service: port 80, pods on 4245. Add 4245 in networkPolicy.extraEgress.
+{{- end }}
+{{- end }}
+{{- with $addresses.unread }}
+
+WARNING: no port could be read from {{ join ", " . }}. The network rule opens nothing for it.
+Write the address as scheme://host:port, or add its port in networkPolicy.extraEgress.
+{{- end }}
+{{- if or $notify.webhook $notify.templated }}
+
+NOTE: the chart cannot read an address that comes from an environment variable
+(notify.webhook.url_env, notify.templated[].url_env). If one is not on port 443, add its port
+in networkPolicy.extraEgress.
+{{- end }}
 {{- end }}
 
 {{- if and (or (dig "notify" "slack" "thread_capture" false .Values.config) (dig "notify" "matrix" "thread_capture" false .Values.config)) (not (and .Values.persistence.enabled (eq .Values.workloadKind "Deployment") (has "ReadWriteMany" .Values.persistence.accessModes))) }}

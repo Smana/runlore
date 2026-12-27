@@ -289,7 +289,7 @@ Ready to point it at real incidents? RunLore runs in your Kubernetes cluster as 
 deployed via Helm. Before installing, you need:
 
 - **Data sources** — at least one wired source (each is pluggable, an unset one just disables its tool); for the *what-changed* anchor, a cluster running Flux or Argo CD, plus optionally Prometheus/VictoriaMetrics, VictoriaLogs, Hubble for richer signals
-- **An LLM** — any OpenAI-compatible endpoint, Anthropic, or Gemini (in-cluster or external)
+- **An LLM** — any OpenAI-compatible endpoint, Anthropic, Gemini or Mistral (in-cluster or external)
 - **A knowledge-base repo** — a private GitHub repo + a scoped GitHub App; this is where RunLore commits what it learns
 - **A notification destination** — a pluggable notifier: Slack, Matrix, a generic outgoing webhook, or your own
 
@@ -306,8 +306,10 @@ helm install runlore oci://ghcr.io/smana/charts/runlore -n runlore --create-name
 > [`values-minimal.yaml`](deploy/helm/runlore/values-minimal.yaml) (investigate + notify, ~15 lines),
 > [`values-standard.yaml`](deploy/helm/runlore/values-standard.yaml) (adds the knowledge catalog,
 > curation, metrics + logs), and
-> [`values-full.yaml`](deploy/helm/runlore/values-full.yaml) (adds HA, persistence, NetworkPolicy, the
-> action ladder).
+> [`values-full.yaml`](deploy/helm/runlore/values-full.yaml) (adds HA, persistence, a default-deny
+> egress rule, the action ladder).
+> Every profile installs a `NetworkPolicy`: see
+> [the network rule](https://runlore.io/docs/getting-started/#the-network-rule).
 > Working from a clone (dev alternative):
 > `helm install runlore deploy/helm/runlore -n runlore --create-namespace -f values.yaml`.
 

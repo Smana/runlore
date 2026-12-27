@@ -473,8 +473,8 @@ recall it once the blamed resource shows the fault (§3).
 runs **inside the serve pod** (leader-only, every `curate.sweeps.interval`, default 6 h)
 whenever the KB forge is configured — **in dry-run by default**: candidates are logged and
 recorded in the action audit chain (`actions.audit_log_path`), and nothing touches the
-forge until you set `curate.sweeps.mode: apply`. The opt-in `lore curate` CronJob remains
-the out-of-server alternative (same passes, shared wiring — `--dry-run` there too).
+forge until you set `curate.sweeps.mode: apply`. The `lore curate` command runs the same
+passes outside the server (`--dry-run` there too).
 
 - **Dedup** — collapse near-identical *open* PRs across history (fingerprint match
   first — when both PRs carry a `DupFingerprint` marker they're duplicates iff the

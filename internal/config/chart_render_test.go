@@ -1,0 +1,477 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package config
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+// runChartHelm runs helm on the chart with values laid over its defaults. The
+// tests skip without helm, except in CI, where a skip would hide a broken chart.
+func runChartHelm(t *testing.T, values string, args ...string) (string, error) {
+	t.Helper()
+	bin, err := exec.LookPath("helm")
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("helm is not on PATH, and CI must render the chart")
+		}
+		t.Skip("helm is not installed")
+	}
+	f := filepath.Join(t.TempDir(), "values.yaml")
+	if err := os.WriteFile(f, []byte(values), 0o600); err != nil {
+		t.Fatalf("write values: %v", err)
+	}
+	cmd := exec.Command(bin, append(args, "-f", f)...) //nolint:gosec // G204: helm with test-owned arguments
+	// Never the developer's cluster: rendering needs none.
+	cmd.Env = append(os.Environ(), "KUBECONFIG="+os.DevNull)
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	if err := cmd.Run(); err != nil {
+		return out.String(), errors.New(errOut.String())
+	}
+	return out.String(), nil
+}
+
+// renderChart returns the rendered manifests, one map per document.
+func renderChart(t *testing.T, values string) []map[string]any {
+	t.Helper()
+	out, err := runChartHelm(t, values, "template", "runlore", chartDir)
+	if err != nil {
+		t.Fatalf("helm template: %v", err)
+	}
+	var docs []map[string]any
+	dec := yaml.NewDecoder(strings.NewReader(out))
+	for {
+		var d map[string]any
+		if err := dec.Decode(&d); errors.Is(err, io.EOF) {
+			return docs
+		} else if err != nil {
+			t.Fatalf("rendered chart is not YAML: %v", err)
+		}
+		if d != nil {
+			docs = append(docs, d)
+		}
+	}
+}
+
+// renderNotes returns the install notes. `helm template` leaves them out and
+// `helm install --dry-run` wants a cluster, so a copy of the chart renders them
+// as a manifest.
+func renderNotes(t *testing.T, values string) string {
+	t.Helper()
+	chart := t.TempDir()
+	if err := os.CopyFS(chart, os.DirFS(chartDir)); err != nil {
+		t.Fatalf("copy chart: %v", err)
+	}
+	notes, err := os.ReadFile(filepath.Join(chart, "templates", "NOTES.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"_notes.tpl": `{{- define "test.notes" -}}` + string(notes) + `{{- end -}}`,
+		"notes.yaml": `notes: {{ include "test.notes" . | toJson }}`,
+	} {
+		if err := os.WriteFile(filepath.Join(chart, "templates", name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := runChartHelm(t, values, "template", "runlore", chart, "--namespace", "runlore", "--show-only", "templates/notes.yaml")
+	if err != nil {
+		t.Fatalf("helm template NOTES: %v", err)
+	}
+	var doc struct{ Notes string }
+	if err := yaml.Unmarshal([]byte(out), &doc); err != nil || doc.Notes == "" {
+		t.Fatalf("no notes in %q: %v", out, err)
+	}
+	return doc.Notes
+}
+
+func ofKind(docs []map[string]any, kind string) []map[string]any {
+	var out []map[string]any
+	for _, d := range docs {
+		if d["kind"] == kind {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// openPorts lists the TCP ports the network rule opens to any destination.
+func openPorts(t *testing.T, docs []map[string]any) []int {
+	t.Helper()
+	policies := ofKind(docs, "NetworkPolicy")
+	if len(policies) != 1 {
+		t.Fatalf("want one NetworkPolicy, got %d", len(policies))
+	}
+	var ports []int
+	egress, _ := policies[0]["spec"].(map[string]any)["egress"].([]any)
+	for _, r := range egress {
+		rule := r.(map[string]any)
+		if _, scoped := rule["to"]; scoped {
+			continue
+		}
+		list, _ := rule["ports"].([]any)
+		for _, p := range list {
+			if port := p.(map[string]any); port["protocol"] == "TCP" {
+				ports = append(ports, port["port"].(int))
+			}
+		}
+	}
+	slices.Sort(ports)
+	return ports
+}
+
+// The kinds of address a setting takes; they differ in what a missing port means.
+const (
+	urlAddress  = "url"  // scheme://host[:port]
+	grpcAddress = "grpc" // host[:port]
+	gitAddress  = "git"  // a URL, or user@host:path
+	repoAddress = "repo" // a host[:port]/org/repo pattern
+)
+
+// chartAddressSettings are the settings whose ports the chart opens. A setting
+// listed here is rendered by TestPortsFollowTheConfig, so "read" is proven.
+var chartAddressSettings = map[string]string{
+	"model.base_url":                          urlAddress,
+	"model.verify.base_url":                   urlAddress,
+	"model.chat.base_url":                     urlAddress,
+	"model.embeddings.base_url":               urlAddress,
+	"decision_model.base_url":                 urlAddress,
+	"metrics.url":                             urlAddress,
+	"logs.url":                                urlAddress,
+	"network.url":                             grpcAddress,
+	"network.hubble.url":                      grpcAddress,
+	"sources.alertmanager.url":                urlAddress,
+	"factory.url":                             urlAddress,
+	"factory.token_url":                       urlAddress,
+	"factory.verify.alertmanager_url":         urlAddress,
+	"notify.matrix.homeserver":                urlAddress,
+	"forge.github_api_url":                    urlAddress,
+	"forge.gitlab.base_url":                   urlAddress,
+	"actions.revert_pr.forge.github_api_url":  urlAddress,
+	"actions.revert_pr.forge.gitlab.base_url": urlAddress,
+	"catalog.git.url":                         gitAddress,
+	"catalog.commons.url":                     gitAddress,
+	"mcp.servers.*.url":                       urlAddress,
+	"source_repos.allow":                      repoAddress,
+}
+
+// addressesNotRead are the address settings the chart opens nothing for, and why.
+var addressesNotRead = map[string]string{
+	"forge.git_host": "a bare host name, always cloned over 443",
+	"actions.revert_pr.forge.gitlab.git_host": "a bare host name, always cloned over 443",
+	"notify.slack.webhook_url_env":            "the address is in an environment variable, which the chart cannot read",
+	"notify.webhook.url_env":                  "the address is in an environment variable, which the chart cannot read",
+	"notify.templated.*.url_env":              "the address is in an environment variable, which the chart cannot read",
+	"telemetry.otlp_endpoint":                 "nothing reads it",
+}
+
+// configWith builds values that set one config path: "*" is a list of one.
+func configWith(path, value string) string {
+	var v any = value
+	if path == "source_repos.allow" {
+		v = []any{value}
+	}
+	segs := strings.Split(path, ".")
+	for i := len(segs) - 1; i >= 0; i-- {
+		if segs[i] == "*" {
+			v = []any{v}
+			continue
+		}
+		v = map[string]any{segs[i]: v}
+	}
+	cfg := v.(map[string]any)
+	if path == "catalog.commons.url" {
+		cfg["catalog"].(map[string]any)["commons"].(map[string]any)["dir"] = "/var/lib/runlore/commons"
+	}
+	b, err := yaml.Marshal(map[string]any{"config": cfg})
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+func TestPortsFollowTheConfig(t *testing.T) {
+	forms := map[string]map[string]int{ // address → port opened besides 443 and 6443; 0 for none
+		urlAddress: {
+			"http://svc.monitoring.svc:8429/api":   8429,
+			"http://svc.monitoring.svc":            80,
+			"https://api.example.com/v1":           0,
+			"https://api.example.com:443":          0,
+			"https://api.example.com:6443":         0,
+			"https://bot:s3cr3t@host.example:8443": 8443,
+			"http://[fd00::1]:9093":                9093,
+		},
+		grpcAddress: {"hubble-relay.kube-system:80": 80, "relay.example.com": 0, "dns:///relay:4245": 4245},
+		gitAddress: {
+			"https://git.example.com/org/kb":        0,
+			"http://gitea.svc:3000/org/kb":          3000,
+			"git@git.example.com:org/kb.git":        22,
+			"ssh://git@git.example.com:2222/org/kb": 2222,
+		},
+		repoAddress: {"github.com/acme/*": 0, "git.example.com:8443/acme/*": 8443},
+	}
+	for path, kind := range chartAddressSettings {
+		for addr, extra := range forms[kind] {
+			t.Run(path+"="+addr, func(t *testing.T) {
+				want := []int{443, 6443}
+				if extra != 0 {
+					want = append(want, extra)
+					slices.Sort(want)
+				}
+				if got := openPorts(t, renderChart(t, configWith(path, addr))); !slices.Equal(got, want) {
+					t.Errorf("open ports = %v, want %v", got, want)
+				}
+			})
+		}
+	}
+
+	t.Run("a shared port appears once", func(t *testing.T) {
+		got := openPorts(t, renderChart(t, "config:\n  metrics: {url: 'http://a:9000'}\n  logs: {url: 'http://b:9000'}\n"))
+		if want := []int{443, 6443, 9000}; !slices.Equal(got, want) {
+			t.Errorf("open ports = %v, want %v", got, want)
+		}
+	})
+}
+
+// An address the chart cannot read opens nothing and is named, never printed:
+// it can hold a credential.
+func TestUnreadableAddressIsNamedNotPrinted(t *testing.T) {
+	for _, addr := range []string{"vm-s3cr3t:8429", "http://user:8429/s3cr3t@host", "http://s3cr3t:99999", "ftp://s3cr3t"} {
+		values := configWith("metrics.url", addr)
+		if got := openPorts(t, renderChart(t, values)); !slices.Equal(got, []int{443, 6443}) {
+			t.Errorf("%q: open ports = %v, want only 443 and 6443", addr, got)
+		}
+		notes := renderNotes(t, values)
+		if !strings.Contains(notes, "metrics.url") {
+			t.Errorf("%q: the notes do not name metrics.url:\n%s", addr, notes)
+		}
+		if strings.Contains(notes, "s3cr3t") {
+			t.Errorf("%q: the notes print the address:\n%s", addr, notes)
+		}
+	}
+
+	values := configWith("metrics.url", "https://bot:s3cr3t@vm.example:8443")
+	policy, err := yaml.Marshal(ofKind(renderChart(t, values), "NetworkPolicy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := string(policy) + renderNotes(t, values); strings.Contains(out, "s3cr3t") {
+		t.Errorf("a credential in an address reached the policy or the notes:\n%s", out)
+	}
+}
+
+func TestStrictOpensNothing(t *testing.T) {
+	values := `
+networkPolicy:
+  strict: true
+  extraEgress:
+    - ports: [{protocol: TCP, port: 9428}]
+config:
+  metrics: {url: 'http://vm.svc:8429'}
+  logs: {url: 'http://vl.svc:9428'}
+  notify: {webhook: {url_env: HOOK}}
+`
+	var open []int
+	for _, p := range openPorts(t, renderChart(t, values)) {
+		if p != 9428 { // the operator's own extraEgress rule
+			open = append(open, p)
+		}
+	}
+	if len(open) != 0 {
+		t.Errorf("strict mode opens %v to any destination", open)
+	}
+	notes := renderNotes(t, values)
+	for _, want := range []string{
+		"8429 (metrics.url) — no extraEgress rule names this port",
+		"9428 (logs.url)\n",
+		"networkPolicy.extraEgress",
+		"notify.webhook.url_env",
+	} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("notes lack %q:\n%s", want, notes)
+		}
+	}
+}
+
+// The policy is checked after the Service is resolved, so the port in the address
+// is not always the one to open.
+func TestHubbleRelayServicePortIsExplained(t *testing.T) {
+	values := configWith("network.hubble.url", "hubble-relay.kube-system:80")
+	if notes := renderNotes(t, values); !strings.Contains(notes, "4245") {
+		t.Errorf("notes do not mention Hubble Relay's pod port:\n%s", notes)
+	}
+	strict := values + "networkPolicy: {strict: true, extraEgress: [{ports: [{protocol: TCP, port: 4245}]}]}\n"
+	if notes := renderNotes(t, strict); strings.Contains(notes, "no extraEgress rule") {
+		t.Errorf("4245 is allowed, yet the notes report a missing port:\n%s", notes)
+	}
+}
+
+func TestEveryAddressIsConsidered(t *testing.T) {
+	addressName := regexp.MustCompile(`(^|_)(url|url_env|endpoint|homeserver|host|addr|address|allow)$`)
+	var found []string
+	var walk func(typ reflect.Type, prefix string)
+	walk = func(typ reflect.Type, prefix string) {
+		// A source's block is kept as a yaml.Node, a type that contains itself.
+		if typ == reflect.TypeFor[yaml.Node]() {
+			return
+		}
+		switch typ.Kind() {
+		case reflect.Pointer:
+			walk(typ.Elem(), prefix)
+		case reflect.Slice, reflect.Map:
+			walk(typ.Elem(), prefix+"*.")
+		case reflect.Struct:
+			for i := range typ.NumField() {
+				f := typ.Field(i)
+				name, opts, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+				if !f.IsExported() || name == "-" {
+					continue
+				}
+				if strings.Contains(opts, "inline") {
+					walk(f.Type, prefix)
+					continue
+				}
+				// source_repos.allow is a list of addresses; actions.allow is a block.
+				leaf := f.Type.Kind() == reflect.String || (f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.String)
+				if leaf && addressName.MatchString(name) {
+					found = append(found, prefix+name)
+					continue
+				}
+				walk(f.Type, prefix+name+".")
+			}
+		}
+	}
+	walk(reflect.TypeFor[Config](), "")
+	// A source's block is decoded late, so Config's type does not reach it.
+	walk(reflect.TypeFor[AlertmanagerSource](), "sources.alertmanager.")
+
+	for _, path := range found {
+		if _, read := chartAddressSettings[path]; read {
+			continue
+		}
+		if _, listed := addressesNotRead[path]; listed {
+			continue
+		}
+		t.Errorf("address setting %q: read it in the chart (runlore.addresses) and add it to "+
+			"chartAddressSettings, or list it in addressesNotRead with the reason", path)
+	}
+	for _, path := range []string{"metrics.url", "mcp.servers.*.url", "sources.alertmanager.url"} {
+		if !slices.Contains(found, path) {
+			t.Errorf("the walk no longer finds %q (found %v)", path, found)
+		}
+	}
+}
+
+func TestStandardProfileReachesItsBackends(t *testing.T) {
+	values, err := os.ReadFile(filepath.Join(chartDir, "values-standard.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := openPorts(t, renderChart(t, string(values)))
+	for _, p := range []int{8429, 9428} {
+		if !slices.Contains(got, p) {
+			t.Errorf("port %d is closed: open ports = %v", p, got)
+		}
+	}
+}
+
+func TestVolumeIsKept(t *testing.T) {
+	claims := ofKind(renderChart(t, "persistence: {enabled: true}\n"), "PersistentVolumeClaim")
+	if len(claims) != 1 {
+		t.Fatalf("want one PVC, got %d", len(claims))
+	}
+	annotations, _ := claims[0]["metadata"].(map[string]any)["annotations"].(map[string]any)
+	if annotations["helm.sh/resource-policy"] != "keep" {
+		t.Errorf("annotations = %v, want helm.sh/resource-policy: keep", annotations)
+	}
+}
+
+func TestVolumeIsWritable(t *testing.T) {
+	for values, want := range map[string]any{
+		"":                                      65532,
+		"podSecurityContext: {fsGroup: null}\n": nil, // OpenShift assigns its own
+	} {
+		for _, kind := range []string{"Deployment", "StatefulSet"} {
+			workloads := ofKind(renderChart(t, values+"workloadKind: "+kind+"\n"), kind)
+			if len(workloads) != 1 {
+				t.Fatalf("want one %s, got %d", kind, len(workloads))
+			}
+			spec := workloads[0]["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+			sc, _ := spec["securityContext"].(map[string]any)
+			if sc["fsGroup"] != want {
+				t.Errorf("%s with %q: fsGroup = %v, want %v", kind, values, sc["fsGroup"], want)
+			}
+			if sc["runAsNonRoot"] != true {
+				t.Errorf("%s: runAsNonRoot was lost: %v", kind, sc)
+			}
+		}
+	}
+}
+
+func TestCronJobIsRefused(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		values := "curate: {cronjob: {enabled: " + strconv.FormatBool(enabled) + "}}\n"
+		out, err := runChartHelm(t, values, "template", "runlore", chartDir)
+		if enabled {
+			if err == nil || !strings.Contains(err.Error(), "config.curate.sweeps") {
+				t.Errorf("enabled: want an error naming config.curate.sweeps, got %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("disabled must render: %v", err)
+		}
+		if strings.Contains(out, "kind: CronJob\n") {
+			t.Error("the chart still renders a CronJob")
+		}
+	}
+}
+
+// Every credential the full profile names must be in the Secret recipe at its top:
+// a missing one disables the feature that needs it.
+func TestFullProfileSlack(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(chartDir, "values-full.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, child := range v {
+				if s, ok := child.(string); ok && strings.HasSuffix(k, "_env") {
+					names = append(names, s)
+				}
+				walk(child)
+			}
+		case []any:
+			for _, child := range v {
+				walk(child)
+			}
+		}
+	}
+	walk(readValuesProfile(t, "values-full.yaml")["config"])
+	if !slices.Contains(names, "SLACK_SIGNING_SECRET") {
+		t.Fatalf("the walk found no signing secret in %v", names)
+	}
+	for _, name := range names {
+		if !regexp.MustCompile(`(?m)^#\s+--from-(literal|file)=` + name + `=`).Match(raw) {
+			t.Errorf("%s is used by the profile and missing from its `kubectl create secret` recipe", name)
+		}
+	}
+}

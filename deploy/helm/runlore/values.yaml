@@ -48,7 +48,7 @@ config:
   sources:
     alertmanager: {}            # enable the Alertmanager/VMAlert webhook source
     # To pick up the alerts that are firing when RunLore starts, replace the line above with
-    # this block. Also open Alertmanager's port in networkPolicy.extraEgress (default: 443/6443).
+    # this block. The network rule opens its port (not under networkPolicy.strict).
     # alertmanager:
     #   url: http://alertmanager.monitoring.svc.cluster.local:9093  # empty: factory.verify.alertmanager_url
     #   receiver: runlore       # optional: only the alerts routed to this receiver
@@ -245,8 +245,8 @@ config:
                                # its cause from being filed again (90 days). not-kb-worthy never expires.
     # In-server scheduled sweeps (leader-only): the serve pod runs the grooming
     # passes on a timer whenever the KB forge (forge.kb_repo + forge.github_app) is
-    # configured — no CronJob or shared ledger volume needed, and the ledger-backed
-    # passes read the pod's LIVE outcome ledger. Default mode is DRY-RUN: every
+    # configured — no shared ledger volume needed: the ledger-backed passes read the
+    # pod's LIVE outcome ledger. Default mode is DRY-RUN: every
     # candidate action is logged (and recorded in the actions.audit_log_path hash
     # chain when set) but nothing is written to the forge until you set mode: apply.
     sweeps:
@@ -342,11 +342,8 @@ config:
   #     hybrid_margin_gap: 0.05        # cosine margin over the runner-up
   # outcome:
   #   ledger_path: /var/lib/runlore/catalog/outcomes.jsonl  # learning-loop outcome ledger.
-  #     Keep it UNDER catalog.mountPath and set persistence.enabled=true: the serve
-  #     Deployment writes it and the curate CronJob reads it, so both must mount the
-  #     SAME persistent volume. With persistence disabled they get separate ephemeral
-  #     volumes and `lore curate`'s Queue + Recurrence passes read an empty ledger
-  #     (the command warns loudly at startup when the ledger it sees is absent/empty).
+  #     Keep it UNDER catalog.mountPath and set persistence.enabled=true, or it is
+  #     lost at every restart.
   #   forget_after: 4320h   # a trigger not seen for six months is forgotten. 0 keeps everything.
   # notify:
   #   retry_for: 1h                   # keep retrying a failed delivery this long (default 1h; 0 = one attempt)
@@ -672,6 +669,13 @@ rbac:
   # and unconditionally in templates/rbac.yaml, precisely so narrowing this list cannot
   # silently truncate an owner chain. Narrow the list freely; it is yours to scope.
   #
+  # CROSSPLANE: before RunLore trusts a known answer it reads whether the object behind the
+  # workload is paused. A composite or managed resource of your own API group needs its
+  # rule appended to the COPIED list, or RunLore reports that it could not read it:
+  #     - apiGroups: ["cloud.example.com"]
+  #       resources: ["xsqlinstances", "sqlinstances"]
+  #       verbs: ["get", "list"]
+  #
   # DO NOT replace this with `resources: ["*"]`. A wildcard includes `secrets`, and the
   # ServiceAccount's token then reads every Secret in the cluster. The tool itself refuses
   # the Secret kind — before AND after resolution — but that refusal is an application-layer
@@ -725,14 +729,22 @@ rbac:
       verbs: ["get", "list"]
 
 # Default-deny NetworkPolicy: restrict ingress to the webhook/health port and egress
-# to DNS + HTTPS + the Kubernetes API. Tighten egress to your model/git/observability
-# CIDRs in production. Disable if you manage network policy out of band.
+# to DNS, HTTPS, the Kubernetes API and the ports of the addresses under `config`
+# (metrics.url, logs.url, model.base_url…), to any destination. Tighten egress to your
+# model/git/observability CIDRs in production. Disable if you manage network policy out
+# of band.
+#
+# A NetworkPolicy is checked after the Service is resolved, so it applies to the POD's
+# port. When a Service forwards to another one, add the pod's port in extraEgress.
+# Hubble Relay is the common case: the Service listens on 80, its pods on 4245.
+#
+# Addresses that come from environment variables (notify.webhook.url_env, a proxy) are
+# not read: add their port in extraEgress when it is not 443.
 networkPolicy:
   enabled: true
-  # Strict egress. false (default): the agent may egress to ANY destination on 443/6443
-  # (the Kubernetes API plus your model / git-forge / observability endpoints) — it works
-  # out of the box. true: DENY egress by default and allow ONLY the destinations declared
-  # under `egress` below — you MUST then list your model/forge/observability endpoints, or
+  # Strict egress. false (default): the agent may egress to ANY destination on 443, 6443
+  # and the ports of the addresses under `config` — it works out of the box. true: DENY
+  # egress by default and allow ONLY the destinations declared under `egress` below — you MUST then list your model/forge/observability endpoints, or
   # the agent cannot reach them. DNS is scoped to the cluster DNS service in BOTH modes.
   # In strict mode the three Google API hosts must also be reachable on 443 —
   # logging.googleapis.com (the what-changed lens), container.googleapis.com and
@@ -823,6 +835,10 @@ resources:
 # Restricted PSS-compliant defaults.
 podSecurityContext:
   runAsNonRoot: true
+  # A volume on block storage is owned by root: without this, RunLore (user 65532)
+  # cannot write its ledger or audit log. OpenShift assigns a group itself and refuses
+  # others: set `fsGroup: null` there.
+  fsGroup: 65532
   seccompProfile:
     type: RuntimeDefault
 securityContext:
@@ -835,13 +851,3 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 podAnnotations: {}
-
-# Phase-2 backlog groomer (lore curate) as a scheduled Job — the OUT-OF-SERVER
-# alternative to config.curate.sweeps (which the serve pod runs itself, leader-only,
-# dry-run by default). Prefer the in-server sweeps: the CronJob needs the outcome
-# ledger on a shared volume to run its ledger-backed passes. Both paths are
-# idempotent, so enabling both is safe, just redundant.
-curate:
-  cronjob:
-    enabled: false
-    schedule: "0 * * * *"   # hourly

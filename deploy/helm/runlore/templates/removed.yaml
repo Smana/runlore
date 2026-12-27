@@ -1,0 +1,4 @@
+{{- /* A removed value must not be ignored: whoever set it expects the sweeps to run. */}}
+{{- if eq (toString ((.Values.curate | default dict).cronjob | default dict).enabled) "true" }}
+{{- fail "curate.cronjob was removed: RunLore runs these sweeps itself. Remove curate.cronjob and set config.curate.sweeps.mode (dry-run, the default, or apply)." }}
+{{- end }}

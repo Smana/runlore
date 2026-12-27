@@ -6,6 +6,9 @@ metadata:
   name: {{ include "runlore.fullname" . }}-data
   labels:
     {{- include "runlore.labels" . | nindent 4 }}
+  annotations:
+    # The ledger and the audit log outlive `helm uninstall` and a switch to a StatefulSet.
+    helm.sh/resource-policy: keep
 spec:
   accessModes:
     {{- toYaml .Values.persistence.accessModes | nindent 4 }}
