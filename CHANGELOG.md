@@ -14,6 +14,28 @@ Read the ⚠ BREAKING CHANGES section of every release you cross; the migration 
 are spelled out under
 [Upgrade & Uninstall](https://runlore.io/docs/operations/upgrade-uninstall/).
 
+## [0.22.0](https://github.com/Smana/runlore/compare/v0.21.0...v0.22.0) (2026-12-27)
+
+
+### Features
+
+* **alertmanager:** pick up firing alerts when RunLore starts ([#677](https://github.com/Smana/runlore/issues/677)) ([80e487d](https://github.com/Smana/runlore/commit/80e487de8674ecbc4e9ed27f0ce174933e3627c6))
+* **notify:** keep trying to deliver a finding for an hour ([#675](https://github.com/Smana/runlore/issues/675)) ([edd04c3](https://github.com/Smana/runlore/commit/edd04c34fbe24f6d1ef1382696312fc17727df04))
+* **notify:** say which alerts were not investigated ([#679](https://github.com/Smana/runlore/issues/679)) ([bcd6b64](https://github.com/Smana/runlore/commit/bcd6b648e0d59daaec23e1ac5dc30db479afc9c1))
+
+
+### Bug Fixes
+
+* **investigate:** bound retries and wait for a slot instead of dropping ([#676](https://github.com/Smana/runlore/issues/676)) ([09865ae](https://github.com/Smana/runlore/commit/09865ae8e043168396550cc3753ba80056ff9fc8))
+* **outcome:** start even when the ledger cannot be read, and forget old triggers ([#674](https://github.com/Smana/runlore/issues/674)) ([6e87709](https://github.com/Smana/runlore/commit/6e87709dcfa73179f30f253b95ee997ec9049e58))
+* **source:** keep looking at a group when one of its alerts resolves ([#678](https://github.com/Smana/runlore/issues/678)) ([b15986d](https://github.com/Smana/runlore/commit/b15986d27c1fdec576747cf4455ef212217302a4))
+
+
+### Documentation
+
+* describe 0.21.0's rules for repeats and self-healed incidents in the README ([#671](https://github.com/Smana/runlore/issues/671)) ([79371f7](https://github.com/Smana/runlore/commit/79371f71d7bd8fa6dab555b01688e53c7eb84103))
+* **superpowers:** spec and plan so that no incident is lost ([#672](https://github.com/Smana/runlore/issues/672)) ([e123258](https://github.com/Smana/runlore/commit/e1232589b79067d238059f21afe437dc89701da7))
+
 ## [0.21.0](https://github.com/Smana/runlore/compare/v0.20.0...v0.21.0) (2026-12-26)
 
 
