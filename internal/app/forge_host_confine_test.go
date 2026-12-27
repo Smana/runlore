@@ -208,13 +208,17 @@ func TestSelfHostedForgeStillAuthenticatesItsOwnRepo(t *testing.T) {
 	}{
 		{
 			name: "self-hosted gitlab derives its host from base_url",
-			cfg:  gitlabForge,
+			cfg: func(t *testing.T, host string) *config.Config {
+				c := gitlabForge(t, host)
+				c.Forge.GitLab.BaseURL = "http://" + host // the stub serves http
+				return c
+			},
 		},
 		{
 			name: "github enterprise derives its host from github_api_url",
 			cfg: func(t *testing.T, host string) *config.Config {
 				c := forgeConfigured(t)
-				c.Forge.GitHubAPIURL = "https://" + host + "/api/v3"
+				c.Forge.GitHubAPIURL = "http://" + host + "/api/v3" // the stub serves http
 				return c
 			},
 		},

@@ -15,7 +15,6 @@ package redact
 import (
 	"encoding/base64"
 	"regexp"
-	"sort"
 	"strings"
 )
 
@@ -69,7 +68,7 @@ var rules = []rule{
 	// Google API key.
 	{regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`), mask},
 	// Credentials in a URL: scheme://user:PASSWORD@host → mask the password.
-	{regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.\-]*://[^\s:@/]+:)[^\s@/]+(@)`), `${1}[REDACTED]${2}`},
+	{regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.\-]*://[^\s:@/]*:)[^\s@/]+(@)`), `${1}[REDACTED]${2}`},
 	// HTTP auth header tokens — keep the scheme, mask the credential.
 	{regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{12,}`), `${1}[REDACTED]`},
 	{regexp.MustCompile(`(?i)(basic\s+)[A-Za-z0-9+/=]{8,}`), `${1}[REDACTED]`},
@@ -94,9 +93,6 @@ var rules = []rule{
 	//     that trip rule 1's old form ("documentation", 13) fall well short.
 	{regexp.MustCompile(`(?i)(authorization"?\s*[:=]?\s*"?apikey\s+)[A-Za-z0-9._~+/=-]{8,}`), `${1}[REDACTED]`},
 	{regexp.MustCompile(`(?i)(\bapikey\s+)[A-Za-z0-9+/]{20,}={0,2}`), `${1}[REDACTED]`},
-	// Sensitive key = value / key: value (the value is masked, the key kept). An
-	// env-var-style prefix (DB_SECRET, OPENAI_API_KEY) is allowed before the keyword.
-	{regexp.MustCompile(`(?i)([\w.\-]*(?:` + sensitiveKeywords + `)"?\s*[:=]\s*"?)([^\s"',}]+)`), `${1}[REDACTED]`},
 }
 
 // sensitiveKeywords is the vocabulary of key names whose VALUE is treated as a
@@ -105,6 +101,108 @@ var rules = []rule{
 // counts as sensitive.
 const sensitiveKeywords = `password|passwd|secret|api[_-]?key|access[_-]?key|secret[_-]?key|` +
 	`private[_-]?key|client[_-]?secret|token|credentials?|dsn|connection[_-]?string`
+
+// keyValueRE is a sensitive key = value / key: value (the value is masked, the key
+// kept). An env-var-style prefix (DB_SECRET, OPENAI_API_KEY) is allowed before the
+// keyword. A quoted value is taken whole, spaces included; its first character may
+// not be a space or a delimiter, so that the closing quote of `"bad token: ", …`
+// is not read as an opening one.
+var keyValueRE = regexp.MustCompile(`(?i)([\w.\-]*(?:` + sensitiveKeywords + `)"?\s*[:=]\s*)` +
+	`(\[REDACTED(?:, changed)?\]|"(?:[^"\\\n\s,}\]]|\\.)(?:[^"\\\n]|\\.)*"|'[^'\n\s,}\]][^'\n]*'|"?[^\s"',}]+)`)
+
+// escapedKeyRE is the same pair inside a JSON string: {\"password\":\"…\"}. The first
+// group ends with the opening quote, the second is its run of backslashes.
+var escapedKeyRE = regexp.MustCompile(`(?i)[\w.\-]*(?:` + sensitiveKeywords + `)\\+"\s*:\s*(\\+)"`)
+
+// flagRE is a secret passed as its own argument, `--password pw`. The flag must END
+// with the keyword, so --password-file and --token-ttl are left alone.
+var flagRE = regexp.MustCompile(`(?i)((?:^|[\s"'\x60\[])--?(?:[a-z0-9]+[-_])*` +
+	`(?:password|passwd|token|client[-_]secret|secret[-_]key|api[-_]?key|access[-_]key)` +
+	`(?:["'],[ \t]*|[ \t]+))("[^"\n]+"|'[^'\n]+'|[^\s"',\]\[\-$<][^\s"',\]]*)`)
+
+// flagProse are the words that follow a flag's name in a sentence.
+var flagProse = map[string]bool{
+	"a": true, "an": true, "and": true, "argument": true, "flag": true, "for": true, "in": true,
+	"instead": true, "is": true, "must": true, "of": true, "option": true, "or": true,
+	"parameter": true, "should": true, "to": true, "value": true, "was": true, "will": true,
+}
+
+// isMask reports whether v, quoted or not, is already a placeholder.
+func isMask(v string) bool {
+	v = strings.Trim(v, `"'`)
+	return v == mask || v == maskChanged
+}
+
+// maskKeyValue masks the value half of a keyValueRE or flagRE match, keeping its quotes.
+func maskKeyValue(re *regexp.Regexp, s string, keep func(string) bool) string {
+	return re.ReplaceAllStringFunc(s, func(m string) string {
+		g := re.FindStringSubmatch(m)
+		key, val := g[1], g[2]
+		bare := strings.Trim(val, `"'`)
+		if strings.HasPrefix(bare, "[REDACTED") || (keep != nil && keep(bare)) {
+			return m
+		}
+		q := ""
+		if val != "" && (val[0] == '"' || val[0] == '\'') {
+			q = val[:1]
+		}
+		if len(val) > 1 && q != "" && strings.HasSuffix(val, q) {
+			return key + q + mask + q
+		}
+		return key + q + mask
+	})
+}
+
+// maskEscapedPairs masks the values of sensitive keys inside an escaped JSON string.
+// The value ends at the quote carrying as many backslashes as the one that opened it.
+func maskEscapedPairs(s string) string {
+	var b strings.Builder
+	for {
+		loc := escapedKeyRE.FindStringSubmatchIndex(s)
+		if loc == nil {
+			break
+		}
+		start := loc[1]
+		end := closingQuote(s, start, loc[3]-loc[2])
+		val := s[start:end.at]
+		b.WriteString(s[:start])
+		if val == "" || strings.HasPrefix(val, "[REDACTED") {
+			b.WriteString(val)
+		} else {
+			b.WriteString(mask)
+		}
+		s = s[end.at:]
+	}
+	b.WriteString(s)
+	return b.String()
+}
+
+type quoteEnd struct {
+	at     int // where the value stops, before the closing quote's backslashes
+	closed bool
+}
+
+// closingQuote finds the quote that closes a string opened by `backslashes`
+// backslashes and a quote. With none, only a quote preceded by an even run closes.
+// An unclosed string stops at the end of its line.
+func closingQuote(s string, from, backslashes int) quoteEnd {
+	run := 0
+	for i := from; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			run++
+			continue
+		case '"':
+			if (backslashes == 0 && run%2 == 0) || (backslashes > 0 && run == backslashes) {
+				return quoteEnd{at: i - backslashes, closed: true}
+			}
+		case '\n':
+			return quoteEnd{at: i}
+		}
+		run = 0
+	}
+	return quoteEnd{at: len(s)}
+}
 
 // sensitiveNameRE matches a NAME — not a key — that identifies a credential, for
 // the {name, value} shape SensitiveNameValues handles.
@@ -173,8 +271,12 @@ func Secrets(s string) string {
 	for _, r := range rules {
 		s = r.re.ReplaceAllString(s, r.repl)
 	}
+	s = maskKeyValue(keyValueRE, s, nil)
+	s = maskKeyValue(flagRE, s, func(v string) bool { return flagProse[strings.ToLower(v)] })
+	s = maskEscapedPairs(s)
+	s, fromJSON := jsonSecretData(s)
 	s, learned := k8sSecretData(s)
-	return scrubLearned(s, learned)
+	return scrubLearned(s, append(learned, fromJSON...))
 }
 
 // diffPrefixRE matches an optional git-diff line marker ("+ ", "- ", or a single
@@ -182,24 +284,25 @@ func Secrets(s string) string {
 // preserved while the YAML body is inspected/rewritten.
 var diffPrefixRE = regexp.MustCompile(`^([+\- ]?)(.*)$`)
 
-// docMarkerRE matches a YAML document separator ("---", possibly trailing
-// content) after any diff marker has been stripped.
-var docMarkerRE = regexp.MustCompile(`^---(\s.*)?$`)
+// diffLineRE finds a line only a diff holds: an added line, a hunk header, or a
+// removed line that cannot be a list item or a document marker.
+var diffLineRE = regexp.MustCompile(`(?m)^(?:\+|@@ |-(?:[^ \n\-]|  ))`)
 
-// kindSecretRE matches a top-level `kind: Secret` line (with optional quoting),
-// after any diff marker has been stripped. It deliberately anchors at the start
-// of the (de-marked) line so an inner "kind:" value cannot trip it.
-var kindSecretRE = regexp.MustCompile(`^kind:\s*["']?Secret["']?\s*$`)
+// kindLineRE matches a `kind:` line at any depth, the first key of a list item
+// included, capturing what precedes the key and the value.
+var kindLineRE = regexp.MustCompile(`^(\s*(?:-\s+)?)kind:\s*(\S.*)$`)
 
-// kindAnyRE matches any top-level `kind:` line, used to detect a switch to a
-// non-Secret document.
-var kindAnyRE = regexp.MustCompile(`^kind:\s*\S`)
+// kindSecretValueRE matches the value of a `kind:` line that names a Secret.
+var kindSecretValueRE = regexp.MustCompile(`^["']?Secret(?:List)?["']?\s*(?:#.*)?$`)
 
-// dataKeyRE matches a `data:` or `stringData:` mapping key (no inline value),
-// capturing its indentation and which of the two it is (data: values are
-// base64, stringData: values are plaintext). Anchored after diff-marker
+// dataKeyRE matches a `data:` or `stringData:` mapping key, capturing what
+// precedes it, which of the two it is (data: values are base64, stringData:
+// values are plaintext) and an inline value. Anchored after diff-marker
 // stripping.
-var dataKeyRE = regexp.MustCompile(`^(\s*)(data|stringData):\s*$`)
+var dataKeyRE = regexp.MustCompile(`^(\s*(?:-\s+)?)(data|stringData|binaryData):(?:\s+(.*?))?\s*$`)
+
+// textBoundaryRE matches the lines that end an object whatever its indentation.
+var textBoundaryRE = regexp.MustCompile(`^[+\- ]?(?:---(?:\s.*)?$|@@ |diff --git )`)
 
 // dataEntryRE matches a `  key: value` mapping entry inside a data block,
 // capturing indentation, the "key:" portion, and the value. An entry also OWNS
@@ -214,8 +317,9 @@ var dataEntryRE = regexp.MustCompile(`^(\s*)([^\s:][^:]*:\s*)(\S.*)$`)
 var blockScalarHeaderRE = regexp.MustCompile(`^[|>][0-9+-]{0,2}(\s+#.*)?$`)
 
 // k8sSecretData performs a line-oriented pass that masks the VALUES under a
-// `data:`/`stringData:` block of a `kind: Secret` document, preserving keys and
-// all surrounding structure. Non-Secret documents (e.g. kind: ConfigMap) are
+// `data:`/`stringData:` block of a `kind: Secret` object, preserving keys and
+// all surrounding structure. The object may be a document or a list item, and
+// its kind may come before or after its data (see secretColumns). Non-Secret documents (e.g. kind: ConfigMap) are
 // left untouched. It tolerates git-diff line markers ("+ ", "- ", leading
 // space) because a Secret most often surfaces inside a `what_changed` diff.
 //
@@ -240,7 +344,7 @@ var blockScalarHeaderRE = regexp.MustCompile(`^[|>][0-9+-]{0,2}(\s+#.*)?$`)
 // Masking in place stops the leak; scrubbing fragments would only blind the model.
 //
 // A data block ends at: a dedent to a column <= the data key's indent, a new
-// top-level key, a `kind:` line, or a YAML document separator ("---"). The pass
+// top-level key, or the end of its object. The pass
 // is idempotent: once a value is the mask string it stays the mask string.
 func k8sSecretData(s string) (string, []string) {
 	if !strings.Contains(s, "kind:") {
@@ -248,32 +352,32 @@ func k8sSecretData(s string) (string, []string) {
 	}
 	// Preserve a trailing-newline / no-trailing-newline shape exactly.
 	lines := strings.Split(s, "\n")
+	prefixes, bodies := make([]string, len(lines)), make([]string, len(lines))
+	// Outside a diff there is no marker to strip: "- x" is a list item, and a
+	// leading space is indentation.
+	isDiff := diffLineRE.MatchString(s)
+	for i, raw := range lines {
+		m := diffPrefixRE.FindStringSubmatch(raw)
+		if !isDiff {
+			m = []string{raw, "", raw}
+		}
+		if m == nil { // a line holding a bare carriage return
+			m = []string{raw, "", raw}
+		}
+		prefixes[i], bodies[i] = m[1], m[2]
+	}
+	columns := secretColumns(lines, bodies)
 
-	inSecret := false    // current YAML document is a kind: Secret
-	inDataBlock := false // currently inside that Secret's data:/stringData: block
+	inDataBlock := false // currently inside a Secret's data:/stringData: block
 	dataIndent := 0      // indent (in columns) of the data: key
 	entryIndent := -1    // indent of the open entry key; it owns deeper lines (-1: none)
 	stringData := false  // the current block is stringData: (plaintext values)
 	var learned []string // secret literals to scrub payload-wide
 
-	for i, raw := range lines {
-		m := diffPrefixRE.FindStringSubmatch(raw)
-		prefix, body := m[1], m[2]
-
-		// Document boundary: a separator resets all document state.
-		if docMarkerRE.MatchString(body) {
-			inSecret, inDataBlock, entryIndent = false, false, -1
-			continue
-		}
-
-		// A new document's kind: line (re)sets whether we are in a Secret.
-		if kindAnyRE.MatchString(body) {
-			inSecret = kindSecretRE.MatchString(body)
+	for i, body := range bodies {
+		prefix := prefixes[i]
+		if columns[i] < 0 {
 			inDataBlock, entryIndent = false, -1
-			continue
-		}
-
-		if !inSecret {
 			continue
 		}
 
@@ -285,7 +389,7 @@ func k8sSecretData(s string) (string, []string) {
 			// blank (a blank line is part of a block scalar, so it must not end
 			// the value — see the doc comment).
 			if entryIndent >= 0 && (blank || indent > entryIndent) {
-				if txt := strings.TrimSpace(body); txt != "" && txt != mask {
+				if txt := strings.TrimSpace(body); txt != "" && !isMask(txt) {
 					lines[i] = prefix + body[:indent] + mask
 				}
 				continue
@@ -306,11 +410,11 @@ func k8sSecretData(s string) (string, []string) {
 				if entry := dataEntryRE.FindStringSubmatch(body); entry != nil {
 					// The entry now owns every following deeper-indented line.
 					entryIndent = leadingSpaces(entry[1])
-					val := strings.TrimRight(entry[3], " ")
+					val := strings.TrimRight(entry[3], " \r")
 					switch {
 					case blockScalarHeaderRE.MatchString(val):
 						// Keep the header; the lines it owns are masked above.
-					case val == mask:
+					case isMask(val):
 						// Already masked (this pass, or a rule that ran before it).
 					default:
 						learned = append(learned, learnSecretValues(val, stringData)...)
@@ -322,14 +426,104 @@ func k8sSecretData(s string) (string, []string) {
 		}
 
 		// Detect the start of a data:/stringData: block within the Secret.
-		if dk := dataKeyRE.FindStringSubmatch(body); dk != nil {
-			inDataBlock, entryIndent = true, -1
-			dataIndent = leadingSpaces(dk[1])
-			stringData = dk[2] == "stringData"
+		dk := dataKeyRE.FindStringSubmatch(body)
+		if dk == nil || len(dk[1]) < columns[i] {
 			continue
+		}
+		stringData = dk[2] == "stringData"
+		switch val := dk[3]; {
+		case val == "" || strings.HasPrefix(val, "#"):
+			inDataBlock, entryIndent, dataIndent = true, -1, len(dk[1])
+		case blockScalarHeaderRE.MatchString(val):
+			inDataBlock, entryIndent, dataIndent = true, len(dk[1]), len(dk[1])
+		case val != "{}" && val != "null" && !isMask(val):
+			// A flow mapping or a scalar on the key's own line.
+			for _, f := range flowValueRE.FindAllStringSubmatch(val, -1) {
+				learned = append(learned, learnSecretValues(f[1], stringData)...)
+			}
+			lines[i] = prefix + dk[1] + dk[2] + ": " + mask
 		}
 	}
 	return strings.Join(lines, "\n"), learned
+}
+
+// flowValueRE picks the values out of a one-line flow mapping.
+var flowValueRE = regexp.MustCompile(`:\s+([^,{}\s]+)`)
+
+// secretColumns says, for each line, the column of the `kind: Secret` object the
+// line belongs to, or -1. An object is the run of lines around its kind: line that
+// are not dedented below it, in both directions: data: often comes first.
+func secretColumns(lines, bodies []string) []int {
+	columns := make([]int, len(bodies))
+	for i := range columns {
+		columns[i] = -1
+	}
+	kindAt := func(i int) (column int, secret, ok bool) {
+		m := kindLineRE.FindStringSubmatch(strings.TrimRight(bodies[i], "\r"))
+		if m == nil {
+			return 0, false, false
+		}
+		return len(m[1]), kindSecretValueRE.MatchString(m[2]), true
+	}
+	for k := range bodies {
+		col, secret, ok := kindAt(k)
+		if !ok || !secret {
+			continue
+		}
+		mark := func(i int) {
+			if columns[i] < 0 || col < columns[i] {
+				columns[i] = col
+			}
+		}
+		mark(k)
+		for _, step := range []int{-1, 1} {
+			if step < 0 && startsItem(bodies[k], col) {
+				continue
+			}
+			for i := k + step; i >= 0 && i < len(bodies); i += step {
+				body := bodies[i]
+				if textBoundaryRE.MatchString(lines[i]) {
+					break
+				}
+				if strings.TrimSpace(body) != "" {
+					if startsItem(body, col) {
+						if step < 0 {
+							mark(i)
+						}
+						break
+					}
+					if leadingSpaces(body) < col {
+						break
+					}
+					// The next Secret marks its own side, which keeps this linear
+					// on a text full of them.
+					c, sec, ok := kindAt(i)
+					if ok && c == col && sec {
+						mark(i)
+						break
+					}
+					// Another object's kind, unless it is the other half of a changed line.
+					if ok && c == col && !sec {
+						if _, prev, _ := kindAt(i - step); !prev {
+							break
+						}
+					}
+				}
+				mark(i)
+			}
+		}
+	}
+	return columns
+}
+
+// startsItem reports whether body opens a list item whose keys sit at column col.
+func startsItem(body string, col int) bool {
+	n := leadingSpaces(body)
+	rest := body[n:]
+	if !strings.HasPrefix(rest, "- ") {
+		return false
+	}
+	return n+len(rest)-len(strings.TrimLeft(rest[1:], " ")) == col
 }
 
 // minLearnedSecretLen is the floor for payload-wide scrubbing of a learned
@@ -352,7 +546,7 @@ func learnSecretValues(val string, stringData bool) []string {
 		}
 	}
 	var out []string
-	if len(tok) >= minLearnedSecretLen && tok != mask {
+	if len(tok) >= minLearnedSecretLen && !isMask(tok) {
 		out = append(out, tok)
 	}
 	if !stringData {
@@ -374,8 +568,7 @@ func scrubLearned(s string, learned []string) string {
 	if len(learned) == 0 {
 		return s
 	}
-	sort.Slice(learned, func(i, j int) bool { return len(learned[i]) > len(learned[j]) })
-	for _, lit := range learned {
+	for _, lit := range longestFirst(learned) {
 		s = strings.ReplaceAll(s, lit, mask)
 	}
 	return s

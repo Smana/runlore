@@ -67,6 +67,7 @@ func buildGitOpsDiffer(cfg *config.Config, log *slog.Logger) *whatchanged.Differ
 	if differ.TokenSource != nil {
 		host := forgeGitHost(cfg)
 		differ.TokenHost, differ.SSHRewriteHost = host, host
+		differ.TokenOverHTTP = forgeIsPlainHTTP(cfg)
 		log.Info("what_changed: forge credential confined to the forge git host", "git_host", host)
 	} else {
 		log.Warn("what_changed: no forge credential; GitOps repos are cloned anonymously and SSH "+

@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"net/url"
 	"os"
 	"strings"
 
@@ -119,6 +120,17 @@ func forgeGitHost(cfg *config.Config) string {
 		return h
 	}
 	return forgeWebHost(cfg)
+}
+
+// forgeIsPlainHTTP reports that the operator's own forge URL is http, the one
+// case where the forge credential may be sent unencrypted.
+func forgeIsPlainHTTP(cfg *config.Config) bool {
+	raw := cfg.Forge.GitHubAPIURL
+	if cfg.Forge.Provider == "gitlab" {
+		raw = cfg.Forge.GitLab.BaseURL
+	}
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "http"
 }
 
 // asciiLowerHost lowercases host when it is 7-bit ASCII and returns it UNCHANGED

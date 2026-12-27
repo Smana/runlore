@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 	"github.com/Smana/runlore/internal/whatchanged"
 )
 
@@ -84,6 +85,8 @@ func (t WhatChangedTool) Call(ctx context.Context, args string) (string, error) 
 		fmt.Fprintf(&b, "note: no GitOps object in namespace %q; matched by name across namespaces (the owning object lives elsewhere, e.g. flux-system/argocd)\n", in.Namespace)
 	}
 	rendered := 0
+	// A Secret value learned from one change is removed from the whole result.
+	masked := &redact.Learned{}
 	for _, c := range changes {
 		// Cap the number of changes rendered so a namespace with dozens of workloads
 		// can't blow the tool budget; the tail is summarized, not silently dropped.
@@ -109,9 +112,13 @@ func (t WhatChangedTool) Call(ctx context.Context, args string) (string, error) 
 			continue
 		}
 		recordObservedGitOpsChange(ctx, c.Source.RepoURL, c.FromRev, c.ToRev, d)
+		masked.Merge(d.Masked)
+		for _, w := range append([]providers.Workload{c.Workload}, c.BlastRadius...) {
+			masked.Public(w.Namespace, w.Name)
+		}
 		renderDiff(&b, d)
 	}
-	return b.String(), nil
+	return masked.Scrub(b.String()), nil
 }
 
 // renderChange writes a change's header and notes. The revisions and time are those

@@ -186,9 +186,12 @@ request and chat. `internal/redact` masks secret-shaped values at three boundari
 What the ruleset catches (`internal/redact/redact.go`): PEM private-key blocks, JWTs, GitHub /
 Slack / Stripe / Google / OpenAI-style / AWS key formats, `user:password@host` URLs, `Bearer`/
 `Basic` authorization values, generic sensitive `key: value` pairs (`password`, `secret`,
-`api_key`, `token`, `dsn`, `connection_string`, …), and — line-oriented, diff-marker-aware — the
-**values under `data:`/`stringData:` of a `kind: Secret` manifest**, including one surfaced inside
-a `what_changed` git diff.
+`api_key`, `token`, `dsn`, `connection_string`, …), secret command-line flags (`--password pw`),
+and the **values under `data:`/`stringData:` of a `kind: Secret` object** in YAML or JSON.
+
+Git changes are stronger than text: `what_changed` and `source_diff` mask Secrets from the whole
+file before the diff is computed. See
+[Kubernetes Secrets in Git changes]({{< relref "security-model.md#kubernetes-secrets-in-git-changes" >}}).
 
 One shape is **structural rather than textual**. The ruleset is key-name oriented — it masks
 `password: <value>` because the sensitive word is the *key*. A Kubernetes container's env inverts
