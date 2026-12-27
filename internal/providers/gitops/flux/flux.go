@@ -465,11 +465,18 @@ func (p *Provider) ResourceStatus(ctx context.Context, w providers.Workload) (pr
 	if err != nil {
 		return rs, err
 	}
+	// The read may have found the object elsewhere (flux-system, usually): what it
+	// refers to, and its events, are relative to where it is.
+	ns := foundNamespace(u, w.Namespace)
+	rs.Workload.Namespace = ns
 	rs.Ready, rs.Reason, rs.Message = readyCondition(u)
-	if ref := sourceRef(u, w.Namespace); ref != "" {
+	rs.Suspended, _, _ = unstructured.NestedBool(u.Object, "spec", "suspend")
+	rs.Generation = u.GetGeneration()
+	rs.ObservedGeneration, _, _ = unstructured.NestedInt64(u.Object, "status", "observedGeneration")
+	if ref := sourceRef(u, ns); ref != "" {
 		rs.Refs["sourceRef"] = ref
 	}
-	if deps := dependsOn(u, w.Kind, w.Namespace); len(deps) > 0 {
+	if deps := dependsOn(u, w.Kind, ns); len(deps) > 0 {
 		names := make([]string, 0, len(deps))
 		for _, d := range deps {
 			names = append(names, d.Namespace+"/"+d.Name)
@@ -479,8 +486,16 @@ func (p *Provider) ResourceStatus(ctx context.Context, w providers.Workload) (pr
 	if url, ok, _ := unstructured.NestedString(u.Object, "spec", "url"); ok && url != "" {
 		rs.Refs["url"] = url
 	}
-	rs.Events, _ = p.reader.ListEvents(ctx, w.Namespace, w.Name, w.Kind) // best-effort
+	rs.Events, _ = p.reader.ListEvents(ctx, ns, w.Name, w.Kind) // best-effort
 	return rs, nil
+}
+
+// foundNamespace is the namespace u was read from, or asked when u does not say.
+func foundNamespace(u *unstructured.Unstructured, asked string) string {
+	if ns := u.GetNamespace(); ns != "" {
+		return ns
+	}
+	return asked
 }
 
 // DependencyTree walks a resource's dependsOn + sourceRef edges, returning the
@@ -517,11 +532,13 @@ func (p *Provider) depNode(ctx context.Context, w providers.Workload, seen map[s
 		node.Lookup = providers.Lookup{Reason: providers.LookupFailed}
 		return node // transient — keep walking siblings, but do not claim the node exists
 	}
+	ns := foundNamespace(u, w.Namespace)
+	node.Workload.Namespace = ns
 	node.Ready, node.Reason, _ = readyCondition(u)
-	for _, dep := range dependsOn(u, w.Kind, w.Namespace) {
+	for _, dep := range dependsOn(u, w.Kind, ns) {
 		node.Children = append(node.Children, p.depNode(ctx, dep, seen))
 	}
-	if src, ok := sourceRefWorkload(u, w.Namespace); ok {
+	if src, ok := sourceRefWorkload(u, ns); ok {
 		node.Children = append(node.Children, p.depNode(ctx, src, seen))
 	}
 	return node

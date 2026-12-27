@@ -30,6 +30,7 @@ type observedChange struct {
 	Commits  []string // optional individual commit SHAs observed in source_diff
 	Files    []observedFile
 	IsGitOps bool // true only when recorded by what_changed (never source_diff)
+	Single   bool // the diff shown is ToRev's own change: FromRev is its only parent
 }
 
 // observedChanges records GitOps and source-repo changes actually materialized
@@ -83,6 +84,8 @@ func recordObservedChange(ctx context.Context, repoURL, fromRev, toRev string, d
 
 // recordObservedGitOpsChange records a server-observed GitOps change from
 // what_changed. Only changes recorded here are eligible for op=revert_pr.
+// fromRev and toRev are what was asked for; the diff's own commits replace them,
+// because those are what was shown.
 func recordObservedGitOpsChange(ctx context.Context, repoURL, fromRev, toRev string, diff providers.Diff) {
 	recordObservedChangeKind(ctx, true, repoURL, fromRev, toRev, diff)
 }
@@ -102,6 +105,9 @@ func recordObservedChangeKind(ctx context.Context, isGitOps bool, repoURL, fromR
 			FirstLine: provenance.FirstAddedLine(f.Patch),
 		})
 	}
+	if isGitOps && diff.ToRev != "" {
+		fromRev, toRev = diff.FromRev, diff.ToRev
+	}
 	o.add(observedChange{
 		RepoURL:  repoURL,
 		FromRev:  fromRev,
@@ -109,6 +115,7 @@ func recordObservedChangeKind(ctx context.Context, isGitOps bool, repoURL, fromR
 		Commits:  commitSHAs,
 		Files:    files,
 		IsGitOps: isGitOps,
+		Single:   diff.Single,
 	})
 }
 
@@ -141,7 +148,7 @@ func attachProvenance(inv *providers.Investigation, obs *observedChanges, styles
 		switch {
 		case commitSHA != "":
 			changeURL = provenance.CommitURL(base, style, commitSHA)
-		case matched.FromRev != "" && matched.ToRev != "" && matched.FromRev != matched.ToRev:
+		case !matched.Single && matched.FromRev != "" && matched.ToRev != "" && matched.FromRev != matched.ToRev:
 			changeURL = provenance.CompareURL(base, style, matched.FromRev, matched.ToRev)
 		case matched.ToRev != "":
 			changeURL = provenance.CommitURL(base, style, matched.ToRev)
@@ -309,20 +316,22 @@ func resolveRevertTargets(inv *providers.Investigation, obs *observedChanges, st
 	}
 }
 
+// matchSingleGitOpsCommit resolves ref to the one commit whose own diff what_changed
+// showed. A wrong target is worse than none, so it refuses a commit that is only the
+// end of a shown range, and a ref that names two shown commits.
 func matchSingleGitOpsCommit(ref string, changes []observedChange, styles provenance.HostStyles) (*providers.RevertTarget, bool) {
 	if ref == "" || strings.Contains(ref, "..") {
 		return nil, false
 	}
 	lowerRef := strings.ToLower(ref)
+	var target *providers.RevertTarget
 	for _, ch := range changes {
-		if !ch.IsGitOps {
+		if !ch.IsGitOps || len(ch.Files) == 0 || !isFullHexSHA(ch.ToRev) || !matchesRevToken(lowerRef, ch.ToRev) {
 			continue
 		}
-		if !isFullHexSHA(ch.ToRev) {
-			continue
-		}
-		if !matchesRevToken(lowerRef, ch.ToRev) {
-			continue
+		// A merge or a range: reverting ToRev would not revert what was shown.
+		if !ch.Single {
+			return nil, false
 		}
 		baseHTTPS, style, ok := provenance.NormalizeRepoHTTPS(ch.RepoURL, styles)
 		if !ok {
@@ -332,14 +341,17 @@ func matchSingleGitOpsCommit(ref string, changes []observedChange, styles proven
 		if repoPath == "" {
 			continue
 		}
-		return &providers.RevertTarget{
+		if target != nil && target.CommitSHA != ch.ToRev {
+			return nil, false
+		}
+		target = &providers.RevertTarget{
 			Repo:          repoPath,
 			RepoURL:       baseHTTPS,
 			CommitSHA:     ch.ToRev,
 			ProvenanceURL: provenance.CommitURL(baseHTTPS, style, ch.ToRev),
-		}, true
+		}
 	}
-	return nil, false
+	return target, target != nil
 }
 
 func isFullHexSHA(s string) bool {

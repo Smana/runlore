@@ -20,6 +20,16 @@ assumed).
 | Knowledge | `kb_search` | catalog index | bleve BM25 | `catalog.*` |
 | Source repos | `source_diff` | built-in (go-git) | any git host over HTTPS (GitHub App auth) | `source_repos.allow` |
 
+**Which commit a diff is from.** `what_changed` prints the commits the diff really covers. When the
+deployed revision did not touch the app's path (common when several apps share one repository), it
+says so, and shows and dates the last commit that did. Links in the finding use those commits.
+`revert_pr` is offered only for a commit whose own diff was shown: never for the end of a range, a
+merge commit, or a reference naming two commits.
+
+**Flux objects that only look healthy.** `gitops_resource_status` says when an object is suspended,
+or when its latest generation has not been observed yet. An object found in another namespace than
+the one asked for (usually `flux-system`) is reported, with its events and source, from there.
+
 **What Argo CD reports as changed.** The deployed revision is the one in `status.history`. A newer
 revision that is not synced is reported as *pending, not deployed*, and is never dated as deployed or
 offered for revert. Every Git source of a multi-source `Application` is examined; Helm repository and

@@ -111,7 +111,7 @@ func cappedDiff(ctx context.Context, from, to *object.Commit) (providers.Diff, i
 		return providers.Diff{}, 0, fmt.Errorf("patch: %w", err)
 	}
 	var (
-		out     providers.Diff
+		out     = coveredBy(from, to)
 		total   int
 		omitted int
 	)

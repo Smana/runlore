@@ -5,6 +5,7 @@ package investigate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -95,26 +96,58 @@ func (t WhatChangedTool) Call(ctx context.Context, args string) (string, error) 
 		// as observed so an action may legitimately target them.
 		recordObserved(ctx, c.Workload)
 		recordObserved(ctx, c.BlastRadius...)
-		fmt.Fprintf(&b, "%s %s/%s (%s): %s..%s", c.Engine, c.Workload.Kind, c.Workload.Name, c.Type, c.FromRev, c.ToRev)
-		// When the engine knows WHEN the change landed, say so — "deploy at 14:02,
-		// first crash at 14:03" is the core change↔symptom correlation.
-		if !c.When.IsZero() {
-			fmt.Fprintf(&b, " at %s", c.When.UTC().Format(time.RFC3339))
-		}
-		b.WriteString("\n")
-		for _, n := range c.Notes {
-			fmt.Fprintf(&b, "  note: %s\n", n)
-		}
 		d, derr := t.GitOps.Diff(ctx, c)
+		renderChange(&b, c, d)
 		if derr != nil {
+			why := whatchanged.ScrubURLs(derr.Error())
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				why = "timed out"
+			}
+			recordGap(ctx, t.Name(), diffSubject(c), why)
 			recordObservedGitOpsChange(ctx, c.Source.RepoURL, c.FromRev, c.ToRev, providers.Diff{})
-			fmt.Fprintf(&b, "  (diff error: %v)\n", derr)
+			fmt.Fprintf(&b, "  (diff error: %s)\n", why)
 			continue
 		}
 		recordObservedGitOpsChange(ctx, c.Source.RepoURL, c.FromRev, c.ToRev, d)
 		renderDiff(&b, d)
 	}
 	return b.String(), nil
+}
+
+// renderChange writes a change's header and notes. The revisions and time are those
+// of the diff that follows: when the deployed revision did not touch the path, the
+// diff is of an older commit, and the header says so.
+func renderChange(b *strings.Builder, c providers.Change, d providers.Diff) {
+	from, to, when := c.FromRev, c.ToRev, c.When
+	older := len(d.Files) > 0 && d.ToRev != "" && c.ToRev != "" &&
+		(!strings.HasPrefix(d.ToRev, c.ToRev) || !strings.HasPrefix(d.FromRev, c.FromRev))
+	if older {
+		from, to, when = "", d.ToRev, d.When
+	}
+	fmt.Fprintf(b, "%s %s/%s (%s): %s..%s", c.Engine, c.Workload.Kind, c.Workload.Name, c.Type, from, to)
+	// When the engine knows WHEN the change landed, say so — "deploy at 14:02,
+	// first crash at 14:03" is the core change↔symptom correlation.
+	if !when.IsZero() {
+		fmt.Fprintf(b, " at %s", when.UTC().Format(time.RFC3339))
+	}
+	b.WriteString("\n")
+	if older {
+		missed := "the deployed revision " + c.ToRev + " did not touch "
+		if c.FromRev != "" {
+			missed = "the range " + c.FromRev + ".." + c.ToRev + " makes no net change to "
+		}
+		fmt.Fprintf(b, "  note: %s%s; the diff below is of %s, the last commit that did\n",
+			missed, c.Source.Path, d.ToRev)
+	}
+	for _, n := range c.Notes {
+		fmt.Fprintf(b, "  note: %s\n", n)
+	}
+}
+
+// diffSubject names what was being read when a change's diff could not be.
+func diffSubject(c providers.Change) string {
+	return fmt.Sprintf("diff of %s %s/%s from %s", c.Workload.Kind, c.Workload.Namespace, c.Workload.Name,
+		whatchanged.ScrubURLs(c.Source.RepoURL))
 }
 
 // unresolvedSelector reports what the enumeration ESTABLISHED when it yielded no change,
