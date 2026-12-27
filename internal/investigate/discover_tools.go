@@ -100,6 +100,9 @@ type DiscoverLogFieldsTool struct {
 	// Fields is the OPTIONAL field convention + dialect (config.logs.*); the zero
 	// value keeps the shipped VictoriaLogs behaviour. The app layer sets it.
 	Fields LogFields
+
+	// Namespaces is investigation.log_namespaces, to tell the model; see QueryLogsTool.
+	Namespaces []string
 }
 
 // Name returns the tool name.
@@ -111,7 +114,7 @@ func (t DiscoverLogFieldsTool) Description() string {
 		"matched' or you're unsure of the collector's schema (e.g. is it kubernetes.container_name or container?). " +
 		"Give a namespace/container (or a raw " + t.Fields.queryLang() + " query) and it returns the real field names " +
 		"(with hit counts where the backend reports them), so you can fix the query instead of guessing. " +
-		"since_minutes bounds the window (default 60)."
+		"since_minutes bounds the window (default 60)." + limitDescription(t.Namespaces)
 }
 
 // Schema returns the JSON schema for the arguments.
@@ -156,7 +159,7 @@ func (t DiscoverLogFieldsTool) Call(ctx context.Context, args string) (string, e
 	}
 	if len(names) == 0 {
 		return fmt.Sprintf("no fields found for %s in the last %dm — nothing matched; widen the selector or check the "+
-			"namespace/container name.", query, since), nil
+			"namespace/container name.", query, since) + limitNote(ctx, t.Namespaces), nil
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d field(s) for %s:\n", len(names), query)

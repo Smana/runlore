@@ -202,17 +202,21 @@ func BuildModelAndTools(ctx context.Context, cfg *config.Config, gp providers.Gi
 		// logs.fields is set.
 		lf := cfg.Logs.Fields.ResolvedFor(provider)
 		var lg providers.LogsProvider
+		limit := cfg.Investigation.LogNamespaces // nil ⇒ no limit; the clients enforce it
 		dialect := investigate.DialectLogsQL
 		switch provider {
 		case config.LogsProviderLoki:
-			lg = loki.NewWithAuth(cfg.Logs.URL, cfg.Logs.TokenEnv, cfg.Logs.Headers).WithLevelField(lf.LevelField)
+			lg = loki.NewWithAuth(cfg.Logs.URL, cfg.Logs.TokenEnv, cfg.Logs.Headers).WithLevelField(lf.LevelField).
+				WithNamespaceLimit(lf.NamespaceField, limit)
 			dialect = investigate.DialectLogQL
 		case config.LogsProviderElasticsearch, config.LogsProviderOpenSearch:
 			lg = elasticsearch.NewWithAuth(cfg.Logs.URL, cfg.Logs.Index, cfg.Logs.TokenEnv, cfg.Logs.Headers).
-				WithLevelField(lf.LevelField).WithTimestampField(lf.TimestampField).WithMessageField(lf.MessageField)
+				WithLevelField(lf.LevelField).WithTimestampField(lf.TimestampField).WithMessageField(lf.MessageField).
+				WithNamespaceLimit(lf.NamespaceField, limit)
 			dialect = investigate.DialectElastic
 		default: // victorialogs — the shipped default
-			lg = victorialogs.NewWithAuth(cfg.Logs.URL, cfg.Logs.TokenEnv, cfg.Logs.Headers).WithLevelField(lf.LevelField)
+			lg = victorialogs.NewWithAuth(cfg.Logs.URL, cfg.Logs.TokenEnv, cfg.Logs.Headers).WithLevelField(lf.LevelField).
+				WithNamespaceLimit(lf.NamespaceField, limit)
 		}
 		log.Info("logs backend provider", "provider", provider, "pinned", cfg.Logs.Provider != "")
 		flds := investigate.LogFields{
@@ -224,20 +228,12 @@ func BuildModelAndTools(ctx context.Context, cfg *config.Config, gp providers.Gi
 			Dialect:        dialect,
 		}
 		tools = append(tools,
-			// query_logs reads the same raw pod logs pod_logs does, so it shares the
-			// pod_log_namespaces allowlist (L2 confinement) and honours the field
-			// convention (L1). The incident namespace is injected per-investigation by
-			// the loop (scopeTools), exactly like pod_logs.
-			investigate.QueryLogsTool{
-				Logs:              lg,
-				Fields:            flds,
-				AllowedNamespaces: cfg.Investigation.PodLogNamespaces,
-			},
+			investigate.QueryLogsTool{Logs: lg, Fields: flds, Namespaces: limit},
 			// logs_error_summary and discover_log_fields degrade gracefully when the
 			// backend lacks the analytics/field capability (both VictoriaLogs and Loki
 			// implement them), so they are safe to always register.
-			investigate.LogsErrorSummaryTool{Logs: lg, Fields: flds},
-			investigate.DiscoverLogFieldsTool{Logs: lg, Fields: flds},
+			investigate.LogsErrorSummaryTool{Logs: lg, Fields: flds, Namespaces: limit},
+			investigate.DiscoverLogFieldsTool{Logs: lg, Fields: flds, Namespaces: limit},
 		)
 	}
 	// Network-flow data source (the network_drops tool). Pluggable and CNI-agnostic:

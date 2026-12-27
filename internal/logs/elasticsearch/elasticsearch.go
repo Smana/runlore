@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -26,6 +27,7 @@ import (
 	"time"
 
 	"github.com/Smana/runlore/internal/httpx"
+	"github.com/Smana/runlore/internal/logs"
 	"github.com/Smana/runlore/internal/providers"
 )
 
@@ -42,6 +44,8 @@ type Client struct {
 	levelField     string            // severity field Hits/TopMessages split by; "" ⇒ defaultLevelField
 	timestampField string            // field the range filter/sort/date_histogram use; "" ⇒ defaultTimestampField
 	messageField   string            // field TopMessages aggregates over; "" ⇒ defaultMessageField
+	nsField        string            // field the namespace limit filters on
+	namespaces     []string          // namespace limit; nil ⇒ none
 	http           *http.Client
 
 	// msgFieldNotAggregatable is a sticky, one-shot latch: once the backend has
@@ -400,6 +404,10 @@ func shardFailure(body []byte, indexPattern string) (bool, string) {
 // body) pair to distinguish a genuine error from the specific text-field
 // aggregation rejection it falls back on.
 func (c *Client) search(ctx context.Context, body map[string]any) ([]byte, int, error) {
+	body, err := c.limit(ctx, body)
+	if err != nil {
+		return nil, 0, err
+	}
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, 0, fmt.Errorf("encode search body: %w", err)
@@ -709,26 +717,15 @@ func collapseNums(msg string) string { return reNumToken.ReplaceAllString(msg, "
 // documented as a parity caveat on the docs page. Results are sorted
 // alphabetically for determinism (field_caps has no frequency signal to order
 // by).
+// Refused under a namespace limit: the mapping covers every namespace's documents.
 func (c *Client) FieldNames(ctx context.Context, _ string, _ providers.TimeWindow) ([]providers.FieldCount, error) {
-	v := url.Values{"fields": {"*"}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/"+c.indexPath()+"/_field_caps?"+v.Encode(), nil)
+	if _, limited := logs.Allowed(ctx, c.namespaces); limited {
+		return nil, errors.New("field discovery is refused under a namespace limit, because the index mapping cannot be filtered; " +
+			"run query_logs and read the fields of the returned lines")
+	}
+	body, err := c.fieldCaps(ctx, "*")
 	if err != nil {
 		return nil, err
-	}
-	c.setAuth(req)
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("logs query: %w", err)
-	}
-	defer func() { httpx.Drain(resp.Body); _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("logs status %d: %s", resp.StatusCode, httpx.ReadErrorBody(resp.Body))
-	}
-	// Bounded: _field_caps over a wide index pattern is one of the biggest
-	// responses this client can draw, and the pod is memory-capped.
-	body, err := httpx.ReadBody(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("logs query: %w", err)
 	}
 	// Decode the capability object rather than skipping it: it carries
 	// metadata_field, which is how ES marks its own plumbing (_id, _index, _seq_no,
@@ -796,6 +793,31 @@ func (c *Client) FieldNames(ctx context.Context, _ string, _ providers.TimeWindo
 		out = append(out, providers.FieldCount{Name: name})
 	}
 	return out, nil
+}
+
+// fieldCaps reads the mapping of the given comma-separated fields.
+func (c *Client) fieldCaps(ctx context.Context, fields string) ([]byte, error) {
+	v := url.Values{"fields": {fields}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/"+c.indexPath()+"/_field_caps?"+v.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	c.setAuth(req)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("logs query: %w", err)
+	}
+	defer func() { httpx.Drain(resp.Body); _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("logs status %d: %s", resp.StatusCode, httpx.ReadErrorBody(resp.Body))
+	}
+	// Bounded: _field_caps over a wide index pattern is one of the biggest
+	// responses this client can draw, and the pod is memory-capped.
+	body, err := httpx.ReadBody(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("logs query: %w", err)
+	}
+	return body, nil
 }
 
 // setAuth applies the optional bearer token and static headers to req — the

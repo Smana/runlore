@@ -112,6 +112,7 @@ The chart's RBAC is scoped tightly (`deploy/helm/runlore/templates/rbac.yaml`):
   silent drift); leaving both at the defaults limits raw-log reads to the incident namespace plus
   `flux-system`. The app guard must stay a superset of the RBAC namespaces, or `pod_logs` is blocked at
   the app layer for namespaces RBAC would otherwise permit.
+- **The log database has its own limit**, off by default: see [below](#log-database-limit).
 - **`resource_spec` and `list_resources`' read-only kind allowlist:** `rbac.resourceSpecRules`
   grants `get` **and `list`** on the spec-bearing kinds these tools read (Services, workloads,
   NetworkPolicies, HPAs, PVCs, PVs, Nodes, scrape CRs …). Both verbs are needed because two tools
@@ -140,6 +141,25 @@ The chart's RBAC is scoped tightly (`deploy/helm/runlore/templates/rbac.yaml`):
 - **Namespaced Role for actions:** only when `rbac.allowActions` is set, `get/patch` on
   `kustomizations`/`helmreleases` over `rbac.actionNamespaces` — a bounded, opt-in blast radius that
   must mirror `config.actions.allow.namespaces`.
+
+## Log database limit
+
+`investigation.log_namespaces` limits what the log tools can read from VictoriaLogs, Loki,
+Elasticsearch or OpenSearch: the listed namespaces plus the incident's own. It is **not set by
+default**, so the model can search every namespace the log database holds.
+
+The limit is applied to each request, not to the model's query text:
+
+| Database | How | What is refused under a limit |
+|---|---|---|
+| VictoriaLogs (v1.8.0 or later) | `extra_filters`, which also covers sub-queries | the `stream_context` pipe, which re-reads streams without the filter |
+| Elasticsearch, OpenSearch | a `filter` clause around the query | `discover_log_fields` (a mapping cannot be filtered); a namespace field that is not `keyword` and has no `.keyword` sub-field |
+| Loki | a namespace matcher in every stream selector | a query that cannot be read with certainty, for example with `/` or `'` outside a string |
+
+The namespace comes from `logs.fields.namespace_field`. Check that your collector fills it: a
+wrong name matches nothing. The incident's namespace comes from the alert, so whoever can send an
+alert chooses that one namespace. The limit covers these three tools only, not `pod_logs` and not
+MCP tools.
 
 ## Credentials & the GitHub App
 

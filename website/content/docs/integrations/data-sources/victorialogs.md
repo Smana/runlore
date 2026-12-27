@@ -42,6 +42,15 @@ kubectl -n runlore logs deploy/runlore | grep -E 'tool=query_logs|tool=logs_erro
 - See [Grafana Loki]({{< relref "loki.md" >}}) for the second supported backend and its parity
   caveats.
 
+## Limiting namespaces
+
+Set `investigation.log_namespaces` to limit every search to those namespaces plus the incident's
+own. RunLore sends the limit as `extra_filters`, which VictoriaLogs also applies to sub-queries. Use
+VictoriaLogs **v1.8.0 or later**: older versions ignore it, or do not apply it to sub-queries. The
+`stream_context` pipe is refused under a limit.
+
+See [Security model → log database limit]({{< relref "/docs/security/security-model.md#log-database-limit" >}}).
+
 ## Reference
 
 - [Configuration → Other top-level keys]({{< relref "/docs/configuration/configuration.md#other-top-level-keys" >}})

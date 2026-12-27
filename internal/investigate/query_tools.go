@@ -7,11 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/Smana/runlore/internal/logs"
 	"github.com/Smana/runlore/internal/providers"
 )
 
@@ -404,16 +404,9 @@ type QueryLogsTool struct {
 	// unset config is a no-op. The app layer sets it from config.
 	Fields LogFields
 
-	// AllowedNamespaces is the operator-configured allowlist of namespaces a namespace-
-	// scoped query may target (config.investigation.pod_log_namespaces — the SAME list
-	// that guards pod_logs, because query_logs reads the same raw logs). Empty ⇒ the
-	// permissive pre-confinement behaviour (any namespace) is preserved. See
-	// namespaceAllowed. The incident namespace is always permitted.
-	AllowedNamespaces []string
-
-	// IncidentNamespace is this investigation's own namespace; always permitted. Set
-	// per-investigation by the loop (scopeTools) via withIncidentNamespace.
-	IncidentNamespace string
+	// Namespaces is investigation.log_namespaces. The logs client enforces it (see
+	// logs.Allowed); the tool only tells the model about it. nil ⇒ no limit.
+	Namespaces []string
 }
 
 // buildLogsQL composes a LogsQL query with the SHIPPED default field convention. It
@@ -557,7 +550,7 @@ func (t QueryLogsTool) Description() string {
 	return "Query logs with " + t.Fields.dialectLabel() + " over a recent window. " +
 		"PREFER the structured params (container/namespace/level) and let the tool build the query. " +
 		t.Fields.rawQueryGuidance() + " " +
-		"Optional since_minutes bounds the window (default 60)."
+		"Optional since_minutes bounds the window (default 60)." + limitDescription(t.Namespaces)
 }
 
 // Schema returns the JSON schema for the arguments.
@@ -582,14 +575,6 @@ func (t QueryLogsTool) Call(ctx context.Context, args string) (string, error) {
 	if err := json.Unmarshal([]byte(args), &in); err != nil {
 		return "", fmt.Errorf("parse args: %w", err)
 	}
-	// L2 confinement: query_logs reads the SAME raw pod logs (secrets/PII) pod_logs
-	// does, so a structured namespace argument is held to the same allowlist. Guard
-	// only the structured `namespace` param — a raw LogsQL query that names no
-	// namespace stays unrestricted (there is nothing to confine), preserving today's
-	// behaviour when no allowlist is configured.
-	if in.Namespace != "" && !t.namespaceAllowed(in.Namespace) {
-		return fmt.Sprintf("namespace %q is not permitted for query_logs (allowed: the incident namespace plus the configured pod_log_namespaces allowlist)", in.Namespace), nil
-	}
 	query, err := buildLogsQLWith(in.Query, in.Container, in.Namespace, in.Level, t.Fields)
 	if err != nil {
 		return "", err
@@ -599,34 +584,30 @@ func (t QueryLogsTool) Call(ctx context.Context, args string) (string, error) {
 		return "", err
 	}
 	if len(lines) == 0 {
-		return noLogLinesMatched, nil
+		return noLogLinesMatched + limitNote(ctx, t.Namespaces), nil
 	}
 	var b strings.Builder
 	renderLogLinesWith(&b, lines, "more lines", t.Fields)
 	return b.String(), nil
 }
 
-// namespaceAllowed mirrors PodLogsTool.namespaceAllowed with the KEY difference that
-// query_logs stays PERMISSIVE by default: with no configured allowlist AND no bound
-// incident namespace the confinement is a no-op (the caller only invokes this for a
-// non-empty namespace argument), so a deployment that never set pod_log_namespaces
-// sees no behaviour change. Once an allowlist is set, a namespace argument must be
-// the incident namespace or in the allowlist.
-func (t QueryLogsTool) namespaceAllowed(ns string) bool {
-	// No confinement configured ⇒ preserve the pre-L2 unrestricted behaviour.
-	if len(t.AllowedNamespaces) == 0 && t.IncidentNamespace == "" {
-		return true
+// limitDescription tells the model about the namespace limit, when there is one.
+func limitDescription(configured []string) string {
+	switch {
+	case configured == nil:
+		return ""
+	case len(configured) == 0:
+		return " Searches are limited to the incident's own namespace."
 	}
-	if ns == t.IncidentNamespace { // the incident's own namespace is always allowed
-		return true
-	}
-	return slices.Contains(t.AllowedNamespaces, ns)
+	return " Searches are limited to the incident's own namespace and: " + strings.Join(configured, ", ") + "."
 }
 
-// withIncidentNamespace binds a copy to this investigation's namespace, implementing
-// incidentScoped so the loop's scopeTools can confine query_logs per request exactly
-// as it does pod_logs. A value receiver keeps the shared tool untouched.
-func (t QueryLogsTool) withIncidentNamespace(ns string) Tool {
-	t.IncidentNamespace = ns
-	return t
+// limitNote completes an empty answer under a limit: without it, a namespace the
+// search never read looks like one that logged nothing.
+func limitNote(ctx context.Context, configured []string) string {
+	namespaces, limited := logs.Allowed(ctx, configured)
+	if !limited {
+		return ""
+	}
+	return " (only these namespaces were searched: " + strings.Join(namespaces, ", ") + ")"
 }

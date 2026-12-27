@@ -94,6 +94,16 @@ kubectl -n runlore logs deploy/runlore | grep -E 'tool=query_logs|tool=logs_erro
   corpus-wide and server-side — `log.level` ships as a `keyword`-typed field under ECS, so it
   aggregates without the `message` field's restriction.
 
+## Limiting namespaces
+
+Set `investigation.log_namespaces` to limit every search to those namespaces plus the incident's
+own. RunLore wraps the query in a `filter` clause. The namespace field must be a `keyword` field, or
+have a `.keyword` sub-field: on analyzed text, `apps` would also match `team-apps`, so the search is
+refused. RunLore reads the field's mapping (`_field_caps`) before each search. `discover_log_fields`
+is refused under a limit, because a mapping cannot be filtered.
+
+See [Security model → log database limit]({{< relref "/docs/security/security-model.md#log-database-limit" >}}).
+
 ## Reference
 
 - [Configuration → Other top-level keys]({{< relref "/docs/configuration/configuration.md#other-top-level-keys" >}})

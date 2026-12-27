@@ -31,6 +31,9 @@ type LogsErrorSummaryTool struct {
 	// Fields is the OPTIONAL field convention + dialect (config.logs.*); the zero
 	// value keeps the shipped VictoriaLogs behaviour. The app layer sets it.
 	Fields LogFields
+
+	// Namespaces is investigation.log_namespaces, to tell the model; see QueryLogsTool.
+	Namespaces []string
 }
 
 // Name returns the tool name.
@@ -43,7 +46,7 @@ func (t LogsErrorSummaryTool) Description() string {
 		"instead of a raw line dump. It answers 'is this spiking, and what is flooding the logs?' in one call; drill " +
 		"into query_logs only AFTER this to read specific lines. PREFER the structured params (container/namespace/level) " +
 		"and let the tool build the query (a raw `query` override, if used, is " + t.Fields.queryLang() + "); " +
-		"level defaults to error. since_minutes bounds the window (default 60)."
+		"level defaults to error. since_minutes bounds the window (default 60)." + limitDescription(t.Namespaces)
 }
 
 // Schema returns the JSON schema for the arguments.
@@ -99,7 +102,7 @@ func (t LogsErrorSummaryTool) Call(ctx context.Context, args string) (string, er
 		return "", hErr
 	}
 	if len(buckets) == 0 && len(msgs) == 0 {
-		return noLogLinesMatched, nil
+		return noLogLinesMatched + limitNote(ctx, t.Namespaces), nil
 	}
 
 	var b strings.Builder

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Smana/runlore/internal/httpx"
+	"github.com/Smana/runlore/internal/logs"
 	"github.com/Smana/runlore/internal/providers"
 )
 
@@ -30,6 +31,8 @@ type Client struct {
 	limit      int               // per-request page size
 	maxLines   int               // total cap across pages
 	levelField string            // hits-split severity field; "" ⇒ defaultLevelField
+	nsField    string            // field the namespace limit filters on
+	namespaces []string          // namespace limit; nil ⇒ none
 	http       *http.Client
 }
 
@@ -71,6 +74,13 @@ func (c *Client) WithLevelField(field string) *Client {
 	if field != "" {
 		c.levelField = field
 	}
+	return c
+}
+
+// WithNamespaceLimit limits every request to the given namespaces plus the incident's
+// own (see logs.Allowed), matched on field. A nil list sets no limit.
+func (c *Client) WithNamespaceLimit(field string, namespaces []string) *Client {
+	c.nsField, c.namespaces = field, namespaces
 	return c
 }
 
@@ -129,12 +139,10 @@ func (c *Client) queryPage(ctx context.Context, query string, w providers.TimeWi
 	if !w.End.IsZero() {
 		form.Set("end", w.End.UTC().Format(time.RFC3339))
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/select/logsql/query", strings.NewReader(form.Encode()))
+	req, err := c.newRequest(ctx, "/select/logsql/query", form)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	c.setAuth(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("logs query: %w", err)
@@ -267,16 +275,13 @@ func setWindow(form url.Values, w providers.TimeWindow) {
 }
 
 // postForm POSTs an x-www-form-urlencoded body to a VictoriaLogs endpoint and
-// returns the raw response body, applying auth exactly like queryPage. It is the
-// shared request path for the analytics/discovery endpoints (hits, field_names,
+// returns the raw response body. It is the shared request path for the analytics/discovery endpoints (hits, field_names,
 // and the stats-pipe query).
 func (c *Client) postForm(ctx context.Context, path string, form url.Values) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, strings.NewReader(form.Encode()))
+	req, err := c.newRequest(ctx, path, form)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	c.setAuth(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("logs query: %w", err)
@@ -292,6 +297,34 @@ func (c *Client) postForm(ctx context.Context, path string, form url.Values) ([]
 		return nil, fmt.Errorf("logs query: %w", err)
 	}
 	return body, nil
+}
+
+// newRequest is the one place a request is built, so the namespace limit and the
+// auth apply to every endpoint.
+func (c *Client) newRequest(ctx context.Context, path string, form url.Values) (*http.Request, error) {
+	namespaces, limited, err := logs.Limit(ctx, c.nsField, c.namespaces)
+	if err != nil {
+		return nil, err
+	}
+	if limited {
+		// stream_context re-reads whole streams without the extra filters.
+		if strings.Contains(strings.ToLower(form.Get("query")), "stream_context") {
+			return nil, fmt.Errorf("log search refused: the stream_context pipe cannot be used under a namespace limit")
+		}
+		values := make([]string, len(namespaces))
+		for i, ns := range namespaces {
+			values[i] = strconv.Quote(ns)
+		}
+		// VictoriaLogs applies extra_filters to the query and to all its sub-queries.
+		form.Set("extra_filters", strconv.Quote(c.nsField)+":in("+strings.Join(values, ",")+")")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	c.setAuth(req)
+	return req, nil
 }
 
 // setAuth applies the optional bearer token and static headers to req. The token
