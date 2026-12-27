@@ -219,7 +219,7 @@ func describes(s sentence, i int) bool {
 			wordSet("a an the this that its in of log logs output json yaml date time timestamp wire new old same " +
 				"wrong expected unsupported invalid okf message file image manifest data text line plain")[prev]
 	case "drop", "drops", "dropping":
-		if next == "in" || next == "down" || wordSet("a an the this that packet packets connection traffic " +
+		if wordSet("in down below under to by")[next] || wordSet("a an the this that packet packets connection traffic " +
 			"sudden sharp throughput rate")[prev] {
 			return true
 		}
@@ -231,7 +231,17 @@ func describes(s sentence, i int) bool {
 		return wordSet("packet packets traffic connection connections request requests")[s.after(j)] &&
 			!wordSet("table database schema column index")[s.after(j+1)]
 	case "deletion":
+		if prev == "for" { // "marks it for deletion" tells what happened, "mark it" what to do
+			return slices.Contains(s.words[max(0, i-5):i], "marks") || slices.Contains(s.words[max(0, i-5):i], "marked")
+		}
 		return next == "protection" || next == "policy" || next == "timestamp"
+	case "force", "forces", "forcing":
+		// Asking a controller to look again changes nothing by itself.
+		j := i
+		if next == "a" || next == "the" {
+			j++
+		}
+		return wordSet("reconcile reconciles reconciliation sync resync refresh")[s.after(j)]
 	}
 	return false
 }
