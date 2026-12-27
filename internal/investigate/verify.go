@@ -41,6 +41,11 @@ For each cause also answer: failure_seen (a tool result shows the failure itself
 tool result shows how the cause leads to it, beyond timing) and depends_on_gaps (the numbers of
 the listed gaps the cause rests on, else empty).
 
+A resource_spec line with spec.suspend: true, crossplane.io/paused: "true" or spec.replicas: 0 shows
+an object that was stopped on purpose, and supports a cause that says so. An event marked [pod gone]
+or [pod terminating] is about a pod that no longer runs: it does not show a failure happening now. An
+object listed as a gap was not read: never take it as not paused.
+
 Call submit_verdicts once: one verdict per root cause by index, with a calibrated confidence,
 ungrounded_evidence indices, those answers and a short reason.` + "\n\n" + untrusted.SystemNotice
 

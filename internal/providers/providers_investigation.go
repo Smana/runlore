@@ -153,12 +153,15 @@ type Investigation struct {
 	// past the chokepoint is a number, a time, or a server-derived identifier already on
 	// that list (CuratedURL, PrevCuratedURL, Action.ApprovalID).
 	CurateError   string
-	Fingerprint   string      // originating alert fingerprint; for outcome-ledger attribution
-	Fingerprints  []string    // coalesced batch fingerprints; one outcome open is recorded per entry
-	TriggerKey    string      // deterministic incident identity set at trigger time (alerts: host-invariant per-class key from curator.IncidentKey; GitOps: failing resource+condition). curator.DupFingerprint prefers it so reworded re-investigations (#137) AND the same alert on a different pod/node (CORE-681) still dedupe
-	RecalledEntry string      // when Recalled: the catalog entry Path that was matched
-	Verified      bool        // true when the adversarial verify pass ran and a root cause survived it
-	Usage         UsageTotals // per-investigation model token/cost accounting (loop + verify); surfaced to humans + metrics, never written to the curated KB body
+	Fingerprint   string   // originating alert fingerprint; for outcome-ledger attribution
+	Fingerprints  []string // coalesced batch fingerprints; one outcome open is recorded per entry
+	TriggerKey    string   // deterministic incident identity set at trigger time (alerts: host-invariant per-class key from curator.IncidentKey; GitOps: failing resource+condition). curator.DupFingerprint prefers it so reworded re-investigations (#137) AND the same alert on a different pod/node (CORE-681) still dedupe
+	RecalledEntry string   // when Recalled: the catalog entry Path that was matched
+	// RecalledResources are the resources that entry's frontmatter names, whose state
+	// the recall reads before the review.
+	RecalledResources []string    `json:"-"`
+	Verified          bool        // true when the adversarial verify pass ran and a root cause survived it
+	Usage             UsageTotals // per-investigation model token/cost accounting (loop + verify); surfaced to humans + metrics, never written to the curated KB body
 	// Recurrence facts stamped at completion from the outcome ledger's per-TriggerKey
 	// index (never seen by the model). They describe PRIOR investigations of the same
 	// TriggerKey; this run's own open is recorded after they are read.

@@ -3,9 +3,11 @@
 package investigate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Smana/runlore/internal/providers"
@@ -37,7 +39,8 @@ func (t ResourceSpecTool) Description() string {
 		"configuration matches reality — a selector that matches nothing, a namespaceSelector " +
 		"pointing at a namespace that does not exist, a missing egress rule, a metric an HPA " +
 		"references but nothing reports. Prefer this over inferring config from its consequences. " +
-		"Secret is refused. Namespaced kinds require namespace; cluster-scoped kinds take none. " +
+		"The answer starts with what pauses the object (crossplane.io/paused, spec.suspend, " +
+		"spec.replicas) and what manages it. Secret is refused. Namespaced kinds require namespace; cluster-scoped kinds take none. " +
 		"When a kind is served by several API groups the read is refused as ambiguous — call again " +
 		"with group set to the one you mean. A denial or an unknown kind is " +
 		"reported as such and is NOT evidence that the object is absent."
@@ -85,7 +88,7 @@ func (t ResourceSpecTool) Call(ctx context.Context, args string) (string, error)
 	}
 	switch rs.Outcome {
 	case providers.ResourceAbsent:
-		return id + ": ABSENT — the API server reports no such object. This IS evidence the " +
+		return id + ": " + specAbsent + " — the API server reports no such object. This IS evidence the " +
 			"object does not exist. Whether that absence explains the incident is for you to " +
 			"establish from other evidence.", nil
 	case providers.ResourceRefused:
@@ -98,7 +101,7 @@ func (t ResourceSpecTool) Call(ctx context.Context, args string) (string, error)
 	case providers.ResourceForbidden:
 		// The one the model most needs spelled out: a denial is not absence. Left
 		// unstated, "cannot read" gets reasoned about as "not there".
-		return id + ": FORBIDDEN — " + redact.Secrets(rs.Detail) + "\nThis says NOTHING about " +
+		return id + ": " + specForbidden + " — " + redact.Secrets(rs.Detail) + "\nThis says NOTHING about " +
 			"whether the object exists; it says this agent may not read it. Do NOT treat it as " +
 			"evidence of absence.", nil
 	case providers.ResourceKindAmbiguous:
@@ -106,11 +109,12 @@ func (t ResourceSpecTool) Call(ctx context.Context, args string) (string, error)
 			"because reading the wrong object and describing it confidently is worse than " +
 			"answering nothing. This says NOTHING about whether any object exists.", nil
 	case providers.ResourceKindUnknown:
-		return id + ": UNKNOWN KIND — " + redact.Secrets(rs.Detail) + "\nThis says NOTHING about " +
+		return id + ": " + specUnknownKind + " — " + redact.Secrets(rs.Detail) + "\nThis says NOTHING about " +
 			"whether any object exists. Re-check the kind's spelling, or use a tool suited to it.", nil
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s (%s)\n", id, rs.APIVersion)
+	writeObjectState(&b, rs.State)
 	// Redaction on the way out, at the boundary that crosses to the provider. A spec can
 	// carry an inline credential (an env value, a connection string, a token in an
 	// annotation-shaped field), so this is the same treatment pod_logs output gets — the
@@ -125,6 +129,49 @@ func (t ResourceSpecTool) Call(ctx context.Context, args string) (string, error)
 		fmt.Fprintf(&b, "status:\n%s\n", indentBlock(redact.Secrets(rs.Status)))
 	}
 	return b.String(), nil
+}
+
+// The outcome words of a resource_spec answer that confirmRecall tells apart.
+const (
+	specAbsent      = "ABSENT"
+	specForbidden   = "FORBIDDEN"
+	specUnknownKind = "UNKNOWN KIND"
+)
+
+// The lines of resource_spec's state block, which confirmRecall reads back.
+const (
+	stateHeader   = "state:"
+	statePaused   = "  crossplane.io/paused: "
+	stateSuspend  = "  spec.suspend: "
+	stateReplicas = "  spec.replicas: "
+	stateManager  = "  managed by: "
+)
+
+// maxStateValue bounds the pause annotation, which anyone who can edit the object writes.
+const maxStateValue = 40
+
+// writeObjectState renders the state block, ahead of the spec so that no output limit
+// cuts it off. Only what is set gets a line.
+func writeObjectState(b *strings.Builder, st providers.ObjectState) {
+	b.WriteString(stateHeader + "\n")
+	if st.Paused != "" {
+		v := []rune(st.Paused)
+		fmt.Fprintf(b, "%s%q\n", statePaused, redact.Secrets(string(v[:min(len(v), maxStateValue)])))
+	}
+	if st.Suspend != nil {
+		fmt.Fprintf(b, "%s%t\n", stateSuspend, *st.Suspend)
+	}
+	if st.Replicas != nil {
+		fmt.Fprintf(b, "%s%d\n", stateReplicas, *st.Replicas)
+	}
+	for _, m := range st.Managers {
+		fields := []string{cmp.Or(m.Group, "core"), m.Kind, cmp.Or(m.Namespace, "-"), m.Name}
+		// A name with a space in it names no object, and would break the line apart.
+		if slices.ContainsFunc(fields, func(f string) bool { return len(strings.Fields(f)) != 1 }) {
+			continue
+		}
+		b.WriteString(stateManager + strings.Join(fields, " ") + "\n")
+	}
 }
 
 // specID renders the object's identity, "Kind namespace/name" — or "Kind name" for a

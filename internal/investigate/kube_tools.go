@@ -79,7 +79,11 @@ func (t PodStatusTool) Call(ctx context.Context, args string) (string, error) {
 			}
 			break
 		}
-		fmt.Fprintf(&b, "%s  %s ready=%s%s%s\n", p.Name, p.Phase, p.Ready, podTimes(p), podNet(p))
+		terminating := ""
+		if p.Terminating {
+			terminating = " terminating"
+		}
+		fmt.Fprintf(&b, "%s  %s ready=%s%s%s%s\n", p.Name, p.Phase, p.Ready, terminating, podTimes(p), podNet(p))
 		for _, r := range p.Reasons {
 			fmt.Fprintf(&b, "  ⚠ %s\n", r)
 		}
@@ -104,7 +108,8 @@ func (t KubeEventsTool) Description() string {
 		"FailedMount, FailedAttachVolume, BackOff, Unhealthy probes. Events are grouped by reason, type " +
 		"and kind of object, failures first and policy reports after other warnings: each line gives the " +
 		"event count, the number of objects, the newest time and one example. To list the events of one " +
-		"object one by one, newest first, pass object=<name> (the name in the example). Use the times " +
+		"object one by one, newest first, pass object=<name> (the name in the example). An event marked " +
+		"[pod gone] or [pod terminating] is about a pod that no longer runs. Use the times " +
 		"to correlate with change/deploy times."
 }
 
@@ -159,6 +164,10 @@ func (t KubeEventsTool) Call(ctx context.Context, args string) (string, error) {
 		}
 		recordGap(ctx, t.Name(), "events of namespace "+in.Namespace, fmt.Sprintf("list cut at %d", maxToolRows))
 	}
+	left := t.leftPods(ctx, in.Namespace, events)
+	if left.unlisted {
+		b.WriteString("(pods could not be listed: events of pods that are gone are not marked)\n")
+	}
 	if in.Object == "" {
 		groups := groupEvents(events)
 		for i, g := range groups {
@@ -166,7 +175,7 @@ func (t KubeEventsTool) Call(ctx context.Context, args string) (string, error) {
 				cut(len(groups), "groups; pass object=<name> to read one object's events", g.rank <= rankWarning)
 				break
 			}
-			writeEventGroup(&b, g)
+			writeEventGroup(&b, g, left)
 		}
 		return b.String(), nil
 	}
@@ -185,17 +194,82 @@ func (t KubeEventsTool) Call(ctx context.Context, args string) (string, error) {
 		if !e.LastSeen.IsZero() {
 			when = e.LastSeen.UTC().Format(time.RFC3339) + " "
 		}
-		fmt.Fprintf(&b, "%s%s %s %s%s: %s\n", when, e.Type, e.Object, e.Reason, count, e.Message)
+		fmt.Fprintf(&b, "%s%s %s%s %s%s: %s\n", when, e.Type, e.Object, left.mark(e.Object), e.Reason, count, e.Message)
 	}
 	return b.String(), nil
 }
 
+// leftPods is which of the pods that events name have left or are leaving.
+type leftPods struct {
+	state    map[string]string // "Pod/name" -> "gone" or "terminating"
+	unlisted bool
+}
+
+// leftPods compares the pods events name with the pods that exist. An event outlives
+// its pod by up to an hour, and read as current it says a stopped workload still runs.
+func (t KubeEventsTool) leftPods(ctx context.Context, namespace string, events []providers.KubeEvent) leftPods {
+	var named []string
+	for _, e := range events {
+		if strings.HasPrefix(e.Object, "Pod/") {
+			named = append(named, e.Object)
+		}
+	}
+	if len(named) == 0 {
+		return leftPods{}
+	}
+	pods, err := t.Kube.PodStatuses(ctx, namespace, "")
+	if err != nil {
+		return leftPods{unlisted: true}
+	}
+	terminating := make(map[string]bool, len(pods))
+	for _, p := range pods {
+		terminating["Pod/"+p.Name] = p.Terminating
+	}
+	left := leftPods{state: map[string]string{}}
+	for _, o := range named {
+		switch leaving, exists := terminating[o]; {
+		case !exists:
+			left.state[o] = "gone"
+		case leaving:
+			left.state[o] = "terminating"
+		}
+	}
+	return left
+}
+
+// mark is what to write after an event's object.
+func (l leftPods) mark(object string) string {
+	if s := l.state[object]; s != "" {
+		return " [pod " + s + "]"
+	}
+	return ""
+}
+
+// groupMark says how many of a group's pods have left or are leaving.
+func (l leftPods) groupMark(g eventGroup) string {
+	n := 0
+	for o := range g.objects {
+		if l.state[o] != "" {
+			n++
+		}
+	}
+	switch {
+	case n == 0:
+		return ""
+	case len(g.objects) == 1:
+		return l.mark(g.example.Object)
+	case n == len(g.objects):
+		return " [all pods gone or terminating]"
+	}
+	return fmt.Sprintf(" [%d of %d pods gone or terminating]", n, len(g.objects))
+}
+
 // writeEventGroup renders one group as one line, led by its newest time.
-func writeEventGroup(b *strings.Builder, g eventGroup) {
+func writeEventGroup(b *strings.Builder, g eventGroup, left leftPods) {
 	if at := g.newest(); !at.IsZero() {
 		b.WriteString(at.UTC().Format(time.RFC3339) + " ")
 	}
-	fmt.Fprintf(b, "%s %s %s: %s, %s; e.g. %s: %s\n", g.etype, g.reason, g.kind,
+	fmt.Fprintf(b, "%s %s %s%s: %s, %s; e.g. %s: %s\n", g.etype, g.reason, g.kind, left.groupMark(g),
 		plural(g.count, "event"), plural(len(g.objects), "object"),
 		g.example.Object, strings.Join(strings.Fields(g.example.Message), " "))
 }

@@ -867,6 +867,8 @@ func recalledInvestigation(req Request, e catalog.Entry, confidence float64) pro
 		Recalled:      true,
 		RecalledEntry: e.Path,
 		Resource:      req.Workload,
+
+		RecalledResources: append([]string{e.Resource}, e.AffectedResources...),
 	}
 	// Quote the entry's human-reviewed cause + resolution so the notification makes the
 	// cache hit substantive (the "⚡ instant recall" block), not just a low-confidence

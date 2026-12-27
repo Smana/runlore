@@ -233,12 +233,13 @@ func podStatus(p *corev1.Pod) providers.PodStatus {
 	// PodIP/NodeName/HostIP are already on the object — surfacing them lets the model
 	// bridge a network_drops IP back to this pod at zero extra API cost (B8, CORE-707).
 	ps := providers.PodStatus{
-		Name:      p.Name,
-		Phase:     string(p.Status.Phase),
-		PodIP:     p.Status.PodIP,
-		NodeName:  p.Spec.NodeName,
-		HostIP:    p.Status.HostIP,
-		CreatedAt: p.CreationTimestamp.Time, // pod age anchor (K1)
+		Name:        p.Name,
+		Phase:       string(p.Status.Phase),
+		PodIP:       p.Status.PodIP,
+		NodeName:    p.Spec.NodeName,
+		HostIP:      p.Status.HostIP,
+		CreatedAt:   p.CreationTimestamp.Time, // pod age anchor (K1)
+		Terminating: p.DeletionTimestamp != nil,
 	}
 	// Container memory limits (from the spec) — needed to tie an OOMKill to the limit.
 	memLimit := map[string]string{}

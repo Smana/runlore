@@ -84,7 +84,7 @@ The two things that make this *learning* rather than mere note-taking:
 ```mermaid
 flowchart TD
     A(["Incident event<br/>(alert webhook · GitOps failure · timer · chat · CLI)"]) --> RT{"Instant recall?<br/>3 trust gates"}
-    RT -- "confident hit" --> CF["Confirm vs current cluster state<br/>(pod_status / kube_events)"]
+    RT -- "confident hit" --> CF["Confirm vs current cluster state<br/>(pod_status / kube_events / paused state)"]
     CF --> VF["Verify pass<br/>(adversarial, can only lower confidence)"]
     RT -- "no / weak hit" --> LOOP["Full ReAct investigation<br/>what-changed · metrics · logs · k8s · cloud"]
     LOOP --> VF
@@ -275,7 +275,12 @@ Then two safety backstops before the recalled answer is delivered:
   namespace-wide, *not* just the alerting object — so a cause living on a
   **neighbouring resource** (a dependency, an upstream, a Crossplane claim, not the
   pod that alerted) is still confirmed, and appends that *current state* to the
-  finding. This is non-LLM and fast. If it can't gather state (no namespace / tools
+  finding. This is non-LLM and fast. It also reads **whether something stopped the
+  workload on purpose** (`spec.suspend`, `crossplane.io/paused`, `spec.replicas`) on
+  the workload, on what manages it (its owner, its Flux `Kustomization` or
+  `HelmRelease`) and on the resources the entry names, at most 10 objects. An object it
+  cannot read is reported as not checked, never as "not paused". An event from a pod
+  that is gone or terminating is marked as such. If it can't gather state (no namespace / tools
   absent), the recalled confidence is capped lower (0.70) so an unconfirmable memory
   isn't presented at full confidence.
 - **Verify pass** (`internal/investigate/verify.go`). An adversarial reviewer judges
