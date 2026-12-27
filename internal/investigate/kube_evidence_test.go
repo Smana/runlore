@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -344,6 +345,25 @@ func TestPodLogsKeepsTheCrash(t *testing.T) {
 	}
 	if len(gaps) != 1 {
 		t.Fatalf("gaps = %+v, want one", gaps)
+	}
+}
+
+func TestNewestLogLinesKeepWhatStillHappens(t *testing.T) {
+	at := func(s int) time.Time { return time.Date(2026, 12, 27, 10, 0, s, 0, time.UTC) }
+	lines := providers.LogResult{
+		{Message: "web/init: log stream failed", Gap: "log of web/init unread"}, // no time: it must stay
+		{Time: at(0), Message: "retrying"},                                      // first seen early, still going on
+	}
+	for i := range maxToolRows + 5 {
+		lines = append(lines, providers.LogLine{Time: at(1 + i%50), Message: fmt.Sprintf("step %c%c", 'a'+i/26, 'a'+i%26)})
+	}
+	lines = append(lines, providers.LogLine{Time: at(59), Message: "retrying"})
+	var b strings.Builder
+	renderNewestLogLines(t.Context(), &b, lines, "pod_logs", "logs")
+	for _, want := range []string{"log stream failed", "retrying (x2", "7 older"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, b.String())
+		}
 	}
 }
 
