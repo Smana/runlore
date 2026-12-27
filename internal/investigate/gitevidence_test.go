@@ -211,6 +211,34 @@ func TestSourceDiffConcurrent(t *testing.T) {
 	}
 }
 
+func TestNonGitSourceIsSaid(t *testing.T) {
+	change := webChange("", "sha256:"+strings.Repeat("b", 64))
+	change.Source.RepoURL = ""
+	out, err := WhatChangedTool{GitOps: noDiff{clonedGitOps{changes: []providers.Change{change}}}}.Call(context.Background(), `{"namespace":"flux-system"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "not a Git repository") {
+		t.Fatalf("an unread source looks unchanged:\n%s", out)
+	}
+}
+
+// noDiff answers an empty diff, as the engines do for a source that is not Git.
+type noDiff struct{ clonedGitOps }
+
+func (noDiff) Diff(context.Context, providers.Change) (providers.Diff, error) {
+	return providers.Diff{}, nil
+}
+
+func TestNotTouchedNeedsACommitHash(t *testing.T) {
+	d := providers.Diff{ToRev: strings.Repeat("a", 40), FromRev: strings.Repeat("b", 40), Files: []providers.FileDiff{{Path: "x"}}}
+	var b strings.Builder
+	renderChange(&b, webChange("", "v1.2.3"), d) // a tag may well be that commit
+	if strings.Contains(b.String(), "did not touch") {
+		t.Fatalf("claimed without knowing:\n%s", b.String())
+	}
+}
+
 func TestSlowCloneIsAGap(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		select {

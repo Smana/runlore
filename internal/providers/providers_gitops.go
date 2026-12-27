@@ -239,6 +239,8 @@ type ResourceStatus struct {
 	Message  string            // Ready condition message
 	Refs     map[string]string // key spec references (e.g. sourceRef, dependsOn)
 	Events   []string          // recent Event lines (type/reason/message)
+	// EventsError says why Events could not be read. Empty means they were.
+	EventsError string
 	// Suspended reports spec.suspend: nothing is reconciled and Ready is stale.
 	Suspended bool
 	// Generation and ObservedGeneration tell whether Ready describes the current
@@ -255,10 +257,12 @@ type DepNode struct {
 	// kind, denied, unresolvable kind, or a failed read. A zero Lookup means the object
 	// WAS read, so a renderer has to consult it before printing a Ready state: a node
 	// whose read failed used to render as "(Ready=unknown)", which asserts it exists.
-	Lookup   Lookup
-	Ready    string // Ready condition status
-	Reason   string
-	Children []DepNode
+	Lookup Lookup
+	Ready  string // Ready condition status
+	Reason string
+	// Suspended reports spec.suspend: nothing is reconciled and Ready is stale.
+	Suspended bool
+	Children  []DepNode
 }
 
 // ChangesLookupReporter is an optional capability: a GitOps provider that says what an

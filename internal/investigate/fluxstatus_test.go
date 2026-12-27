@@ -4,13 +4,16 @@ package investigate_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/Smana/runlore/internal/investigate"
 	"github.com/Smana/runlore/internal/providers/gitops/flux"
@@ -18,12 +21,7 @@ import (
 
 func fluxStatus(t *testing.T, args string, objs ...runtime.Object) string {
 	t.Helper()
-	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{
-			{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Resource: "kustomizations"}: "KustomizationList",
-			{Version: "v1", Resource: "events"}:                                               "EventList",
-		}, objs...)
-	tool := investigate.GitOpsStatusTool{Inspector: flux.New(flux.NewDynamicReader(client), nil), Engine: "flux"}
+	tool := investigate.GitOpsStatusTool{Inspector: fluxInspector("none", objs...), Engine: "flux"}
 	out, err := tool.Call(context.Background(), args)
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +56,69 @@ func TestFluxSuspended(t *testing.T) {
 	if healthy := fluxStatus(t, askWeb, readyKustomization("shop", nil)); strings.Contains(healthy, "suspended") ||
 		strings.Contains(healthy, "not applied") {
 		t.Fatalf("healthy object:\n%s", healthy)
+	}
+}
+
+// fluxInspector serves the given objects and refuses to list the denied resource.
+func fluxInspector(denied string, objs ...runtime.Object) *flux.Provider {
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Resource: "kustomizations"}: "KustomizationList",
+			{Group: "source.toolkit.fluxcd.io", Version: "v1", Resource: "gitrepositories"}:   "GitRepositoryList",
+			{Version: "v1", Resource: "events"}:                                               "EventList",
+		}, objs...)
+	client.PrependReactor("list", denied, func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: denied}, "", errors.New("no access"))
+	})
+	return flux.New(flux.NewDynamicReader(client), nil)
+}
+
+func TestFluxUnreadEventsAreSaid(t *testing.T) {
+	ctx := investigate.WithGaps(context.Background())
+	out, err := investigate.GitOpsStatusTool{Inspector: fluxInspector("events", readyKustomization("shop", nil)), Engine: "flux"}.Call(ctx, askWeb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "events: not read") {
+		t.Errorf("unread events look like no events:\n%s", out)
+	}
+	if g := investigate.GapsFrom(ctx); len(g) != 1 || !strings.Contains(g[0].What, "events of Kustomization shop/web") {
+		t.Errorf("gaps = %+v", g)
+	}
+}
+
+func TestDeniedGitOpsLookupIsAGap(t *testing.T) {
+	in := fluxInspector("kustomizations")
+	for name, tool := range map[string]investigate.Tool{
+		"status": investigate.GitOpsStatusTool{Inspector: in, Engine: "flux"},
+		"tree":   investigate.GitOpsTreeTool{Inspector: in, Engine: "flux"},
+	} {
+		ctx := investigate.WithGaps(context.Background())
+		if _, err := tool.Call(ctx, askWeb); err != nil {
+			t.Fatal(err)
+		}
+		if g := investigate.GapsFrom(ctx); len(g) != 1 || !strings.Contains(g[0].What, "Kustomization shop/web") {
+			t.Errorf("%s: gaps = %+v", name, g)
+		}
+	}
+	ctx := investigate.WithGaps(context.Background())
+	if _, err := (investigate.GitOpsStatusTool{Inspector: fluxInspector("none"), Engine: "flux"}).Call(ctx, askWeb); err != nil {
+		t.Fatal(err)
+	}
+	if g := investigate.GapsFrom(ctx); len(g) != 0 {
+		t.Errorf("an absent object is not a gap: %+v", g)
+	}
+}
+
+func TestFluxTreeShowsSuspended(t *testing.T) {
+	out, err := investigate.GitOpsTreeTool{Engine: "flux", Inspector: fluxInspector("none", readyKustomization("shop", func(o map[string]any) {
+		o["spec"].(map[string]any)["suspend"] = true
+	}))}.Call(context.Background(), askWeb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Kustomization shop/web (Ready=True, suspended)") {
+		t.Fatalf("a suspended object looks healthy:\n%s", out)
 	}
 }
 

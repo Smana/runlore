@@ -77,6 +77,7 @@ func (t GitOpsStatusTool) Call(ctx context.Context, args string) (string, error)
 		// the provider actually completed. The first version of this fix still asserted
 		// "no such object exists" over a fixed scope list that named flux-system even on
 		// Argo CD, where nothing ever searches it. See gitopsLookupAnswer.
+		recordLookupGap(ctx, t.Name(), id, rs.Lookup)
 		return gitopsLookupAnswer(id, rs.Lookup), nil
 	}
 	// F2: the inspector confirmed this resource exists server-side — record it observed.
@@ -100,6 +101,10 @@ func (t GitOpsStatusTool) Call(ctx context.Context, args string) (string, error)
 	}
 	for _, k := range sortedKeys(rs.Refs) {
 		fmt.Fprintf(&b, "  %s: %s\n", k, rs.Refs[k])
+	}
+	if rs.EventsError != "" {
+		recordGap(ctx, t.Name(), "events of "+id, rs.EventsError)
+		fmt.Fprintf(&b, "  events: not read (%s)\n", rs.EventsError)
 	}
 	if len(rs.Events) > 0 {
 		b.WriteString("Events:\n")

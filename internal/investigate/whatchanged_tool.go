@@ -119,7 +119,8 @@ func (t WhatChangedTool) Call(ctx context.Context, args string) (string, error) 
 // diff is of an older commit, and the header says so.
 func renderChange(b *strings.Builder, c providers.Change, d providers.Diff) {
 	from, to, when := c.FromRev, c.ToRev, c.When
-	older := len(d.Files) > 0 && d.ToRev != "" && c.ToRev != "" &&
+	// Only a commit hash can be compared: a tag may well name the commit shown.
+	older := len(d.Files) > 0 && d.ToRev != "" && isFullHexSHA(c.ToRev) &&
 		(!strings.HasPrefix(d.ToRev, c.ToRev) || !strings.HasPrefix(d.FromRev, c.FromRev))
 	if older {
 		from, to, when = "", d.ToRev, d.When
@@ -138,6 +139,9 @@ func renderChange(b *strings.Builder, c providers.Change, d providers.Diff) {
 		}
 		fmt.Fprintf(b, "  note: %s%s; the diff below is of %s, the last commit that did\n",
 			missed, c.Source.Path, d.ToRev)
+	}
+	if c.Source.RepoURL == "" {
+		b.WriteString("  note: no diff, the source is not a Git repository; what changed inside it was not read\n")
 	}
 	for _, n := range c.Notes {
 		fmt.Fprintf(b, "  note: %s\n", n)

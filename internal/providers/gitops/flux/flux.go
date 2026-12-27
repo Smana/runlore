@@ -486,7 +486,9 @@ func (p *Provider) ResourceStatus(ctx context.Context, w providers.Workload) (pr
 	if url, ok, _ := unstructured.NestedString(u.Object, "spec", "url"); ok && url != "" {
 		rs.Refs["url"] = url
 	}
-	rs.Events, _ = p.reader.ListEvents(ctx, ns, w.Name, w.Kind) // best-effort
+	if rs.Events, err = p.reader.ListEvents(ctx, ns, w.Name, w.Kind); err != nil {
+		rs.EventsError = err.Error()
+	}
 	return rs, nil
 }
 
@@ -535,6 +537,7 @@ func (p *Provider) depNode(ctx context.Context, w providers.Workload, seen map[s
 	ns := foundNamespace(u, w.Namespace)
 	node.Workload.Namespace = ns
 	node.Ready, node.Reason, _ = readyCondition(u)
+	node.Suspended, _, _ = unstructured.NestedBool(u.Object, "spec", "suspend")
 	for _, dep := range dependsOn(u, w.Kind, ns) {
 		node.Children = append(node.Children, p.depNode(ctx, dep, seen))
 	}

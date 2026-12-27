@@ -29,6 +29,8 @@ merge commit, or a reference naming two commits.
 **Flux objects that only look healthy.** `gitops_resource_status` says when an object is suspended,
 or when its latest generation has not been observed yet. An object found in another namespace than
 the one asked for (usually `flux-system`) is reported, with its events and source, from there.
+`gitops_tree` marks suspended objects too. Events or lookups that were refused or failed are said, and
+listed as data gaps. A source that is not Git (OCI, Bucket) is named as not read.
 
 **What Argo CD reports as changed.** The deployed revision is the one in `status.history`. A newer
 revision that is not synced is reported as *pending, not deployed*, and is never dated as deployed or
