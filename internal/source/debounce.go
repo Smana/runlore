@@ -141,41 +141,52 @@ func (d *incidentDebouncer) wait(ctx context.Context, r investigate.Request, enq
 	case <-cancel:
 		// A matching resolved webhook arrived within the window: drop the incident.
 		// unregister was already done by Cancel, which closed this channel.
-		if d.log != nil {
-			d.log.Debug("alert resolved within debounce window; dropping self-resolving incident",
-				"alert", r.Title, "fingerprint", r.Fingerprint, "window", d.window)
-		}
-		if d.metrics != nil {
-			d.metrics.IncidentsDebounced.Add(ctx, 1)
-		}
+		d.dropResolved(ctx, r)
 		return
 	case <-d.clock.After(d.window):
 		d.unregister(fp, cancel)
-		enq.Enqueue(r)
+		select {
+		case <-cancel: // cancelled as the window ended: Cancel reported it dropped
+			d.dropResolved(ctx, r)
+		default:
+			enq.Enqueue(r)
+		}
+	}
+}
+
+// dropResolved records a held alert that resolved before it was enqueued.
+func (d *incidentDebouncer) dropResolved(ctx context.Context, r investigate.Request) {
+	if d.log != nil {
+		d.log.Debug("alert resolved within debounce window; dropping self-resolving incident",
+			"alert", r.Title, "fingerprint", r.Fingerprint, "window", d.window)
+	}
+	if d.metrics != nil {
+		d.metrics.IncidentsDebounced.Add(ctx, 1)
 	}
 }
 
 // Cancel drops a pending hold whose alert fingerprint matches (called from the
-// resolved-webhook path). It is a no-op for an empty fingerprint or an unknown
-// key. Safe for concurrent use.
-func (d *incidentDebouncer) Cancel(fingerprint string) {
+// resolved-webhook path) and reports whether there was one. It is a no-op for an
+// empty fingerprint or an unknown key. Safe for concurrent use.
+func (d *incidentDebouncer) Cancel(fingerprint string) bool {
 	// Nothing is ever pending when the hold is off (explicit `debounce: 0s`), so skip
 	// the lock entirely on that path. Note this is NOT the default configuration — the
 	// default window is 60s — and a resolve for a critical also finds nothing pending
 	// (criticals are never held); those are dropped one stage later, from the queue, by
 	// cancel_queued_on_resolve.
 	if d == nil || d.window <= 0 || fingerprint == "" {
-		return
+		return false
 	}
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	ch, ok := d.pending[fingerprint]
 	if ok {
 		delete(d.pending, fingerprint)
-	}
-	d.mu.Unlock()
-	if ok {
+		// Closed under the lock, so that a waiter whose window just ended sees it
+		// closed once it has taken the lock in unregister.
 		close(ch) // releases the waiting goroutine, which drops the incident
 	}
+	return ok
 }
 
 // register records an in-flight hold. A pre-existing entry for the same key

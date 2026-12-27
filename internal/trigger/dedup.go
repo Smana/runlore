@@ -21,6 +21,13 @@ func NewDeduper(window time.Duration) *Deduper {
 	return &Deduper{window: window, now: time.Now, seen: map[string]time.Time{}}
 }
 
+// Forget drops key, so that its next event is new.
+func (d *Deduper) Forget(key string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.seen, key)
+}
+
 // Seen records the key and reports whether it was already seen within the window.
 // The key must be non-empty. Expired entries are evicted on each call so the
 // map stays bounded by the dedup window.

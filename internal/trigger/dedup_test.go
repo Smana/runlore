@@ -34,3 +34,16 @@ func TestDeduperDisabled(t *testing.T) {
 		t.Fatal("zero window disables dedup")
 	}
 }
+
+func TestDeduperForget(t *testing.T) {
+	d := NewDeduper(30 * time.Minute)
+	d.Seen("abc")
+	d.Seen("def")
+	d.Forget("abc")
+	if d.Seen("abc") {
+		t.Fatal("a forgotten key is new")
+	}
+	if !d.Seen("def") {
+		t.Fatal("another key must stay")
+	}
+}

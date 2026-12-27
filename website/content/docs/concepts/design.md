@@ -138,6 +138,9 @@ Example trigger policy (`internal/config`, `config.TriggerPolicy`). Source *enab
 lives under `sources.<name>`; the `triggers` block is purely the match/ignore/dedup
 criteria applied to admitted alerts:
 
+A resolved alert drops only its own waiting investigation. The other alerts of its group are
+submitted again, and the dropped alert counts as new if it fires again.
+
 ```yaml
 sources:                                # enablement is per-source
   alertmanager: {}                      # mount the incident webhook ingress
@@ -160,7 +163,9 @@ triggers:
     cancel_queued_on_resolve: true      # default. Drop a QUEUED (not yet started)
                                         # investigation when the alert resolves first —
                                         # this, not the hold, is what filters a
-                                        # self-resolving CRITICAL, at zero added latency
+                                        # self-resolving CRITICAL, at zero added latency.
+                                        # The rest of its group is then looked at again,
+                                        # and a dropped alert that returns is new
   gitops_failures:                      # secondary trigger (enabled via sources.gitops)
     debounce: 60s                       # require the failure to persist this long
                                         # (re-check still Ready=False) before

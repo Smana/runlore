@@ -96,7 +96,9 @@ config:
       # It adds NO latency: nothing is waited on, the cancel simply races an investigation
       # that has not begun. Set false to keep the post-hoc "why did it fire?" answer even
       # after an alert self-resolves. An IN-FLIGHT investigation is never cancelled, and a
-      # coalesced multi-alert batch is not cancelled on one member's resolve.
+      # coalesced multi-alert batch already queued is not cancelled on one member's resolve.
+      # A dropped alert that fires again is new, and the alerts its group's cooldown set
+      # aside are submitted again.
       cancel_queued_on_resolve: true
     # Failure POLICY for the gitops source (enablement lives under sources.gitops).
     gitops_failures:

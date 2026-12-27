@@ -342,6 +342,12 @@ func RunServe(version string, args []string) error {
 			"max_batch", cc.MaxBatch, "cooldown", cc.Cooldown.Std())
 	}
 
+	// A request given up ends the cooldown of the group it started, so that the next
+	// alert of the group is looked at. Set before queue.Run.
+	queue.OnGiveUp = func(_ context.Context, r investigate.Request, _ investigate.GiveUp) {
+		cz.Release(r.Fingerprints) // no-op without a coalescer
+	}
+
 	reinv := BuildReinvestigator(cfg, deps, metrics, log)
 
 	// failureDedup is created ONCE (process scope), not per leadership term, so it
@@ -407,6 +413,9 @@ func RunServe(version string, args []string) error {
 	// triggers.incidents.cancel_queued_on_resolve is on.
 	pipe := source.NewPipeline(cfg, alertEnq, resolve, log).
 		WithMetrics(metrics).WithContext(workCtx).WithCanceller(queue).WithFiring(ledger.Firing)
+	if cz != nil { // a nil *Coalescer must not become a non-nil Group
+		pipe.WithGroup(cz)
+	}
 	if w := cfg.Triggers.Incidents.DebounceWindow(); w > 0 {
 		log.Info("incident debounce enabled",
 			"window", w,
