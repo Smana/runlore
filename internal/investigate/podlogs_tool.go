@@ -125,7 +125,7 @@ func (t PodLogsTool) Call(ctx context.Context, args string) (string, error) {
 	}
 	recordLogGaps(ctx, t.Name(), "pod logs of namespace "+in.Namespace, lines)
 	var b strings.Builder
-	renderLogLines(&b, lines, "more lines")
+	renderNewestLogLines(ctx, &b, lines, t.Name(), "pod logs of namespace "+in.Namespace)
 	return b.String(), nil
 }
 

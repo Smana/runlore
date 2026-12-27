@@ -73,6 +73,6 @@ func (t ControllerLogsTool) Call(ctx context.Context, args string) (string, erro
 		return "no matching controller log lines", nil
 	}
 	var b strings.Builder
-	renderLogLines(&b, kept, "more lines")
+	renderNewestLogLines(ctx, &b, kept, t.Name(), "logs of "+in.Controller)
 	return b.String(), nil
 }

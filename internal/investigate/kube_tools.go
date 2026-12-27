@@ -72,8 +72,11 @@ func (t PodStatusTool) Call(ctx context.Context, args string) (string, error) {
 	for i, p := range pods {
 		if i >= maxToolRows {
 			fmt.Fprintf(&b, "… (%d more)\n", len(pods)-i)
-			recordGap(ctx, t.Name(), "pods of namespace "+in.Namespace+selectorSuffix(in.Selector),
-				fmt.Sprintf("list cut at %d", maxToolRows))
+			// Unhealthy pods come first, so the rest is healthy unless this one is not.
+			if !p.Healthy {
+				recordGap(ctx, t.Name(), "pods of namespace "+in.Namespace+selectorSuffix(in.Selector),
+					fmt.Sprintf("list cut at %d", maxToolRows))
+			}
 			break
 		}
 		fmt.Fprintf(&b, "%s  %s ready=%s%s%s\n", p.Name, p.Phase, p.Ready, podTimes(p), podNet(p))
@@ -148,15 +151,19 @@ func (t KubeEventsTool) Call(ctx context.Context, args string) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString(unread)
-	cut := func(n int, noun string) {
+	// telling says whether what is left out could explain a fault.
+	cut := func(n int, noun string, telling bool) {
 		fmt.Fprintf(&b, "… (%d more %s)\n", n-maxToolRows, noun)
+		if !telling {
+			return
+		}
 		recordGap(ctx, t.Name(), "events of namespace "+in.Namespace, fmt.Sprintf("list cut at %d", maxToolRows))
 	}
 	if in.Object == "" {
 		groups := groupEvents(events)
 		for i, g := range groups {
 			if i >= maxToolRows {
-				cut(len(groups), "groups; pass object=<name> to read one object's events")
+				cut(len(groups), "groups; pass object=<name> to read one object's events", g.rank <= rankWarning)
 				break
 			}
 			writeEventGroup(&b, g)
@@ -165,7 +172,7 @@ func (t KubeEventsTool) Call(ctx context.Context, args string) (string, error) {
 	}
 	for i, e := range events {
 		if i >= maxToolRows {
-			cut(len(events), "events")
+			cut(len(events), "events", true)
 			break
 		}
 		count := ""

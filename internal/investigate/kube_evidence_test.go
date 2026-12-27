@@ -92,6 +92,19 @@ func TestOwnershipNotReady(t *testing.T) {
 	}
 }
 
+// A Ready that no longer describes the live object says nothing about drift.
+func TestOwnershipStaleReady(t *testing.T) {
+	for name, status := range map[string]providers.ResourceStatus{
+		"suspended":  {Ready: "True", Suspended: true},
+		"generation": {Ready: "True", Generation: 7, ObservedGeneration: 3},
+	} {
+		out, _ := ownership(t, ownedDeployment(fluxLabels, nil), inspector{status: status})
+		if strings.Contains(out, "no drift found") || !strings.Contains(out, "not assessed") || !strings.Contains(out, name) {
+			t.Errorf("%s: drift claimed from a stale Ready:\n%s", name, out)
+		}
+	}
+}
+
 func TestOwnershipNoBaseline(t *testing.T) {
 	out, gaps := ownership(t, ownedDeployment(fluxLabels, nil),
 		inspector{status: providers.ResourceStatus{Ready: "True"}})
@@ -312,6 +325,25 @@ func TestPodLogsUnreadContainerIsAGap(t *testing.T) {
 	out, gaps := podLogsOutput(t, reader, `{"namespace":"apps"}`)
 	if !strings.Contains(out, "log stream failed") || len(gaps) != 1 {
 		t.Fatalf("an unread log must be shown and be a gap: %+v\n%s", gaps, out)
+	}
+}
+
+func TestPodLogsKeepsTheCrash(t *testing.T) {
+	reader := apiServer(t, onePod, func(w http.ResponseWriter, _ string) {
+		for i := range 90 {
+			_, _ = fmt.Fprintf(w, "2026-12-27T10:%02d:%02dZ step %c%c\n", i/60, i%60, 'a'+i/26, 'a'+i%26)
+		}
+		_, _ = fmt.Fprint(w, "2026-12-27T10:05:00Z panic: nil map\n")
+	})
+	out, gaps := podLogsOutput(t, reader, `{"namespace":"apps"}`)
+	if !strings.Contains(out, "panic: nil map") || strings.Contains(out, "step aa") || !strings.Contains(out, "41 older") {
+		t.Fatalf("the end of the log must be kept:\n%s", out)
+	}
+	if strings.Index(out, "step dl") > strings.Index(out, "panic") {
+		t.Fatalf("lines must stay in order:\n%s", out)
+	}
+	if len(gaps) != 1 {
+		t.Fatalf("gaps = %+v, want one", gaps)
 	}
 }
 

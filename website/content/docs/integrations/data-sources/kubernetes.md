@@ -43,7 +43,8 @@ kubectl -n runlore logs deploy/runlore | grep 'clientset unavailable'
 - **`kube_events` groups events** by reason, type and kind of object: one line with the event count,
   the number of objects, the newest time and one example. Failures of pods, nodes, volumes and
   scheduling come first, then other warnings, then policy reports, then `Normal` events, so a noisy
-  policy controller cannot push a crash off the list. With `object` set, that object's events are
+  policy controller cannot push a crash off the list. Leaving out only healthy pods, policy reports or
+  `Normal` events is not a gap. With `object` set, that object's events are
   listed one by one, newest first. At most 2,000 events are read per call; past that the output says
   that newer events may be missing.
 - **`pod_status` says why a pod was evicted or cannot be scheduled.** A completed pod is not a
@@ -55,10 +56,12 @@ kubectl -n runlore logs deploy/runlore | grep 'clientset unavailable'
   | `DRIFTED` | Argo CD reports `OutOfSync`, or the live spec differs from the `kubectl` last-applied configuration |
   | `no drift found` | the owner reports `Ready` (Flux) or `Synced` (Argo CD); the text says whether a last-applied baseline was also compared |
   | `owner not Ready: <reason>` | a failed build or health check compared nothing with the live state |
-  | `not assessed` | with why: no owner resolved, or its status could not be read |
+  | `not assessed` | with why: no owner resolved, its status could not be read, or it is suspended |
 
   The `argocd.argoproj.io/tracking-id` annotation names the owner before any label.
   `app.kubernetes.io/instance` alone names an Argo CD Application only when that Application exists.
+- **`pod_logs` and `controller_logs` keep the newest 50 distinct messages** and say how many older ones
+  are left out.
 - **`incident_timeline` keeps the newest 60 rows** and says how many older ones are left out. Rows
   carry the date when the window is longer than a day.
 - **`pod_status` / `kube_events` are cluster-wide** — an investigation's incident namespace is

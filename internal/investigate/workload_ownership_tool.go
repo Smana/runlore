@@ -187,6 +187,11 @@ func driftLine(oc providers.OwnerChain, owner ownerState) string {
 	}
 	report := ""
 	switch {
+	case rs.Suspended:
+		return "not assessed — " + oc.ManagedByKind + " " + oc.ManagedByName + " is suspended, so nothing reverts a manual edit" + applied
+	case rs.Generation > 0 && rs.ObservedGeneration != 0 && rs.ObservedGeneration != rs.Generation:
+		return fmt.Sprintf("not assessed — the owner reports Ready for generation %d, not the current generation %d%s",
+			rs.ObservedGeneration, rs.Generation, applied)
 	case argo && strings.EqualFold(sync, "Synced"):
 		report = "Argo CD reports " + oc.ManagedByKind + " " + oc.ManagedByName + " Synced"
 	case !argo && rs.Ready == "True":

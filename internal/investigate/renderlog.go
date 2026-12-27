@@ -4,8 +4,10 @@ package investigate
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -266,7 +268,37 @@ func renderLogLines(b *strings.Builder, lines providers.LogResult, noun string) 
 // structured stream fields whose names may be retargeted by config.logs.fields, so it
 // passes the resolved convention. A zero LogFields yields the shipped default.
 func renderLogLinesWith(b *strings.Builder, lines providers.LogResult, noun string, conv LogFields) {
-	groups := groupLogLines(lines, conv.resolved())
+	renderLogGroups(b, groupLogLines(lines, conv.resolved()), noun)
+}
+
+// renderNewestLogLines renders lines that are oldest first. Past the row cap it leaves out
+// the messages last seen the longest ago, says so and records a gap: a crash is at the end.
+func renderNewestLogLines(ctx context.Context, b *strings.Builder, lines providers.LogResult, tool, what string) {
+	groups := groupLogLines(lines, LogFields{}.resolved())
+	if older := len(groups) - maxToolRows; older > 0 {
+		byAge := slices.Clone(groups)
+		slices.SortStableFunc(byAge, func(x, y logGroup) int {
+			// A line that stands for an unread log has no time, and must stay.
+			if unreadX, unreadY := x.first.Gap != "", y.first.Gap != ""; unreadX != unreadY {
+				if unreadX {
+					return 1
+				}
+				return -1
+			}
+			return x.lastTime.Compare(y.lastTime)
+		})
+		dropped := map[string]bool{}
+		for _, g := range byAge[:older] {
+			dropped[g.first.Message] = true
+		}
+		groups = slices.DeleteFunc(groups, func(g logGroup) bool { return dropped[g.first.Message] })
+		fmt.Fprintf(b, "… %d older messages left out (narrow with since_minutes)\n", older)
+		recordGap(ctx, tool, what, fmt.Sprintf("only the newest %d messages shown", maxToolRows))
+	}
+	renderLogGroups(b, groups, "more lines")
+}
+
+func renderLogGroups(b *strings.Builder, groups []logGroup, noun string) {
 	renderRows(b, len(groups), noun, func(i int) {
 		g := groups[i]
 		if !g.firstTime.IsZero() {

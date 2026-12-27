@@ -3,6 +3,7 @@
 package investigate
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -123,6 +124,42 @@ func TestEventGroupsCutIsAGap(t *testing.T) {
 		t.Fatalf("a cut list must say so and record a gap: %+v\n%s", gapsFrom(ctx), out)
 	}
 }
+
+// Leaving out only what is healthy or routine leaves no question open.
+func TestHarmlessCutIsNotAGap(t *testing.T) {
+	var events []providers.KubeEvent
+	var pods []providers.PodStatus
+	for i := range maxToolRows + 3 {
+		events = append(events, providers.KubeEvent{Type: "Normal", Reason: fmt.Sprintf("R%02d", i), Object: "Pod/a"})
+		pods = append(pods, providers.PodStatus{Name: fmt.Sprintf("p%02d", i), Phase: "Running", Healthy: true})
+	}
+	for name, call := range map[string]func(context.Context) (string, error){
+		"events": func(ctx context.Context) (string, error) {
+			return KubeEventsTool{Kube: fakeKube{events: events}}.Call(ctx, `{"namespace":"apps","all_types":true}`)
+		},
+		"pods": func(ctx context.Context) (string, error) {
+			return PodStatusTool{Kube: fakeKube{pods: pods}}.Call(ctx, `{"namespace":"apps"}`)
+		},
+	} {
+		ctx := WithGaps(t.Context())
+		out, err := call(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "3 more") || len(gapsFrom(ctx)) != 0 {
+			t.Errorf("%s: the cut must be said but is no gap: %+v\n%s", name, gapsFrom(ctx), out)
+		}
+	}
+	pods[maxToolRows].Healthy = false
+	ctx := WithGaps(t.Context())
+	if _, err := (PodStatusTool{Kube: fakeKube{pods: pods}}).Call(ctx, `{"namespace":"apps"}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(gapsFrom(ctx)) != 1 {
+		t.Errorf("an unhealthy pod left out is a gap: %+v", gapsFrom(ctx))
+	}
+}
+
 func TestEventGroupOrder(t *testing.T) {
 	at := func(m int) time.Time { return time.Date(2026, 1, 1, 0, m, 0, 0, time.UTC) }
 	groups := groupEvents([]providers.KubeEvent{
