@@ -473,7 +473,7 @@ func TestLoopInconclusiveAfterNudge(t *testing.T) {
 }
 
 // scriptModel returns a fixed sequence of responses, recording every request it
-// saw (so tests can assert what was sent, e.g. a forced ToolChoice).
+// saw (so tests can assert what was sent).
 type scriptModel struct {
 	responses []providers.CompletionResponse
 	reqs      []providers.CompletionRequest
@@ -1268,9 +1268,9 @@ func (m *runawayModel) Complete(_ context.Context, _ providers.CompletionRequest
 }
 
 // forceOnlyModel returns a benign non-terminal tool call on every free turn and only
-// emits submit_findings when the request FORCES it via ToolChoice — the shape of a
+// emits submit_findings when the request ASKS for it — the shape of a
 // non-converging model (issue #234's claude-sonnet-5) that records a verdict solely
-// when compelled. forcedAt records the 1-based request index at which forcing was
+// when asked. forcedAt records the 1-based request index at which forcing was
 // first observed (0 = never).
 type forceOnlyModel struct {
 	calls    int
@@ -1279,7 +1279,7 @@ type forceOnlyModel struct {
 
 func (m *forceOnlyModel) Complete(_ context.Context, req providers.CompletionRequest) (providers.CompletionResponse, error) {
 	m.calls++
-	if req.ToolChoice == submitFindingsName {
+	if asksForFindings(req) {
 		if m.forcedAt == 0 {
 			m.forcedAt = m.calls
 		}
@@ -1300,12 +1300,12 @@ func scrapeMetrics(t *testing.T, h http.Handler) string {
 	return rec.Body.String()
 }
 
-// TestLoopForcesFinalSubmitAtMaxSteps proves the step-budget forced-conclusion path:
-// a non-converging model that only submits when ToolChoice compels it is forced on
+// TestLoopAsksForFindingsAtMaxSteps proves the step-budget forced-conclusion path:
+// a non-converging model that only submits when asked is asked on
 // the loop's FINAL step, its findings are delivered through the normal path, and the
 // completion is labelled result="max_steps_degraded" (distinct from "resolved") so
 // the metric can tell a forced degraded verdict from a genuine resolution.
-func TestLoopForcesFinalSubmitAtMaxSteps(t *testing.T) {
+func TestLoopAsksForFindingsAtMaxSteps(t *testing.T) {
 	t.Cleanup(func() { otel.SetMeterProvider(noop.NewMeterProvider()) })
 	h, shutdown, err := telemetry.Setup(context.Background())
 	if err != nil {
@@ -1363,7 +1363,7 @@ func TestLoopMaxStepsFallbackWhenForceIgnored(t *testing.T) {
 	t.Cleanup(func() { _ = shutdown(context.Background()) })
 	m := telemetry.NewMetrics()
 
-	model := &runawayModel{} // always returns noop_tool, ignoring the forced ToolChoice
+	model := &runawayModel{} // always returns noop_tool, ignoring the question
 	var got *providers.Investigation
 	var deliveries int
 	li := &LoopInvestigator{
@@ -1389,9 +1389,9 @@ func TestLoopMaxStepsFallbackWhenForceIgnored(t *testing.T) {
 	if got.Fingerprint != "fp-maxsteps" {
 		t.Fatalf("max-steps result must carry the fingerprint for attribution, got %q", got.Fingerprint)
 	}
-	// The loop ran the full step budget, including the forced final step, then fell back.
-	if model.calls != 3 {
-		t.Fatalf("expected exactly 3 model calls (= MaxSteps), got %d", model.calls)
+	// The loop ran the full step budget, asked once more, then fell back.
+	if model.calls != 4 {
+		t.Fatalf("expected exactly 4 model calls (MaxSteps and one repeat), got %d", model.calls)
 	}
 	body := scrapeMetrics(t, h)
 	if !strings.Contains(body, `result="max_steps"`) {
@@ -1434,9 +1434,6 @@ func TestLoopEarlyConclusionNotForced(t *testing.T) {
 	}
 	if len(model.reqs) != 1 {
 		t.Fatalf("expected exactly 1 model call (early conclusion), got %d", len(model.reqs))
-	}
-	if model.reqs[0].ToolChoice != "" {
-		t.Fatalf("an early-concluding step must not be forced, got ToolChoice=%q", model.reqs[0].ToolChoice)
 	}
 	body := scrapeMetrics(t, h)
 	if !strings.Contains(body, `result="resolved"`) {
@@ -1500,16 +1497,14 @@ func TestLoopHardKillOnBudgetExhaustion(t *testing.T) {
 	}
 }
 
-// TestBudgetNudgeForcesSubmitFindings verifies the budget nudge's ToolChoice
-// contract: normal loop steps send an empty ToolChoice (the model chooses freely
-// between investigation tools and prose), and once the token-budget nudge fires
-// every subsequent request forces submit_findings so the model cannot ramble
-// instead of concluding.
-func TestBudgetNudgeForcesSubmitFindings(t *testing.T) {
+// TestBudgetNudgeAsksForSubmitFindings verifies the budget nudge's contract: a
+// normal step leaves the model free to choose its tools, and once a ceiling is
+// crossed the next request asks for submit_findings.
+func TestBudgetNudgeAsksForSubmitFindings(t *testing.T) {
 	model := &scriptModel{responses: []providers.CompletionResponse{
 		// step 0 (under budget): the model keeps investigating.
 		{ToolCalls: []providers.ToolCall{{ID: "1", Name: "noop_tool", Args: `{}`}}},
-		// step 1 (over budget, nudge fired, forced): it submits findings.
+		// step 1 (over budget, nudge fired): it submits findings.
 		{ToolCalls: []providers.ToolCall{{ID: "2", Name: submitFindingsName, Args: `{"confidence":0.5,"root_causes":[{"summary":"x","confidence":0.5}]}`}}},
 	}}
 	var got *providers.Investigation
@@ -1520,7 +1515,7 @@ func TestBudgetNudgeForcesSubmitFindings(t *testing.T) {
 		OnComplete: func(inv providers.Investigation) { got = &inv },
 	}
 	// PER-REQUEST budget = exactly the step-0 estimate (overBudget is a strict >), so
-	// step 0 is unforced and step 1 — grown by the assistant turn and the tool result —
+	// step 0 asks nothing and step 1 — grown by the assistant turn and the tool result —
 	// trips the nudge. The configured ceiling is four times that, because the arm this
 	// fixture exercises compares against requestBudget (a quarter of the run's budget),
 	// not against the run's budget itself; x4 keeps the threshold it was written for.
@@ -1531,16 +1526,13 @@ func TestBudgetNudgeForcesSubmitFindings(t *testing.T) {
 		t.Fatalf("Investigate: %v", err)
 	}
 	if got == nil || len(got.RootCauses) != 1 {
-		t.Fatalf("expected the forced submit_findings to be delivered, got %+v", got)
+		t.Fatalf("expected the requested submit_findings to be delivered, got %+v", got)
 	}
 	if len(model.reqs) != 2 {
-		t.Fatalf("expected 2 model calls (normal + forced), got %d", len(model.reqs))
+		t.Fatalf("expected 2 model calls (normal + asked), got %d", len(model.reqs))
 	}
-	if model.reqs[0].ToolChoice != "" {
-		t.Fatalf("normal loop step must not force a tool, got ToolChoice=%q", model.reqs[0].ToolChoice)
-	}
-	if model.reqs[1].ToolChoice != submitFindingsName {
-		t.Fatalf("post-nudge step must force %q, got ToolChoice=%q", submitFindingsName, model.reqs[1].ToolChoice)
+	if !asksForFindings(model.reqs[1]) || asksForFindings(model.reqs[0]) {
+		t.Fatal("only the post-nudge step must ask for the findings")
 	}
 	// The nudge message itself must also have been injected.
 	last := model.reqs[1].Messages[len(model.reqs[1].Messages)-1]
@@ -1566,8 +1558,8 @@ func TestLoopHardKillDisabledWhenNoBudget(t *testing.T) {
 	}
 	// With no budget the loop must exhaust maxSteps normally (runaway model never
 	// calls submit_findings, so the loop runs until maxSteps).
-	if model.calls != 5 {
-		t.Fatalf("expected exactly 5 model calls (= maxSteps), got %d — hard-kill must not fire when budget=0", model.calls)
+	if model.calls != 6 {
+		t.Fatalf("expected exactly 6 model calls (maxSteps and one repeat), got %d — hard-kill must not fire when budget=0", model.calls)
 	}
 }
 
@@ -1611,9 +1603,9 @@ func TestLoopBudgetAnchorsToReportedUsage(t *testing.T) {
 	}
 	// Step 0: uncalibrated, heuristic under budget → model call 1 reports usage.
 	// Step 1: anchored estimate over budget → nudge → model call 2.
-	// Step 2: still over budget → hard-kill, no further model calls.
-	if model.calls != 2 {
-		t.Fatalf("expected exactly 2 model calls (nudge then hard-kill), got %d — the guard did not anchor to reported usage", model.calls)
+	// Step 2: no findings → asked once more → call 3, then hard-kill.
+	if model.calls != 3 {
+		t.Fatalf("expected exactly 3 model calls (nudge, repeat, hard-kill), got %d — the guard did not anchor to reported usage", model.calls)
 	}
 	if got == nil {
 		t.Fatal("OnComplete never called: hard-kill must deliver an unresolved result")
@@ -1914,12 +1906,10 @@ func TestTryRecallDisabledUnderAuto(t *testing.T) {
 	}
 }
 
-// TestEnforceBudgetNudgeThenHardKill unit-tests the extracted enforceBudget helper
-// directly across its two over-budget outcomes on a fixed message set: the first call
-// (ladder not yet engaged) appends the budget nudge, latches budgetStop, sets the
-// sticky toolChoice, and reports done==false; the second (already engaged, still over)
-// hard-kills — delivering once, setting result, and reporting done==true.
-func TestEnforceBudgetNudgeThenHardKill(t *testing.T) {
+// TestEnforceBudgetNudge unit-tests enforceBudget on an over-budget message set: it
+// appends the budget nudge, latches budgetStop and reports that the findings were
+// asked for. What may follow is bounded by the loop (TestLimitPassedByOneRequestAtMost).
+func TestEnforceBudgetNudge(t *testing.T) {
 	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
 	li := &LoopInvestigator{
 		Log:                       discard,
@@ -1931,38 +1921,16 @@ func TestEnforceBudgetNudgeThenHardKill(t *testing.T) {
 	var calib tokenCalibration
 	budgetStop := ""
 	compactionLogged := false
-	toolChoice := ""
-	result := "unresolved"
-	delivered := 0
-	finish := func(providers.Investigation) { delivered++ }
 
-	// First over-budget call: nudge fires, no delivery.
-	if done := li.enforceBudget(context.Background(), Request{Title: "x"}, sys, specs, &calib, &providers.UsageTotals{}, &providers.UsageTotals{}, &messages, &budgetStop, &compactionLogged, &toolChoice, &result, finish); done {
-		t.Fatal("first over-budget call must nudge (done==false), not hard-kill")
+	if asked := li.enforceBudget(context.Background(), Request{Title: "x"}, sys, specs, &calib, &providers.UsageTotals{}, &providers.UsageTotals{}, &messages, &budgetStop, &compactionLogged); !asked {
+		t.Fatal("an over-budget call must ask for the findings")
 	}
 	if budgetStop != budgetReasonRequestTokens {
 		t.Fatalf("first over-budget call must latch the ceiling that engaged the ladder; got %q, want %q",
 			budgetStop, budgetReasonRequestTokens)
 	}
-	if toolChoice != submitFindingsName {
-		t.Fatalf("nudge must make toolChoice sticky-force %q, got %q", submitFindingsName, toolChoice)
-	}
 	if last := messages[len(messages)-1]; !strings.Contains(last.Content, "token budget") {
 		t.Fatalf("nudge message must be appended, got last=%+v", last)
-	}
-	if delivered != 0 {
-		t.Fatalf("the nudge step must not deliver, got %d", delivered)
-	}
-
-	// Second over-budget call: hard-kill, exactly one delivery.
-	if done := li.enforceBudget(context.Background(), Request{Title: "x", Fingerprint: "fp-kill"}, sys, specs, &calib, &providers.UsageTotals{}, &providers.UsageTotals{}, &messages, &budgetStop, &compactionLogged, &toolChoice, &result, finish); !done {
-		t.Fatal("second over-budget call must hard-kill (done==true)")
-	}
-	if result != "budget_exceeded" {
-		t.Fatalf("hard-kill must set result=budget_exceeded, got %q", result)
-	}
-	if delivered != 1 {
-		t.Fatalf("hard-kill must deliver exactly once, got %d", delivered)
 	}
 }
 
@@ -2133,4 +2101,9 @@ func TestOnToolCall(t *testing.T) {
 	if calls[0].step != 0 || calls[0].call.Name != "what_changed" || calls[1].step != 0 || calls[1].call.Name != "pod_status" {
 		t.Errorf("unexpected OnToolCall sequence: %+v", calls)
 	}
+}
+
+// asksForFindings reports whether the request ends by asking for the findings.
+func asksForFindings(req providers.CompletionRequest) bool {
+	return strings.Contains(req.Messages[len(req.Messages)-1].Content, findingsAsk)
 }

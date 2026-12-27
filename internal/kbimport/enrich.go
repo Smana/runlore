@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Smana/runlore/internal/ask"
 	"github.com/Smana/runlore/internal/curator"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/redact"
@@ -27,7 +28,8 @@ func submitFrontmatterSpec() providers.ToolSpec {
     "description": {"type": "string", "description": "one-sentence summary of when this entry applies"},
     "tags": {"type": "array", "items": {"type": "string"}, "description": "lowercase recall keywords incl. alert names"},
     "type": {"type": "string", "enum": ["Incident", "Playbook", "Concept"]}
-  }
+  },
+  "required": ["title", "description", "tags", "type"]
 }`,
 	}
 }
@@ -39,7 +41,7 @@ to the document — never invent facts. Answer ONLY via submit_frontmatter.` + "
 
 // Enrich optionally refines a Result's frontmatter with the configured model.
 // It NEVER gates (mirrors kbvalidate.ReviewSemantic): nil model, a model
-// error, a missing tool call, or unusable output all return r unchanged apart
+// error, no answer, or unusable output all return r unchanged apart
 // from a warning — the deterministic Infer output is always a valid fallback.
 // The model cannot set resource (passthrough-only), the title is re-capped to
 // the merge gate's budget, and DestPath follows the refined type+title.
@@ -50,34 +52,27 @@ func Enrich(ctx context.Context, r Result, m providers.ModelProvider) Result {
 	raw := fmt.Sprintf("Draft frontmatter:\ntype: %s\ntitle: %s\ndescription: %s\ntags: %s\n\nDocument body:\n\n%s",
 		r.Entry.Type, r.Entry.Title, r.Entry.Description, strings.Join(r.Entry.Tags, ", "), r.Entry.Body)
 	prompt := untrusted.Wrap("imported_document", redact.Secrets(raw))
-	resp, err := m.Complete(ctx, providers.CompletionRequest{
-		System:     enrichSystemPrompt,
-		Messages:   []providers.Message{{Role: "user", Content: prompt}},
-		Tools:      []providers.ToolSpec{submitFrontmatterSpec()},
-		ToolChoice: submitFrontmatterName,
+	answer, err := ask.Ask(ctx, m, ask.Request{
+		Call:     "kb_import",
+		System:   enrichSystemPrompt,
+		Messages: []providers.Message{{Role: "user", Content: prompt}},
+		Tool:     submitFrontmatterSpec(),
 	})
 	if err != nil {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("model enrichment skipped: %v", err))
 		return r
 	}
-	for _, tc := range resp.ToolCalls {
-		if tc.Name != submitFrontmatterName {
-			continue
-		}
-		var raw struct {
-			Title       string   `json:"title"`
-			Description string   `json:"description"`
-			Tags        []string `json:"tags"`
-			Type        string   `json:"type"`
-		}
-		if err := json.Unmarshal([]byte(tc.Args), &raw); err != nil {
-			r.Warnings = append(r.Warnings, fmt.Sprintf("model enrichment skipped: unparseable output: %v", err))
-			return r
-		}
-		return apply(r, raw.Title, raw.Description, raw.Tags, raw.Type)
+	var out struct {
+		Title       string   `json:"title"`
+		Description string   `json:"description"`
+		Tags        []string `json:"tags"`
+		Type        string   `json:"type"`
 	}
-	r.Warnings = append(r.Warnings, "model enrichment skipped: model answered without calling submit_frontmatter")
-	return r
+	if err := json.Unmarshal([]byte(answer.Args), &out); err != nil {
+		r.Warnings = append(r.Warnings, fmt.Sprintf("model enrichment skipped: unparseable output: %v", err))
+		return r
+	}
+	return apply(r, out.Title, out.Description, out.Tags, out.Type)
 }
 
 // apply merges model output over the deterministic result field by field,

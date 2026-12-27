@@ -13,18 +13,17 @@ import (
 	"github.com/Smana/runlore/internal/providers"
 )
 
-// clamp01 constrains a model-emitted confidence to [0,1]; NaN -> 0. A NaN score
-// must never pass the auto-action gate, where NaN < threshold is always false,
-// nor poison the max() that recomputes overall confidence after the verify pass.
-// +Inf/-Inf fall through the >1 / <0 arms.
+// clamp01 reads a model-emitted confidence. Anything outside [0,1] is invalid and
+// reads as 0, "none given": 85 meant as a percentage must never become certainty. A
+// NaN score must never pass the auto-action gate, where NaN < threshold is always
+// false, nor poison the max() that recomputes overall confidence after the verify
+// pass.
 func clamp01(x float64) float64 {
 	switch {
 	case math.IsNaN(x):
 		return 0
-	case x < 0:
+	case x < 0, x > 1:
 		return 0
-	case x > 1:
-		return 1
 	default:
 		return x
 	}

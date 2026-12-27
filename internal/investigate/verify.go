@@ -6,10 +6,12 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/Smana/runlore/internal/ask"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/redact"
 	"github.com/Smana/runlore/internal/untrusted"
@@ -146,21 +148,35 @@ func (li *LoopInvestigator) verifyFindings(ctx context.Context, req Request, inv
 	// guarantee) — this only lowers its cost, it never disables it.
 	m := li.Verifier.modelOr(li.Model)
 	rc.gaps = renderGaps(gapsFrom(ctx))
-	request := providers.CompletionRequest{
+	requests := 0
+	afford := func(estimate int) bool { return rc.afford == nil || rc.afford(estimate) }
+	question := ask.Request{
+		Call:     "review",
 		System:   verifyPrompt,
 		Messages: []providers.Message{{Role: "user", Content: renderForReview(req, inv, transcript, rc.gaps)}},
-		Tools:    []providers.ToolSpec{submitVerdictsSpec()},
-		// Force the tool: a reviewer that answers in prose silently skips the
-		// honesty check (no verdicts ⇒ findings pass through unreviewed).
-		ToolChoice: submitVerdictsName,
+		Tool:     submitVerdictsSpec(),
+		Metrics:  li.Metrics,
+		// Count every review completion toward the per-investigation token/cost total,
+		// failed ones included: a reviewer that reported its prompt cost and then died
+		// mid-stream billed for those tokens all the same (see
+		// CompletionResponse.CostOnly).
+		Each: func(x ask.Exchange) {
+			requests++
+			if totals != nil {
+				addUsage(totals, x.Response.Usage)
+			}
+		},
+		// The second ask and the retry below share one limit of two requests.
+		Again: func(estimate int) bool { return requests < 2 && afford(estimate) },
 	}
-	for attempt := 1; ; attempt++ {
-		verds := li.askReviewer(ctx, m, request, req, len(inv.RootCauses), totals)
+	for {
+		verds := li.askReviewer(ctx, m, question, req, len(inv.RootCauses))
 		if verds != nil {
 			return applyVerdicts(li, req, inv, verds, transcriptExcerpt(transcript) != "", rc), true
 		}
-		if attempt == 2 || ctx.Err() != nil ||
-			(rc.afford != nil && !rc.afford(estimateTokens(request.System, request.Messages, request.Tools))) {
+		first := ask.First(question)
+		if requests >= 2 || ctx.Err() != nil ||
+			!afford(estimateTokens(first.System, first.Messages, first.Tools)) {
 			break
 		}
 	}
@@ -172,36 +188,22 @@ func (li *LoopInvestigator) verifyFindings(ctx context.Context, req Request, inv
 	return inv, false
 }
 
-// askReviewer makes one review call. It returns nil when the call failed or gave no
+// askReviewer asks for one review. It returns nil when the request failed or gave no
 // verdict on any actual cause.
-func (li *LoopInvestigator) askReviewer(ctx context.Context, m providers.ModelProvider, request providers.CompletionRequest,
-	req Request, causes int, totals *providers.UsageTotals) []verdict {
-	resp, err := m.Complete(ctx, request)
-	// Count the verify completion toward the per-investigation token/cost total —
-	// BEFORE the failure branch, not after it. A reviewer that reported its prompt
-	// cost and then died mid-stream billed for those tokens all the same (the client
-	// hands them back on the error path, see CompletionResponse.CostOnly), and a
-	// finding that reports its own cost must not report a pass it paid for as free.
-	if totals != nil {
-		addUsage(totals, resp.Usage)
-	}
-	if err != nil {
+func (li *LoopInvestigator) askReviewer(ctx context.Context, m providers.ModelProvider, question ask.Request,
+	req Request, causes int) []verdict {
+	answer, err := ask.Ask(ctx, m, question)
+	if err != nil && !errors.Is(err, ask.ErrNoAnswer) {
 		li.Log.Warn("verify pass failed; keeping findings as-is", "title", req.Title, "err", err)
 		return nil
 	}
-	var verds []verdict
-	for _, tc := range resp.ToolCalls {
-		if tc.Name == submitVerdictsName {
-			verds, _ = parseVerdicts(tc.Args)
-			break
-		}
-	}
+	verds, _ := parseVerdicts(answer.Args) // no answer parses to none
 	if len(verds) == 0 {
-		// The model responded but produced no verdict for the reviewer to apply (wrong
-		// tool called, or garbled/empty args) — no review actually happened, the same
-		// practical outcome as an error. Logged distinctly (there is no `err` here) so
-		// this degenerate case is not silently indistinguishable from a genuine approval.
-		li.Log.Warn("verify pass returned no usable verdicts; keeping findings as-is", "title", req.Title)
+		// The model responded but produced no verdict for the reviewer to apply (no
+		// answer, or one with garbled or empty verdicts) — no review actually happened,
+		// the same practical outcome as an error. Logged distinctly so this degenerate
+		// case is not silently indistinguishable from a genuine approval.
+		li.Log.Warn("verify pass returned no usable verdicts; keeping findings as-is", "title", req.Title, "err", err)
 		return nil
 	}
 	// Non-empty is not the same as "a review happened": a response whose indices all
@@ -209,8 +211,8 @@ func (li *LoopInvestigator) askReviewer(ctx context.Context, m providers.ModelPr
 	// one-cause investigation — reviewed NOTHING. On the recall path that would let
 	// catalog text short-circuit an incident stamped `Verified: true`.
 	//
-	// Reachable exactly where this repo already documents flaky forced tool_choice
-	// (local OpenAI-compatible servers), which is when a fail-closed gate matters most.
+	// Most likely with a weak model on a local server, which is when a fail-closed gate
+	// matters most.
 	for _, v := range verds {
 		if v.Index >= 0 && v.Index < causes {
 			return verds
@@ -258,7 +260,7 @@ func applyVerdicts(li *LoopInvestigator, req Request, inv providers.Investigatio
 		case !ok || verd == "keep":
 			// A keep carrying a confidence may only lower the score, never raise
 			// it; a keep with no/zero confidence leaves the original untouched.
-			if ok && v.Confidence > 0 {
+			if ok && clamp01(v.Confidence) > 0 {
 				rc.Confidence = min(rc.Confidence, clamp01(v.Confidence))
 			}
 			if ok && hasTranscript && len(rc.Evidence) > 0 {
@@ -266,7 +268,7 @@ func applyVerdicts(li *LoopInvestigator, req Request, inv providers.Investigatio
 			}
 			kept = append(kept, rc)
 		case verd == "downgrade":
-			if v.Confidence > 0 {
+			if clamp01(v.Confidence) > 0 {
 				rc.Confidence = min(rc.Confidence, clamp01(v.Confidence))
 			} else {
 				rc.Confidence /= 2

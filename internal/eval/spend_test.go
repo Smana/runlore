@@ -12,7 +12,7 @@ import (
 )
 
 // runawayEvalModel never winds down: it calls the same benign tool on every free
-// turn and only submits findings when ToolChoice forces it. Each completion reports
+// turn and never submits findings, asked or not. Each completion reports
 // a large provider usage, so an investigation's accumulated spend climbs fast.
 // It counts its own calls, which is what the ceiling is asserted on.
 type runawayEvalModel struct {
@@ -25,7 +25,7 @@ func (m *runawayEvalModel) Complete(_ context.Context, req providers.CompletionR
 	m.calls++
 	m.mu.Unlock()
 	usage := providers.Usage{InputTokens: 30_000, OutputTokens: 10}
-	if req.ToolChoice == "submit_findings" {
+	if askedForFindings(req) {
 		// Refuse to conclude even when nudged, so the ladder must reach its hard-kill
 		// rung: this pins the ceiling, not the model's good manners.
 		return providers.CompletionResponse{Usage: usage, Text: "still investigating"}, nil

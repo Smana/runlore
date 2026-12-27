@@ -86,7 +86,7 @@ func (proofModel) Complete(_ context.Context, req providers.CompletionRequest) (
 	call := func(name, args string) (providers.CompletionResponse, error) {
 		return providers.CompletionResponse{ToolCalls: []providers.ToolCall{{ID: name, Name: name, Args: args}}}, nil
 	}
-	if req.ToolChoice == "submit_verdicts" {
+	if req.Tools[0].Name == "submit_verdicts" {
 		return call("submit_verdicts", `{"verdicts":[{"index":0,"verdict":"keep","confidence":0.6,"failure_seen":true,"link_seen":true}]}`)
 	}
 	for _, m := range req.Messages {

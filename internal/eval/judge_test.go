@@ -14,12 +14,11 @@ import (
 // jsonModel returns a fixed reply (a submit_grade tool call when toolArgs is set,
 // free text otherwise), and records the request it saw.
 type jsonModel struct {
-	reply         string
-	toolArgs      string
-	gotSystem     string
-	gotUser       string
-	gotTools      []string
-	gotToolChoice string
+	reply     string
+	toolArgs  string
+	gotSystem string
+	gotUser   string
+	gotTools  []string
 }
 
 func (m *jsonModel) Complete(_ context.Context, req providers.CompletionRequest) (providers.CompletionResponse, error) {
@@ -30,7 +29,6 @@ func (m *jsonModel) Complete(_ context.Context, req providers.CompletionRequest)
 	for _, tool := range req.Tools {
 		m.gotTools = append(m.gotTools, tool.Name)
 	}
-	m.gotToolChoice = req.ToolChoice
 	if m.toolArgs != "" {
 		return providers.CompletionResponse{ToolCalls: []providers.ToolCall{{ID: "g1", Name: submitGradeName, Args: m.toolArgs}}}, nil
 	}
@@ -52,9 +50,6 @@ func TestModelJudgeForcedToolCall(t *testing.T) {
 	}
 	if v.Scores["root_cause"] != 3 || v.Total() != 12 || v.ConfidentWrong {
 		t.Fatalf("verdict parse from tool args: %+v", v)
-	}
-	if m.gotToolChoice != submitGradeName {
-		t.Fatalf("judge must force %q, got ToolChoice=%q", submitGradeName, m.gotToolChoice)
 	}
 	offered := false
 	for _, n := range m.gotTools {

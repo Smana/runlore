@@ -38,7 +38,7 @@ What runs the investigation loop.
 
 {{< hextra/feature-grid cols="4" >}}
   {{< hextra/feature-card link="llm/openai-compatible/" icon="chip" title="OpenAI-compatible"
-    subtitle="vLLM, Ollama, OpenAI, OpenRouter — any endpoint that supports forced tool_choice." >}}
+    subtitle="vLLM, Ollama, OpenAI, OpenRouter — any endpoint that supports tool calling." >}}
   {{< hextra/feature-card link="llm/anthropic/" icon="chip" title="Anthropic"
     subtitle="Native Claude, keyed or in-cluster via a compatible gateway." >}}
   {{< hextra/feature-card link="llm/gemini/" icon="chip" title="Gemini"

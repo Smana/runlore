@@ -276,8 +276,9 @@ the body **as a whole word**. **No mention entity is required.** So anyone in th
 model call by typing the bot's name in a reply to an investigation thread. Keep the room invite-only.
 
 With `model.chat` set, every addressed message rooted in one of RunLore's own messages that is not a
-recognised command costs **exactly one model call** — one structurally, not on average: the model is
-given a single forced tool and no search tool, so there is no agent loop.
+recognised command costs **one model call, two at most**: the model is given a single tool and no
+search tool, so there is no agent loop. It is asked a second time only when its first reply holds no
+answer.
 
 `@runlore note: …` still costs nothing — it is the same deterministic write it always was — and a
 bare mention with nothing after it costs nothing either.

@@ -8,8 +8,8 @@ import (
 	"github.com/Smana/runlore/internal/providers"
 )
 
-// Spend-ceiling reasons. Every ceiling feeds the SAME two-rung ladder (nudge once
-// with a forced submit_findings, then hard-kill with result="budget_exceeded"), so
+// Spend-ceiling reasons. Every ceiling feeds the SAME two-rung ladder (ask for
+// submit_findings, once more if needed, then hard-kill with result="budget_exceeded"), so
 // the reason is what tells an operator WHICH ceiling stopped a run — on the metric
 // label, the log line and the delivered unresolved entry.
 //
@@ -238,13 +238,22 @@ func overCostBudget(spent providers.UsageTotals, ceiling float64) bool {
 	return ceiling > 0 && spent.Priced && spent.CostUSD > ceiling
 }
 
-// budgetNudge is the single-use message injected once when the token estimate
-// exceeds MaxTokensPerInvestigation, prompting the model to wrap up now.
-const budgetNudge = "⚠️ token budget reached — call submit_findings now with your best current hypotheses and the evidence gathered so far."
+// findingsAsk closes every message that asks for the findings. Nothing forces the
+// tool, so it also says what else counts as an answer.
+const findingsAsk = "Call submit_findings once, or reply with only the same JSON object. No other tool will run."
+
+// budgetNudge is the single-use message injected once when a spend ceiling is
+// crossed, prompting the model to wrap up now.
+const budgetNudge = "⚠️ token budget reached — submit your best current hypotheses and the evidence gathered so far now. " + findingsAsk
+
+// findingsReminder is the one repeat of the question, after a reply without findings.
+const findingsReminder = "No findings were received. " + findingsAsk
+
+// proseNudge answers a reply in prose while the investigation is still open.
+const proseNudge = "Record your conclusion now by calling the submit_findings tool (ranked root_causes with evidence, plus anything unresolved), or reply with only the same JSON object. Do not answer in prose."
 
 // finalStepNudge is injected on the loop's LAST step (only one request remaining)
-// when the model has not already been forced to conclude by the token-budget path.
-// Paired with ToolChoice=submit_findings, it makes a non-converging model record a
+// when the token-budget path has not already asked, so a non-converging model records a
 // degraded verdict on its final turn instead of exhausting the step budget in
 // silence (mitigates issue #234's blast radius).
-const finalStepNudge = "This is your FINAL step — you have no tool calls remaining. Record your conclusion NOW by calling submit_findings: give your best current hypothesis with an honest (low, if unverified) confidence, or explicitly mark the incident unresolved. Do not answer in prose."
+const finalStepNudge = "This is your FINAL step — you have no tool calls remaining. Record your conclusion NOW: give your best current hypothesis with an honest (low, if unverified) confidence, or explicitly mark the incident unresolved. " + findingsAsk

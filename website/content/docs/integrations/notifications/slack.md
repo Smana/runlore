@@ -425,9 +425,9 @@ outcome:
 
 **This is a paid path anyone in the channel can trigger.** With `model.chat` set,
 every message that mentions the app in an investigation thread and is not a
-recognised command costs **exactly one model call** — one structurally, not on
-average: the model is given a single forced tool and no search tool, so there is
-no agent loop.
+recognised command costs **one model call, two at most**: the model is given a
+single tool and no search tool, so there is no agent loop. It is asked a second
+time only when its first reply holds no answer.
 
 `@runlore note: …` still costs nothing — it is the same deterministic write it
 always was — and a bare mention with nothing after it costs nothing either.

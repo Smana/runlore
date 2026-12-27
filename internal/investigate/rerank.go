@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/Smana/runlore/internal/ask"
 	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/telemetry"
@@ -93,8 +94,8 @@ func (rr *Reranker) fireThreshold() float64 {
 	return rr.Threshold
 }
 
-// rerankToolName is the reserved structured-output tool the reranker must call — a
-// prose reply is never a decision, so the request forces this tool (ToolChoice).
+// rerankToolName is the reserved structured-output tool the reranker answers
+// through (see package ask): a prose reply is never a decision.
 const rerankToolName = "rerank_match"
 
 // recallSpend is the per-investigation spend channel the recall path carries on the
@@ -169,9 +170,19 @@ func (s *recallSpend) add(u providers.Usage) {
 // avoid restructuring rank's signature around a pre-rendered prompt — and the guard
 // has to measure what will ACTUALLY be sent, not an approximation of it.
 func (rr *Reranker) requestEstimate(req Request, cands []catalog.ScoredEntry) int {
-	return providers.EstimateTokens(rerankPrompt,
-		[]providers.Message{{Role: "user", Content: renderRerankCandidates(req, cands)}},
-		[]providers.ToolSpec{rerankSpec()})
+	first := ask.First(rr.question(req, cands))
+	return providers.EstimateTokens(first.System, first.Messages, first.Tools)
+}
+
+// question is what the reranker asks the model.
+func (rr *Reranker) question(req Request, cands []catalog.ScoredEntry) ask.Request {
+	return ask.Request{
+		Call:     "rerank",
+		System:   rerankPrompt,
+		Messages: []providers.Message{{Role: "user", Content: renderRerankCandidates(req, cands)}},
+		Tool:     rerankSpec(),
+		Metrics:  rr.Metrics,
+	}
 }
 
 // rerankPrompt drives the reranker. It gates on TOPICAL fit — "is this the canonical
@@ -324,7 +335,7 @@ func (rr *Reranker) rankJev(ctx context.Context, req Request, cands []catalog.Sc
 	// fire a recall, the same false-recall guard the LLM path applies.
 	for _, c := range cands {
 		if c.Entry.Path == a.Choice {
-			return c.Entry, clampF(a.Confidence, 0, 1), true
+			return c.Entry, clamp01(a.Confidence), true
 		}
 	}
 	if rr.Log != nil {
@@ -451,51 +462,34 @@ func (rr *Reranker) rankShadow(ctx context.Context, req Request, cands []catalog
 // function is the spending side of the rule, not the checking side: by the time it is
 // entered the decision to pay has already been made.
 func (rr *Reranker) rankLLM(ctx context.Context, req Request, cands []catalog.ScoredEntry, spend *recallSpend) (catalog.Entry, float64, bool) {
-	start := time.Now()
-	resp, err := rr.Model.Complete(ctx, providers.CompletionRequest{
-		System:     rerankPrompt,
-		Messages:   []providers.Message{{Role: "user", Content: renderRerankCandidates(req, cands)}},
-		Tools:      []providers.ToolSpec{rerankSpec()},
-		ToolChoice: rerankToolName, // a reviewer that answers in prose silently skips the decision
-	})
-	// Segment the reranker's model traffic under a distinct "rerank" provider label so
-	// its call volume, latency and errors are visible alongside the main/verify models.
-	if rr.Metrics != nil {
-		res := "ok"
-		if err != nil {
-			res = "error"
+	question := rr.question(req, cands)
+	question.Each = func(x ask.Exchange) {
+		// Segment the reranker's model traffic under a distinct "rerank" provider label
+		// so its call volume, latency and errors are visible alongside the main/verify
+		// models.
+		rr.Metrics.RecordModelRequest(ctx, "rerank", x.Started, x.Err)
+		// Count the reranker's tokens toward the per-investigation total (it runs on the
+		// verify tier, so aggregateUsage prices it correctly), a failed call's included:
+		// a rank error does not end the run, it falls THROUGH to a full ReAct loop that
+		// then spends its whole budget on top. Tokens dropped here would stay missing
+		// from the running total the loop's ceiling reads for the rest of the
+		// investigation, so a flapping reranker would be free by construction.
+		spend.add(x.Response.Usage)
+		if x.Err == nil && rr.Metrics != nil {
+			rr.Metrics.ModelInputTokens.Add(ctx, int64(x.Response.Usage.InputTokens),
+				metric.WithAttributes(attribute.String("provider", "rerank")))
 		}
-		rr.Metrics.ModelRequests.Add(ctx, 1, metric.WithAttributes(
-			attribute.String("provider", "rerank"), attribute.String("result", res)))
-		rr.Metrics.ModelRequestDuration.Record(ctx, time.Since(start).Seconds(),
-			metric.WithAttributes(attribute.String("provider", "rerank")))
 	}
-	// Count the reranker's tokens toward the per-investigation total (it runs on the
-	// verify tier, so aggregateUsage prices it correctly) — BEFORE the failure branch.
-	// This one matters most of the three: a rank error does not end the run, it falls
-	// THROUGH to a full ReAct loop that then spends its whole budget on top. Tokens
-	// dropped here would stay missing from the running total the loop's ceiling reads
-	// for the entire rest of the investigation, so a flapping reranker would be free by
-	// construction. The provider reports them on the error path for this exact reason
-	// (CompletionResponse.CostOnly).
-	spend.add(resp.Usage)
+	question.Again = func(estimate int) bool { return spend.refuses(estimate) == "" }
+	answer, err := ask.Ask(ctx, rr.Model, question)
 	if err != nil {
 		if rr.Log != nil {
 			rr.Log.Warn("recall reranker failed; falling through to full investigation", "title", req.Title, "err", err)
 		}
 		return catalog.Entry{}, 0, false
 	}
-	if rr.Metrics != nil {
-		rr.Metrics.ModelInputTokens.Add(ctx, int64(resp.Usage.InputTokens),
-			metric.WithAttributes(attribute.String("provider", "rerank")))
-	}
 	var v rerankVerdict
-	for _, tc := range resp.ToolCalls {
-		if tc.Name == rerankToolName {
-			_ = json.Unmarshal([]byte(tc.Args), &v) // a garbled arg leaves v zero ⇒ Match false ⇒ fall through
-			break
-		}
-	}
+	_ = json.Unmarshal([]byte(answer.Args), &v) // a wrong type leaves Match false ⇒ fall through
 	// The reranker's verdict is the fire decision, so make it observable at info: a
 	// no-fire (match=false, or a confidence below the caller's threshold) is otherwise
 	// silent and indistinguishable from "the reranker never ran". Logs the model's own
@@ -513,7 +507,7 @@ func (rr *Reranker) rankLLM(ctx context.Context, req Request, cands []catalog.Sc
 	// as NO match — a reranker that invents a target must never fire a recall.
 	for _, c := range cands {
 		if c.Entry.Path == v.EntryID {
-			return c.Entry, clampF(v.Confidence, 0, 1), true
+			return c.Entry, clamp01(v.Confidence), true
 		}
 	}
 	if rr.Log != nil {

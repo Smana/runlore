@@ -213,7 +213,7 @@ func TestBlamedEntryRanksBeforeAffectedOne(t *testing.T) {
 // A blamed entry is put first in the reranker's shortlist, and the cost guard reads
 // the best score on the list, not the first one.
 func TestBlamedEntryHeadsRerankShortlist(t *testing.T) {
-	model := &countingReranker{}
+	model := &countingReranker{resp: rerankResp(`{"match":false}`)}
 	r := &Recall{
 		Catalog: fakeScored{hits: []catalog.ScoredEntry{
 			{Entry: sourceEntry(), Score: 9}, {Entry: blamedToolingEntry(), Score: 0.01},

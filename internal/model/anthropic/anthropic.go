@@ -88,7 +88,6 @@ type msgRequest struct {
 	System       []systemBlock   `json:"system,omitempty"`
 	Messages     []message       `json:"messages"`
 	Tools        []tool          `json:"tools,omitempty"`
-	ToolChoice   *toolChoice     `json:"tool_choice,omitempty"`
 	OutputConfig *outputConfig   `json:"output_config,omitempty"`
 	Thinking     *thinkingConfig `json:"thinking,omitempty"`
 }
@@ -112,15 +111,6 @@ type outputConfig struct {
 // deprecated elsewhere — adaptive is the only supported on-mode for the target models.
 type thinkingConfig struct {
 	Type string `json:"type"` // "adaptive"
-}
-
-// toolChoice forces the model to call one named tool this turn
-// ({"type":"tool","name":...}). Omitted (nil) = auto: the model chooses freely.
-// tool_choice sits below the tools/system cache tiers, so varying it per request
-// does not invalidate the tools+system prompt-cache prefix.
-type toolChoice struct {
-	Type string `json:"type"` // "tool"
-	Name string `json:"name"`
 }
 
 type message struct {
@@ -215,15 +205,9 @@ type usageDelta struct {
 // truncating a long completion and lets a per-block input_json_delta reassemble tool
 // arguments incrementally.
 func (c *Client) Complete(ctx context.Context, req providers.CompletionRequest) (providers.CompletionResponse, error) {
-	// Adaptive thinking is incompatible with a forced tool_choice (tool|any): the API
-	// rejects that combination (400). The forced ToolChoice happens only on the
-	// budget-forced conclusion step (submit_findings). Deterministic rule: when both
-	// are requested, drop the thinking param for THIS request AND strip the replayed
-	// thinking blocks from history (with thinking off, the API rejects thinking blocks
-	// in the assistant turns) — see toMessages(includeThinking=false). Tradeoff:
-	// switching adaptive→off invalidates the messages prompt-cache tier for this one
-	// request (tools+system stay cached); acceptable, as it fires once, terminally.
-	thinkingOn := c.thinking != "" && req.ToolChoice == ""
+	// With thinking off the API rejects thinking blocks in earlier turns, so
+	// toMessages strips them.
+	thinkingOn := c.thinking != ""
 	msgs := toMessages(req.Messages, thinkingOn)
 	// Rolling cache breakpoint: mark the last content block of the last message, so the
 	// growing conversation prefix is a cache READ on the next step. The loop only ever
@@ -236,9 +220,6 @@ func (c *Client) Complete(ctx context.Context, req providers.CompletionRequest) 
 		}
 	}
 	areq := msgRequest{Model: c.Model, MaxTokens: c.MaxTokens, Stream: true, Messages: msgs}
-	if req.ToolChoice != "" {
-		areq.ToolChoice = &toolChoice{Type: "tool", Name: req.ToolChoice}
-	}
 	if c.effort != "" {
 		areq.OutputConfig = &outputConfig{Effort: c.effort}
 	}

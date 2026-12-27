@@ -37,7 +37,7 @@ type onePassModel struct{ calls int }
 
 func (m *onePassModel) Complete(_ context.Context, req providers.CompletionRequest) (providers.CompletionResponse, error) {
 	m.calls++
-	if req.ToolChoice == "submit_verdicts" {
+	if req.Tools[0].Name == "submit_verdicts" {
 		return providers.CompletionResponse{
 			Usage:     verifyCallUsage,
 			ToolCalls: []providers.ToolCall{{ID: "v", Name: "submit_verdicts", Args: `{"verdicts":[{"index":0,"verdict":"keep","confidence":0.9}]}`}},
@@ -149,7 +149,7 @@ type verifyOnlyModel struct{ calls int }
 
 func (m *verifyOnlyModel) Complete(_ context.Context, req providers.CompletionRequest) (providers.CompletionResponse, error) {
 	m.calls++
-	if req.ToolChoice != "submit_verdicts" {
+	if req.Tools[0].Name != "submit_verdicts" {
 		return providers.CompletionResponse{}, errNotTheVerifier
 	}
 	return providers.CompletionResponse{

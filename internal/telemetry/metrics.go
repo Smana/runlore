@@ -47,6 +47,7 @@ type Metrics struct {
 	HistoryElidedBytes          metric.Int64Counter // tool-output bytes elided by compaction
 	HistorySummarizations       metric.Int64Counter // compaction events whose elided batch was replaced by a model digest
 	HistorySummarizeFallbacks   metric.Int64Counter // summarize-mode compactions that fell back to plain elision (summarizer error/refusal/truncation)
+	ModelAnswers                metric.Int64Counter // structured answers asked of a model (labels: call, result)
 	RecallHits                  metric.Int64Counter // KB cache hits, labelled by verify result
 	RecallTokensSpent           metric.Int64Counter // tokens a DELIVERED recall short-circuit actually spent (reranker + adversarial verify) — a measurement, not a saving estimate; see the recall-saving recipe below
 	RecallRejections            metric.Int64Counter // recalls rejected before short-circuit (label: reason)
@@ -186,6 +187,7 @@ func NewMetrics() *Metrics {
 		HistoryElidedBytes:          ctr("history_elided_bytes_total", "tool-output bytes elided by mid-loop compaction"),
 		HistorySummarizations:       ctr("history_summarizations_total", "compaction events whose elided batch was replaced by a model-produced digest"),
 		HistorySummarizeFallbacks:   ctr("history_summarize_fallbacks_total", "summarize-mode compactions that fell back to plain elision (summarizer error/refusal/truncation)"),
+		ModelAnswers:                ctr("model_answers_total", "answers asked of a model through one tool (label: call, result=tool|json|second_ask|none)"),
 		RecallHits:                  ctr("recall_hits_total", "KB instant-recall short-circuits (label: result)"),
 		RecallTokensSpent:           ctr("recall_tokens_spent_total", "model tokens (input incl. cached + output) actually spent by delivered recall short-circuits: the LLM reranker plus the adversarial verify pass"),
 		RecallRejections:            ctr("recall_rejections_total", "recalls rejected before short-circuit (label: reason)"),

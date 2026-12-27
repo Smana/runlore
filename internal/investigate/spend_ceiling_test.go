@@ -34,7 +34,7 @@ import (
 //
 // The exact call count is the assertion, not a range: it pins WHERE on the ladder
 // the stop happens. Six free calls, one nudged call (the model is told to conclude
-// and forced to submit_findings), then the hard-kill — the same two-rung ladder the
+// and submit its findings, twice), then the hard-kill — the same two-rung ladder the
 // per-request ceiling has always used, so an operator sees one behaviour.
 func TestTokenCeilingIsARunningTotal(t *testing.T) {
 	const (
@@ -58,14 +58,14 @@ func TestTokenCeilingIsARunningTotal(t *testing.T) {
 
 	// freeCalls = how many requests fit before the PROJECTED total (what is already
 	// spent plus the request about to be sent) crosses the ceiling. The nudge fires on
-	// the step after those; one nudged call follows (the model is forced to conclude
-	// and refuses), then the next check hard-kills — so the model is called
-	// freeCalls+1 times in total.
+	// the step after those; one nudged call follows (the model is asked to conclude
+	// and refuses), it is asked once more, then the run hard-kills — so the model is
+	// called freeCalls+2 times in total.
 	freeCalls := 0
 	for spent := 0; spent+perEst <= ceiling; spent += perCall {
 		freeCalls++
 	}
-	wantCalls := freeCalls + 1
+	wantCalls := freeCalls + 2
 	if model.calls != wantCalls {
 		t.Fatalf("model was called %d times against a %d-token ceiling at %d tokens per call "+
 			"(cumulative spend %d); want %d. A per-REQUEST check alone never trips here — "+
@@ -135,7 +135,7 @@ func TestCostCeilingStopsTheInvestigation(t *testing.T) {
 	for spent := 0.0; spent+estCostUSD <= ceilingUSD; spent += perCallUSD {
 		freeCalls++
 	}
-	if want := freeCalls + 1; model.calls != want {
+	if want := freeCalls + 2; model.calls != want {
 		t.Fatalf("model was called %d times at $%.2f per call against a $%.2f ceiling "+
 			"(estimated spend $%.2f); want %d. model.pricing must gate the run, not merely report on it.",
 			model.calls, perCallUSD, ceilingUSD, float64(model.calls)*perCallUSD, want)
@@ -192,10 +192,10 @@ func TestCostCeilingIsInertWithoutPricing(t *testing.T) {
 	if err := li.Investigate(context.Background(), Request{Title: "unpriced"}); err != nil {
 		t.Fatalf("Investigate: %v", err)
 	}
-	if model.calls != li.MaxSteps {
+	if model.calls != li.MaxSteps+1 {
 		t.Fatalf("model was called %d times, want %d (the full step budget): an unpriced "+
 			"investigation has no cost to compare, so the ceiling must be inert — not "+
-			"accidentally firing on a zero cost", model.calls, li.MaxSteps)
+			"accidentally firing on a zero cost", model.calls, li.MaxSteps+1)
 	}
 }
 
@@ -399,7 +399,7 @@ func (b bulkTool) Call(context.Context, string) (string, error) {
 // envelope and role overhead are counted; reporting off the request rather than off
 // a fixed script means the fixture cannot drift away from what the loop really sent.
 //
-// It concludes the moment the loop forces submit_findings, i.e. on the nudged turn,
+// It concludes the moment the loop asks for submit_findings, i.e. on the nudged turn,
 // so a run takes the ladder's BEST case: nudge, one more request, done. Every worse
 // path (model keeps rambling, hard-kill) bills at least as much.
 //
@@ -409,8 +409,8 @@ func (b bulkTool) Call(context.Context, string) (string, error) {
 // that only ever calls a keep-listed tool cannot observe compaction, so the field is
 // explicit rather than defaulted.
 // convergesAfter is how many tool calls the model makes before submitting findings of
-// its own accord; 0 means it never winds down and only a forced submit_findings stops
-// it. nudged records whether the spend ladder was what forced it — distinct from the
+// its own accord; 0 means it never winds down and only being asked for submit_findings stops
+// it. nudged records whether the spend ladder was what asked — distinct from the
 // loop's own final-step nudge, which is not a budget event.
 type growingUsageModel struct {
 	density        int
@@ -444,7 +444,7 @@ func (m *growingUsageModel) Complete(_ context.Context, req providers.Completion
 	in := m.density * estimateTokens(req.System, req.Messages, req.Tools)
 	m.billed = append(m.billed, in+out)
 	resp := providers.CompletionResponse{Usage: providers.Usage{InputTokens: in, OutputTokens: out}}
-	if req.ToolChoice == submitFindingsName || (m.convergesAfter > 0 && m.calls > m.convergesAfter) {
+	if asksForFindings(req) || (m.convergesAfter > 0 && m.calls > m.convergesAfter) {
 		resp.ToolCalls = []providers.ToolCall{{ID: "s", Name: submitFindingsName,
 			Args: `{"confidence":0.5,"root_causes":[{"summary":"concluded"}]}`}}
 		return resp, nil
@@ -635,7 +635,7 @@ func TestPerRequestCeilingIsAFractionOfTheCumulativeOne(t *testing.T) {
 	const (
 		ceiling  = 400_000 // ⇒ per-request bound 100_000
 		perCall  = 120_000 // one request, a fifth over that bound
-		wantCall = 2       // one free call, then the nudged one; the next check kills
+		wantCall = 3       // one free call, the nudged one and its one repeat
 	)
 	model := &reportingRunawayModel{inputTokens: perCall}
 	var got providers.Investigation
@@ -657,14 +657,14 @@ func TestPerRequestCeilingIsAFractionOfTheCumulativeOne(t *testing.T) {
 			"a second time, not left to the cumulative arm several requests later",
 			model.calls, wantCall, perCall, ceiling/4, ceiling)
 	}
-	// Premise: the CUMULATIVE arm cannot be what stopped this. Even projecting one more
-	// request on top of everything billed, the run is under the ceiling — so a stop here
-	// can only have come from the per-request arm.
-	spent := got.Usage.InputTokens + got.Usage.OutputTokens
-	if spent+perCall > ceiling {
-		t.Fatalf("premise failed — the run billed %d and projects to %d against a %d ceiling, so "+
-			"the cumulative arm could have stopped it and this test would pass vacuously",
-			spent, spent+perCall, ceiling)
+	// Premise: the CUMULATIVE arm cannot be what engaged the ladder. When it did, one
+	// request was billed, and even with the next one on top the run was under the
+	// ceiling — so the nudge can only have come from the per-request arm.
+	first := (got.Usage.InputTokens + got.Usage.OutputTokens) / got.Usage.ModelCalls
+	if first+perCall > ceiling {
+		t.Fatalf("premise failed — the first request billed %d and projects to %d against a %d ceiling, "+
+			"so the cumulative arm could have stopped it and this test would pass vacuously",
+			first, first+perCall, ceiling)
 	}
 	body := scrapeMetrics(t, h)
 	if !strings.Contains(body, `reason="tokens_request"`) {

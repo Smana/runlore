@@ -158,9 +158,9 @@ func TestEmbedSpendTripsTheCumulativeTokenCeiling(t *testing.T) {
 	if err := li.Investigate(context.Background(), okReq()); err != nil {
 		t.Fatalf("Investigate: %v", err)
 	}
-	if model.calls != 3 {
+	if model.calls != 4 {
 		t.Fatalf("the ladder must engage after 2 calls once the %d embed tokens are counted "+
-			"(2 free calls, 1 nudged, then the kill = 3); got %d calls. Uncounted, this run gets "+
+			"(2 free calls, 1 nudged, 1 repeat, then the kill = 4); got %d calls. Uncounted, this run gets "+
 			"5 calls against the same ceiling.", 2*perQuery, model.calls)
 	}
 	if !mentions(got.Unresolved, "budget") {

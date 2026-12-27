@@ -119,7 +119,7 @@ output-token ceiling — a frequent cause of `inconclusive`), and `runlore_inves
 
 `result="budget_exceeded"` only counts the runs that **died**. Watch
 `runlore_investigation_budget_trips_total{reason,stage}` for the rung above it:
-`stage="nudge"` is an investigation that hit a ceiling, was forced to conclude early and still
+`stage="nudge"` is an investigation that hit a ceiling, was asked to conclude early and still
 delivered findings — it looks like a normal `resolved` run in every other series, so a steadily
 rising nudge rate is how you learn your ceilings are cutting work short before any of them start
 failing.

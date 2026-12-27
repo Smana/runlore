@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Smana/runlore/internal/config"
@@ -105,6 +106,27 @@ func TestBuildChatModel(t *testing.T) {
 	}
 	if client.MaxTokens != chatDefaultMaxTokens {
 		t.Fatalf("max_tokens: got %d, want the chat default %d", client.MaxTokens, chatDefaultMaxTokens)
+	}
+}
+
+// Chat's small default cap has no room for thinking, so only its own setting turns it on.
+func TestChatDoesNotInheritThinking(t *testing.T) {
+	for own, want := range map[string]bool{"": false, "adaptive": true} {
+		var body string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			body = string(b)
+			w.WriteHeader(http.StatusBadRequest)
+		}))
+		m := BuildChatModel(&config.Config{Model: config.Model{
+			Provider: "anthropic", BaseURL: srv.URL, Model: "claude-big", Thinking: "adaptive",
+			Chat: &config.ModelOverride{Model: "claude-cheap", Thinking: own},
+		}})
+		_, _ = m.Complete(context.Background(), providers.CompletionRequest{Messages: []providers.Message{{Role: "user", Content: "hi"}}})
+		srv.Close()
+		if !strings.Contains(body, "claude-cheap") || strings.Contains(body, `"thinking"`) != want {
+			t.Errorf("model.chat.thinking %q: want thinking sent = %v, request was %s", own, want, body)
+		}
 	}
 }
 

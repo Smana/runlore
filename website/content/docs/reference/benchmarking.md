@@ -187,7 +187,7 @@ The comparison pipeline is covered by an integration test that runs it end-to-en
 against a local, **keyless** OpenAI-compatible mock endpoint
 (`internal/app/eval_compare_test.go`): the mock streams the tool calls the replay
 loop needs (`what_changed` → `query_metrics` → `query_logs` → `submit_findings`)
-and answers the judge's forced `submit_grade` tool with a fixed rubric grade plus a
+and answers the judge's `submit_grade` tool with a fixed rubric grade plus a
 token-usage block. So CI exercises load → per-entry replay → coverage → blind
 grading → aggregation → report writing with no API key and no network. Run it with:
 

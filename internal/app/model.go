@@ -110,6 +110,9 @@ func BuildVerifyModel(cfg *config.Config) providers.ModelProvider {
 //
 // Unlike verify, config.Validate requires model.chat.model to be named
 // explicitly, so this never silently resolves to the investigation model.
+//
+// It does not inherit model.thinking: thinking is paid from the same output tokens as
+// the reply, and would cut most replies off at chat's small default cap.
 func BuildChatModel(cfg *config.Config) providers.ModelProvider {
 	c := cfg.Model.Chat
 	if c == nil {
@@ -118,7 +121,7 @@ func BuildChatModel(cfg *config.Config) providers.ModelProvider {
 	apiKey := os.Getenv(cmp.Or(c.APIKeyEnv, cfg.Model.APIKeyEnv))
 	return NewModelClient(cmp.Or(c.Provider, cfg.Model.Provider),
 		cmp.Or(c.BaseURL, cfg.Model.BaseURL), c.Model, apiKey,
-		chatMaxTokens(cfg), cmp.Or(c.Effort, cfg.Model.Effort), cmp.Or(c.Thinking, cfg.Model.Thinking))
+		chatMaxTokens(cfg), cmp.Or(c.Effort, cfg.Model.Effort), c.Thinking)
 }
 
 // BuildDecider builds the decision-model provider, or nil when the block is absent or

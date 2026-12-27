@@ -123,7 +123,7 @@ config:
   investigation:
     # CUMULATIVE token ceiling for ONE investigation: the provider-reported tokens of
     # every model call it makes (loop + verify). When crossed, the agent is nudged to
-    # wrap up and forced to submit findings, then hard-stops and delivers what it has.
+    # wrap up and submit findings, then hard-stops and delivers what it has.
     # -1 = unlimited.
     #
     # A QUARTER of this (100000 here) additionally bounds ONE request's estimated size,

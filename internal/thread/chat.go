@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/Smana/runlore/internal/ask"
 	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/redact"
@@ -21,13 +23,9 @@ import (
 	"github.com/Smana/runlore/internal/untrusted"
 )
 
-// submitThreadReplyTool is the one tool the chat call ever offers, forced via
-// CompletionRequest.ToolChoice — internal/providers documents ToolChoice as
-// the mechanism for a turn where a prose reply is never acceptable, and this
-// follows the same precedent as submit_verdicts, submit_review and
-// submit_grade. Forcing it, rather than merely offering it, is what keeps a
-// provider from answering in prose that would reach the write path
-// unstructured.
+// submitThreadReplyTool is the one tool the chat call ever offers. The model
+// answers through it, or with the same object as JSON text (see package ask):
+// prose never reaches the write path unstructured.
 const submitThreadReplyTool = "submit_thread_reply"
 
 // submitThreadReplyDesc is the tool's description. It is a constant beside the
@@ -109,15 +107,16 @@ type threadReplyArgs struct {
 
 // Chat answers an addressed thread message that carried no recognised
 // command prefix — a question or comment about an investigation already
-// delivered — with one structured model call. There is no agent loop: the
-// model is offered no tool but submit_thread_reply, so one message is always
-// exactly one LOGICAL model call.
+// delivered — with one structured question to the model. There is no agent loop:
+// the model is offered no tool but submit_thread_reply, so one message is one
+// LOGICAL model call, or two when the first reply holds no answer (see package
+// ask). Never more.
 //
 // That is a guarantee about this package, not about the bill. The provider
 // client underneath retries a transient failure — a network error, a 429, a
 // 5xx — up to three times (internal/model/clientcore's retryAttempts), and a
 // provider bills every request it accepted, so one addressed message can cost
-// up to three upstream requests. The budget is charged what the exchange
+// up to six upstream requests. The budget is charged what the exchange
 // really cost rather than one request's worth of it; see chargedUsage, which
 // reads providers.CompletionResponse.Attempts and providers.AttemptsOf.
 //
@@ -196,8 +195,8 @@ const (
 	// text and therefore not a bound this arithmetic could use.
 	maxChatCatalogFieldBytes = 300
 	// maxChatFramingBytes is the allowance for RunLore's own fixed scaffolding:
-	// the section headers, the "- " bullets, the "@x says:" line and the two
-	// fence pairs. It is an allowance rather than a computed sum because the
+	// the section headers, the "- " bullets, the "@x says:" line, the two fence
+	// pairs and the closing instruction package ask appends. It is an allowance rather than a computed sum because the
 	// literals change with every wording edit; TestChatContextStaysUnderThe
 	// Ceiling renders every term at its worst case at once and is what proves
 	// the whole ceiling, this allowance included.
@@ -276,8 +275,9 @@ type ChatReply struct {
 	KBNote string
 }
 
-// Answer makes one structured model call to answer an addressed thread
-// message — one logical call, which the provider client may retry; see Chat's
+// Answer asks the model to answer an addressed thread message — one logical
+// call, or two when the first gives no answer, each of which the provider client
+// may retry; see Chat's
 // own doc comment for what that costs. The order below is load-bearing:
 //
 //  1. A nil Model — model.chat is optional, so nil means the layer is off —
@@ -303,11 +303,12 @@ type ChatReply struct {
 //     transport, and Responder.write's per-root lock is downstream of this
 //     method). A denial returns immediately with ThreadChatDenied labelled by
 //     the ceiling that refused it.
-//  4. One Complete call — one logical model call, which the provider client
-//     may retry up to retryAttempts times on a transient failure. Every one of
-//     those attempts is a request a provider bills.
+//  4. One Complete call, which the provider client may retry up to
+//     retryAttempts times on a transient failure; every attempt is a request a
+//     provider bills. A reply with no answer is asked for once more, and that
+//     second call goes back through step 3 first.
 //  5. Budget.Record and ThreadChatTokens fire on every outcome, success or
-//     not — a failed or refused call still cost tokens, and a budget that
+//     not, once per call — a failed or refused call still cost tokens, and a budget that
 //     only counts successes is not a budget. Record also reconciles step 3's
 //     estimate away, so an ordinary question settles to what it really cost
 //     rather than staying charged the pessimistic figure that admitted it. A
@@ -318,9 +319,9 @@ type ChatReply struct {
 //     took several upstream attempts is charged for all of them
 //     (chargedUsage). A charge that leaves little headroom is logged
 //     (logLowBudget), so a ceiling is visible before it starts refusing.
-//  6. The response is decoded (decodeReply). Any failure — a model error, a
-//     refusal, a missing or malformed tool call, a truncated response, or a
-//     tool call that carried no reply — returns false so the caller falls back
+//  6. The answer is decoded (decodeReply). Any failure — a model error, a
+//     refusal, no or a malformed answer, a truncated response, or an answer
+//     that carried no reply — returns false so the caller falls back
 //     to deterministic capture. A human's message is never lost to a model
 //     outage, and never answered with silence.
 func (c *Chat) Answer(ctx context.Context, tc Context, author, text string) (ChatReply, bool) {
@@ -333,55 +334,63 @@ func (c *Chat) Answer(ctx context.Context, tc Context, author, text string) (Cha
 		return ChatReply{}, false
 	}
 
-	req := providers.CompletionRequest{
-		System: chatSystemPrompt,
-		Messages: []providers.Message{
-			{Role: "user", Content: c.renderContext(tc, author, text)},
-		},
-		Tools: []providers.ToolSpec{{
+	question := ask.Request{
+		Call:     "chat",
+		System:   chatSystemPrompt,
+		Messages: []providers.Message{{Role: "user", Content: c.renderContext(tc, author, text)}},
+		Tool: providers.ToolSpec{
 			Name:        submitThreadReplyTool,
 			Description: submitThreadReplyDesc,
 			Schema:      chatToolSchema,
-		}},
-		ToolChoice: submitThreadReplyTool,
+		},
+		Metrics: c.Metrics,
 	}
-
-	allowed, reason := c.Budget.Allow(c.callEstimate(req))
-	if !allowed {
-		c.recordDenied(ctx, reason)
+	// Both requests of a message pass the same gate: it reserves the estimate and
+	// takes one of the hourly calls.
+	allow := func(estimate int64) bool {
+		allowed, reason := c.Budget.Allow(estimate)
+		if !allowed {
+			c.recordDenied(ctx, reason)
+			return false
+		}
+		c.recordCall(ctx)
+		return true
+	}
+	if !allow(c.callEstimate(ask.First(question))) {
 		return ChatReply{}, false
 	}
-	c.recordCall(ctx)
-
-	resp, err := c.Model.Complete(ctx, req)
-	// Whatever the outcome — success, error, refusal, truncation, or a tool
-	// call that would not decode — charge what the call cost. A budget that
-	// only counts successes is not a budget. When the provider reported no
-	// usage, that charge is an estimate rather than nothing: see chargedUsage
-	// for why zero is the one value this must never bill, and why the charge
-	// counts upstream attempts rather than Complete calls.
-	usage := c.chargedUsage(req, resp, err, tc, author)
-	c.Budget.Record(usage)
-	c.recordTokens(ctx, usage)
-	c.logLowBudget(tc.Root, author)
-	if err != nil {
+	question.Again = func(estimate int) bool { return allow(int64(estimate) + int64(c.maxOutputTokens())) }
+	question.Each = func(x ask.Exchange) {
+		// Whatever the outcome — success, error, refusal, truncation, or a tool
+		// call that would not decode — charge what the call cost. A budget that
+		// only counts successes is not a budget. When the provider reported no
+		// usage, that charge is an estimate rather than nothing: see chargedUsage
+		// for why zero is the one value this must never bill, and why the charge
+		// counts upstream attempts rather than Complete calls.
+		usage := c.chargedUsage(x.Request, x.Response, x.Err, tc, author)
+		c.Budget.Record(usage)
+		c.recordTokens(ctx, usage)
+		c.logLowBudget(tc.Root, author)
+	}
+	answer, err := ask.Ask(ctx, c.Model, question)
+	if err != nil && !errors.Is(err, ask.ErrNoAnswer) {
 		c.log().Warn("thread: chat completion failed", "root", tc.Root, "author", author, "err", err)
 		return ChatReply{}, false
 	}
-	return c.decodeReply(resp, tc.Root, author)
+	return c.decodeReply(answer, tc.Root, author)
 }
 
-// decodeReply answers one question about a completed call: did this response
-// carry a usable reply? Every "no" — a refusal, a truncation, a tool call under
-// another name or none at all, arguments that would not parse, a tool call
-// carrying no reply — returns false with the reason logged, so Answer's caller
+// decodeReply answers one question about an answer: does it carry a usable reply?
+// Every "no" — a refusal, a truncation, no answer at all, arguments that would not
+// parse, an empty reply — returns false with the reason logged, so Answer's caller
 // falls back to deterministic capture rather than posting whatever came back.
 //
 // root and author are carried for the log lines alone: an operator reading them
 // needs to know which thread and whose message a discarded answer belonged to.
-func (c *Chat) decodeReply(resp providers.CompletionResponse, root, author string) (ChatReply, bool) {
+func (c *Chat) decodeReply(answer ask.Answer, root, author string) (ChatReply, bool) {
+	resp := answer.Response
 	// A refusal is checked explicitly rather than left to fall through the
-	// no-tool-call branch below. It usually would land there — but the log an
+	// no-answer branch below. It usually would land there — but the log an
 	// operator reads would blame provider tool-compliance for what is actually
 	// a content filter, the one failure class where re-prompting never helps.
 	// And a provider that filters a response which still carried a parseable
@@ -395,36 +404,30 @@ func (c *Chat) decodeReply(resp providers.CompletionResponse, root, author strin
 		return ChatReply{}, false
 	}
 
-	for _, call := range resp.ToolCalls {
-		if call.Name != submitThreadReplyTool {
-			continue
-		}
-		var args threadReplyArgs
-		if err := json.Unmarshal([]byte(call.Args), &args); err != nil {
-			c.log().Warn("thread: chat reply arguments malformed; discarding", "root", root, "author", author, "err", err)
-			return ChatReply{}, false
-		}
-		// An absent, empty or whitespace-only reply is a failed call, not a
-		// successful one with nothing in it. JSON Schema "required" demands the
-		// key be present; it does not forbid "" — and the branches above already
-		// concede a provider may ignore the schema entirely. Reporting success
-		// here would be the worst outcome in this function: the caller takes the
-		// model path, posts an empty message, and skips the deterministic
-		// fallback, so the human's message is dropped unacknowledged.
-		reply := strings.TrimSpace(args.Reply)
-		if reply == "" {
-			c.log().Warn("thread: chat reply was empty; discarding", "root", root, "author", author)
-			return ChatReply{}, false
-		}
-		// An empty kb_note stays legitimate — it is the model saying "file
-		// nothing", not an omission. Only the reply is mandatory.
-		return ChatReply{Reply: reply, KBNote: strings.TrimSpace(args.KBNote)}, true
+	if answer.Args == "" {
+		c.log().Warn("thread: chat completion did not call submit_thread_reply", "root", root, "author", author)
+		return ChatReply{}, false
 	}
-	// Prose, or a tool call under some other name: forced ToolChoice should
-	// prevent this, but a provider that ignores the directive must not
-	// produce an unstructured write.
-	c.log().Warn("thread: chat completion did not call submit_thread_reply", "root", root, "author", author)
-	return ChatReply{}, false
+	var args threadReplyArgs
+	if err := json.Unmarshal([]byte(answer.Args), &args); err != nil {
+		c.log().Warn("thread: chat reply arguments malformed; discarding", "root", root, "author", author, "err", err)
+		return ChatReply{}, false
+	}
+	// An absent, empty or whitespace-only reply is a failed call, not a
+	// successful one with nothing in it. JSON Schema "required" demands the
+	// key be present; it does not forbid "" — and a provider may ignore the
+	// schema entirely. Reporting success here would be the worst outcome in this
+	// function: the caller takes the model path, posts an empty message, and
+	// skips the deterministic fallback, so the human's message is dropped
+	// unacknowledged.
+	reply := strings.TrimSpace(args.Reply)
+	if reply == "" {
+		c.log().Warn("thread: chat reply was empty; discarding", "root", root, "author", author)
+		return ChatReply{}, false
+	}
+	// An empty kb_note stays legitimate — it is the model saying "file
+	// nothing", not an omission. Only the reply is mandatory.
+	return ChatReply{Reply: reply, KBNote: strings.TrimSpace(args.KBNote)}, true
 }
 
 // renderContext assembles the single user message the chat call carries: the
@@ -437,9 +440,8 @@ func (c *Chat) decodeReply(resp providers.CompletionResponse, root, author strin
 // Two properties, both of them the point:
 //
 //   - The catalog lookup happens HERE, in Go, and its hits are pasted in. The
-//     model is never given a search tool, so one addressed message is always
-//     exactly one completion — the model is never handed a reason to come back
-//     for another. (The client below may retry that completion on a transient
+//     model is never given a search tool, so it is never handed a reason to come
+//     back for more. (The client below may retry a completion on a transient
 //     failure; Chat's doc comment says what that costs.)
 //   - Untrusted text — the human's message, the name attached to it, and the
 //     catalog excerpts, which loop.go's SECURITY instruction names as untrusted

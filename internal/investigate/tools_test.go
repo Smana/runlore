@@ -165,10 +165,10 @@ func TestClamp01(t *testing.T) {
 		in   float64
 		want float64
 	}{
-		{"above one", 1.7, 1},
+		{"above one", 1.7, 0},
 		{"below zero", -0.2, 0},
 		{"nan", math.NaN(), 0},
-		{"pos inf", math.Inf(1), 1},
+		{"pos inf", math.Inf(1), 0},
 		{"neg inf", math.Inf(-1), 0},
 		{"in range", 0.42, 0.42},
 		{"exactly one", 1, 1},
@@ -192,7 +192,7 @@ func TestParseFindingsClampsConfidence(t *testing.T) {
 		val  string // JSON number for confidence (both overall and per-cause)
 		want float64
 	}{
-		{"above one", "1.7", 1},
+		{"above one", "1.7", 0},
 		{"below zero", "-0.2", 0},
 		{"in range", "0.42", 0.42},
 		{"exactly one", "1", 1},

@@ -79,9 +79,6 @@ func TestLLMCompare(t *testing.T) {
 			if c.err != nil && !errors.Is(err, c.err) {
 				t.Fatalf("model error not wrapped: %v", err)
 			}
-			if m.got.ToolChoice != "" {
-				t.Fatal("the comparison must never force a tool call")
-			}
 			if len(m.got.Tools) != 1 || m.got.Tools[0].Name != toolName {
 				t.Fatalf("tools = %+v", m.got.Tools)
 			}
@@ -224,11 +221,12 @@ func TestLLMCompareMetersTokens(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m, reader := meter(t)
 			_, _ = LLM{Model: model, Metrics: m}.Compare(context.Background(), Finding{}, twoCands)
-			if in := tokens(t, reader, "runlore_model_input_tokens_total"); in != 120 {
-				t.Errorf("input tokens = %d, want 120", in)
+			billed := int64(model.calls) // an unusable reply is asked for once more
+			if in := tokens(t, reader, "runlore_model_input_tokens_total"); in != 120*billed {
+				t.Errorf("input tokens = %d, want %d", in, 120*billed)
 			}
-			if cached := tokens(t, reader, "runlore_model_cached_input_tokens_total"); cached != 40 {
-				t.Errorf("cached input tokens = %d, want 40", cached)
+			if cached := tokens(t, reader, "runlore_model_cached_input_tokens_total"); cached != 40*billed {
+				t.Errorf("cached input tokens = %d, want %d", cached, 40*billed)
 			}
 		})
 	}
