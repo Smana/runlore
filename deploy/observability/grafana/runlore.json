@@ -1774,7 +1774,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Investigations started, requeued by the rate limiter, and dropped (max requeues / budget kill).",
+      "description": "Investigations started, held back by the hourly cap, and given up or stopped by a spend ceiling.",
       "fieldConfig": {
         "defaults": {
           "color": {

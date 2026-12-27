@@ -24,6 +24,11 @@ func New(maxEvents int, window time.Duration) *Window {
 	return &Window{max: maxEvents, window: window, now: time.Now}
 }
 
+// NewWithClock is New with an injected clock, for callers whose tests control time.
+func NewWithClock(maxEvents int, window time.Duration, now func() time.Time) *Window {
+	return &Window{max: maxEvents, window: window, now: now}
+}
+
 func (w *Window) slideLocked() {
 	cutoff := w.now().Add(-w.window)
 	kept := w.recent[:0]
@@ -48,6 +53,20 @@ func (w *Window) Allow() bool {
 	}
 	w.recent = append(w.recent, w.now())
 	return true
+}
+
+// NextFree returns how long until the window has room; zero when it has some now.
+func (w *Window) NextFree() time.Duration {
+	if w.max <= 0 {
+		return 0
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.slideLocked()
+	if len(w.recent) < w.max {
+		return 0
+	}
+	return w.recent[0].Add(w.window).Sub(w.now())
 }
 
 // Refund hands one recorded event back to the budget, for a caller that took a

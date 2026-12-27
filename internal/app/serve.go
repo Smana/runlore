@@ -283,15 +283,23 @@ func RunServe(version string, args []string) error {
 	}
 	queue := investigate.NewQueue(inv, log)
 	var rlStarts *ratelimit.Window
-	if rl := cfg.Investigation.RateLimit; rl.MaxPerWindow != nil && *rl.MaxPerWindow > 0 {
+	rl := cfg.Investigation.RateLimit
+	var maxWait time.Duration
+	if rl.MaxWait != nil { // ApplyDefaults always sets it
+		maxWait = rl.MaxWait.Std()
+	}
+	if rl.MaxPerWindow != nil && *rl.MaxPerWindow > 0 {
 		w := rl.Window.Std()
 		rlStarts = ratelimit.New(*rl.MaxPerWindow, w)
 		log.Info("investigation rate limit configured",
-			"max_per_window", *rl.MaxPerWindow, "window", w, "max_requeues", rl.MaxRequeues)
+			"max_per_window", *rl.MaxPerWindow, "window", w, "max_wait", maxWait)
+	}
+	if rl.MaxRequeues > 0 {
+		log.Warn("investigation.rate_limit.max_requeues has no effect since 0.22; use max_wait")
 	}
 	// Always wire metrics into the Queue so InvestigationsStarted emits even when
 	// rate-limiting is unconfigured (max_per_window == 0).
-	queue.ConfigureRateLimit(rlStarts, cfg.Investigation.RateLimit.MaxRequeues, metrics)
+	queue.ConfigureRateLimit(rlStarts, maxWait, metrics)
 
 	// Coalescer: fold correlated incidents into one investigation per group key.
 	// out is the flush sink — converts a batch into a single Request and enqueues it.

@@ -93,7 +93,11 @@ type RateLimit struct {
 	// pre-default unlimited behavior for configs that opted into it.
 	MaxPerWindow *int     `yaml:"max_per_window"`
 	Window       Duration `yaml:"window"`
-	MaxRequeues  int      `yaml:"max_requeues"` // drop a key after this many backoff requeues
+	// MaxWait bounds how long a request waits for a slot. nil (unset) defaults to
+	// 1h (see ApplyDefaults); an explicit 0 gives up at once.
+	MaxWait *Duration `yaml:"max_wait"`
+	// MaxRequeues has no effect. It is still accepted so that old configs load.
+	MaxRequeues int `yaml:"max_requeues"`
 }
 
 // DecisionModel configures a System One decision model — a backend that answers one

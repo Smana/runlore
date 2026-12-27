@@ -9,8 +9,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"k8s.io/client-go/util/workqueue"
 )
 
 // singleFPRequest mirrors what the Alertmanager decoder (and a coalesced batch of
@@ -21,24 +19,20 @@ func singleFPRequest(title, fp string) Request {
 
 // TestQueueCancelPendingByFingerprint pins the core semantics: a QUEUED (not yet
 // started) single-fingerprint request is cancelled on its resolve — the payload is
-// gone, the stale workqueue item no-ops in process, and a later firing of the same
+// gone, nothing runs, and a later firing of the same
 // alert (same key) still investigates normally.
 func TestQueueCancelPendingByFingerprint(t *testing.T) {
 	inv := &countingInv{}
 	q := NewQueue(inv, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	wq := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[key]())
-	t.Cleanup(func() { wq.ShutDown() })
 
 	r := singleFPRequest("A", "f1")
 	q.Enqueue(r)
-	wq.Add(keyOf(r)) // the workqueue item exists before the resolve arrives
 
 	if !q.CancelByFingerprint("f1") {
 		t.Fatal("want pending single-fingerprint request cancelled")
 	}
-	// The stale workqueue item must no-op: process tolerates the missing payload.
-	k, _ := wq.Get()
-	q.process(context.Background(), wq, k)
+	// Nothing is left to run.
+	settle(t, q)
 	if inv.n != 0 {
 		t.Fatalf("cancelled investigation must never run; got %d Investigate call(s)", inv.n)
 	}
@@ -48,7 +42,7 @@ func TestQueueCancelPendingByFingerprint(t *testing.T) {
 	}
 	// A later firing of the same alert (same key) still investigates.
 	q.Enqueue(r)
-	drainWith(t, q, wq)
+	settle(t, q)
 	if inv.n != 1 {
 		t.Fatalf("re-fired alert after a cancel must investigate; got %d", inv.n)
 	}
@@ -78,15 +72,11 @@ func (b *blockingInv) Investigate(context.Context, Request) error {
 func TestQueueCancelInFlightRefused(t *testing.T) {
 	inv := &blockingInv{started: make(chan struct{}, 1), release: make(chan struct{})}
 	q := NewQueue(inv, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	wq := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[key]())
-	t.Cleanup(func() { wq.ShutDown() })
 
 	q.Enqueue(singleFPRequest("A", "f1"))
-	wq.Add(keyOf(singleFPRequest("A", "f1")))
 	done := make(chan struct{})
 	go func() {
-		k, _ := wq.Get()
-		q.process(context.Background(), wq, k)
+		q.step(context.Background())
 		close(done)
 	}()
 
@@ -119,8 +109,6 @@ func TestQueueCancelInFlightRefused(t *testing.T) {
 func TestQueueCancelMultiFingerprintBatchRefused(t *testing.T) {
 	inv := &countingInv{}
 	q := NewQueue(inv, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	wq := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[key]())
-	t.Cleanup(func() { wq.ShutDown() })
 
 	q.Enqueue(Request{Source: SourceAlert, Title: "batch", Fingerprint: "f1", Fingerprints: []string{"f1", "f2"}})
 	if q.CancelByFingerprint("f1") {
@@ -129,7 +117,7 @@ func TestQueueCancelMultiFingerprintBatchRefused(t *testing.T) {
 	if q.CancelByFingerprint("f2") {
 		t.Fatal("multi-fingerprint batch must not be cancelled via a constituent fingerprint")
 	}
-	drainWith(t, q, wq)
+	settle(t, q)
 	if inv.n != 1 {
 		t.Fatalf("batch must investigate despite one member resolving; got %d", inv.n)
 	}
@@ -141,12 +129,10 @@ func TestQueueCancelMultiFingerprintBatchRefused(t *testing.T) {
 func TestQueueCancelIndexCleanedAfterCompletion(t *testing.T) {
 	inv := &countingInv{}
 	q := NewQueue(inv, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	wq := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[key]())
-	t.Cleanup(func() { wq.ShutDown() })
 
 	r := singleFPRequest("A", "f1")
 	q.Enqueue(r)
-	drainWith(t, q, wq)
+	settle(t, q)
 	if inv.n != 1 {
 		t.Fatalf("first firing must investigate; got %d", inv.n)
 	}
@@ -155,7 +141,7 @@ func TestQueueCancelIndexCleanedAfterCompletion(t *testing.T) {
 	}
 	// The same alert fires again later: same key, must investigate again.
 	q.Enqueue(r)
-	drainWith(t, q, wq)
+	settle(t, q)
 	if inv.n != 2 {
 		t.Fatalf("same-key alert after completion must investigate again; got %d", inv.n)
 	}
@@ -167,8 +153,6 @@ func TestQueueCancelIndexCleanedAfterCompletion(t *testing.T) {
 func TestQueueCancelEmptyOrUnknownFingerprint(t *testing.T) {
 	inv := &countingInv{}
 	q := NewQueue(inv, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	wq := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[key]())
-	t.Cleanup(func() { wq.ShutDown() })
 
 	q.Enqueue(Request{Source: SourceAlert, Title: "no-fp"})
 	if q.CancelByFingerprint("") {
@@ -177,7 +161,7 @@ func TestQueueCancelEmptyOrUnknownFingerprint(t *testing.T) {
 	if q.CancelByFingerprint("unknown") {
 		t.Fatal("unknown fingerprint must never cancel")
 	}
-	drainWith(t, q, wq)
+	settle(t, q)
 	if inv.n != 1 {
 		t.Fatalf("fingerprint-less request must investigate; got %d", inv.n)
 	}
@@ -190,8 +174,6 @@ func TestQueueCancelEmptyOrUnknownFingerprint(t *testing.T) {
 func TestQueueCancelCoalescedPayloadReindexed(t *testing.T) {
 	inv := &countingInv{}
 	q := NewQueue(inv, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	wq := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[key]())
-	t.Cleanup(func() { wq.ShutDown() })
 
 	// Same key (same Source/Title, no workload), different fingerprints.
 	q.Enqueue(singleFPRequest("A", "f-old"))
@@ -202,9 +184,7 @@ func TestQueueCancelCoalescedPayloadReindexed(t *testing.T) {
 	if !q.CancelByFingerprint("f-new") {
 		t.Fatal("latest payload's fingerprint must cancel the pending request")
 	}
-	wq.Add(keyOf(singleFPRequest("A", "f-new")))
-	k, _ := wq.Get()
-	q.process(context.Background(), wq, k)
+	settle(t, q)
 	if inv.n != 0 {
 		t.Fatalf("cancelled coalesced request must never run; got %d", inv.n)
 	}

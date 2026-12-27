@@ -585,6 +585,9 @@ func (c *Config) Validate() error {
 	if mpw := c.Investigation.RateLimit.MaxPerWindow; mpw != nil && *mpw < 0 {
 		return fmt.Errorf("investigation.rate_limit.max_per_window must be >= 0 (0 = unlimited), got %d", *mpw)
 	}
+	if mw := c.Investigation.RateLimit.MaxWait; mw != nil && *mw < 0 {
+		return fmt.Errorf("investigation.rate_limit.max_wait must be >= 0 (0 = give up at once), got %v", mw.Std())
+	}
 	// Reject a negative per-tool timeout: time.ParseDuration accepts negative values
 	// which silently disable the feature (fails the > 0 guard in runTool) rather than
 	// setting the intended timeout. 0 means "use the default (60s)".

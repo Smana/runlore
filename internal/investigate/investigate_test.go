@@ -62,7 +62,6 @@ type failingInvestigator struct {
 	mu        sync.Mutex
 	failsLeft int
 	calls     int
-	done      chan struct{}
 }
 
 func (f *failingInvestigator) Investigate(context.Context, Request) error {
@@ -73,9 +72,6 @@ func (f *failingInvestigator) Investigate(context.Context, Request) error {
 		f.failsLeft--
 	}
 	f.mu.Unlock()
-	if !fail && f.done != nil {
-		f.done <- struct{}{}
-	}
 	if fail {
 		return errTransient
 	}
@@ -85,23 +81,20 @@ func (f *failingInvestigator) Investigate(context.Context, Request) error {
 var errTransient = fmt.Errorf("transient")
 
 func TestQueueRetriesOnError(t *testing.T) {
-	inv := &failingInvestigator{failsLeft: 2, done: make(chan struct{}, 1)}
-	q := NewQueue(inv, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go q.Run(ctx)
+	inv := &failingInvestigator{failsLeft: 2}
+	q, clk, gaveUp := steppedQueue(inv)
 
 	q.Enqueue(Request{Source: SourceAlert, Title: "flaky"})
-	select {
-	case <-inv.done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out: retried request never succeeded")
+	for range 3 {
+		settle(t, q)
+		clk.advance(5 * time.Minute)
 	}
 	inv.mu.Lock()
 	defer inv.mu.Unlock()
-	if inv.calls < 3 {
-		t.Fatalf("want >=3 calls (2 failures + success), got %d", inv.calls)
+	if inv.calls != 3 || len(*gaveUp) != 0 {
+		t.Fatalf("want 3 calls (2 failures + success), got %d; gaveUp=%v", inv.calls, *gaveUp)
 	}
+	assertEmpty(t, q)
 }
 
 // permanentFailingInvestigator always fails with a permanent error and records calls.
