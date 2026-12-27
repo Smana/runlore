@@ -488,8 +488,9 @@ A ledger that cannot be read does not stop RunLore. It is renamed to
 - `require_approval` + `approval_token_env`, `audit_log_path`, and `auto.*` (`dry_run`,
   `min_confidence`, `max_per_window`, `window`).
 - **Fail-closed validation:** `approve`/`auto` both require `approval_token_env` **and**
-  `audit_log_path` (both executing rungs mutate the cluster, so both must be audited — the hash chain
-  is verified fail-closed on open); `auto` *additionally* requires `server.webhook_token_env`,
+  `audit_log_path` (both executing rungs mutate the cluster, so both must be audited — a log that
+  looks edited or cannot be written refuses every action, see
+  [Tamper-evident audit log]({{< relref "security-model.md#tamper-evident-audit-log" >}})); `auto` *additionally* requires `server.webhook_token_env`,
   `auto.min_confidence > 0`, `auto.max_per_window > 0`, and a non-empty `allow.namespaces`. See
   [Security model]({{< relref "security-model.md" >}}).
 

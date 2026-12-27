@@ -136,7 +136,7 @@ func (a *Auto) runOne(ctx context.Context, inv providers.Investigation, act prov
 			a.record(act, audit.DecisionSkipped, "rate-limited")
 			return annotate("[auto: skipped — rate-limited]")
 		}
-		// executed/failed are audited at the executor seam (NewAuditedExecutor).
+		// attempting/executed/failed are audited at the executor seam (NewAuditedExecutor).
 		if err := a.exec.Execute(ContextWithActor(ctx, "auto"), act); err != nil {
 			// Redacted because this string is DELIVERED and the egress chokepoint has
 			// already run: Auto.Run is called from app.onInvestigationComplete, which
@@ -157,15 +157,17 @@ func (a *Auto) runOne(ctx context.Context, inv providers.Investigation, act prov
 	}
 }
 
-// record appends an audit entry for an auto action attempt.
+// record appends an audit entry for an action that a gate withheld.
 func (a *Auto) record(act providers.Action, d audit.Decision, reason string) {
-	recordAttempt(a.audit, "auto", act, d, reason)
+	if err := recordAttempt(a.audit, "auto", act, d, reason); err != nil {
+		a.log.Error("audit record not written", "op", act.Op, "target", target(act), "decision", d, "err", err)
+	}
 }
 
 // recordAttempt writes an action-attempt audit record. Shared by both rungs
 // (auto + approvals) so the record shape stays in one place.
-func recordAttempt(aud audit.Auditor, actor string, act providers.Action, d audit.Decision, reason string) {
-	_ = aud.Log(audit.Record{Actor: actor, Op: act.Op, Target: target(act), Decision: d, Reason: reason})
+func recordAttempt(aud audit.Auditor, actor string, act providers.Action, d audit.Decision, reason string) error {
+	return aud.Log(audit.Record{Actor: actor, Op: act.Op, Target: target(act), Decision: d, Reason: reason})
 }
 
 // reserve consumes one slot from the rate-limit window if available.

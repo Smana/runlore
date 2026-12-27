@@ -27,10 +27,10 @@ func TestAuditedExecutionRecordsApplicationTarget(t *testing.T) {
 	if err := exec.Execute(ctx, action("suspend")); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	if len(rec.records) != 1 {
-		t.Fatalf("audit records = %d, want 1", len(rec.records))
+	if len(rec.records) != 2 || rec.records[0].Decision != audit.DecisionAttempting {
+		t.Fatalf("audit records = %+v, want the attempt then its result", rec.records)
 	}
-	r := rec.records[0]
+	r := rec.records[1]
 	if r.Actor != "approve:slack:U_TEST" || r.Op != "suspend" ||
 		r.Target != "Application/argocd/web" || r.Decision != audit.DecisionExecuted {
 		t.Fatalf("record = %+v, want executed suspend on Application/argocd/web by the approver", r)

@@ -126,11 +126,10 @@ func RunServe(version string, args []string) error {
 		return fmt.Errorf("actions enabled (mode=%s) but %s is empty: refusing to start with unauthenticated control endpoints (fail closed)",
 			cfg.Actions.Mode, cfg.Actions.ApprovalTokenEnv)
 	}
-	aud, auditClose, aerr := BuildAuditor(cfg, log)
-	if aerr != nil {
-		return aerr
-	}
-	defer auditClose()
+	// The leader opens the action log (startWork), and a log that cannot be used refuses
+	// actions instead of failing the start.
+	actions := newActionLog(cfg, log)
+	aud := actions.auditor()
 	// Audit every cluster/git mutation at the single Execute seam (both rungs go through it).
 	var revertNotifier *notify.Multi
 	onRevertOpened := func(ctx context.Context, act providers.Action, prURL string, reused bool) {
@@ -147,14 +146,6 @@ func RunServe(version string, args []string) error {
 		}
 		_ = revertNotifier.DeliverLine(ctx, fmt.Sprintf("🔀 %s for %s: %s", verb, repo, prURL))
 	}
-	revertExec := BuildRevertExecutor(cfg, aud, onRevertOpened, log)
-	executor = CombineExecutors(executor, revertExec)
-	execForActions := executor
-	if executor != nil {
-		execForActions = action.NewAuditedExecutor(executor, aud)
-	}
-	approvals := BuildApprovals(cfg, execForActions, aud, log)
-	auto := BuildAuto(cfg, execForActions, aud, log)
 	slackSigningSecret := os.Getenv(cfg.Notify.Slack.SigningSecretEnv)
 	webhookToken := os.Getenv(cfg.Server.WebhookTokenEnv)
 	if err := RequireWebhookAuth(cfg, webhookToken); err != nil {
@@ -203,6 +194,16 @@ func RunServe(version string, args []string) error {
 	}
 	metrics := telemetry.NewMetrics() // bound to global provider (no-op when disabled)
 
+	revertExec := BuildRevertExecutor(cfg, aud, onRevertOpened, log)
+	executor = CombineExecutors(executor, revertExec)
+	execForActions := executor
+	if executor != nil {
+		execForActions = action.NewAuditedExecutor(executor, aud,
+			action.WithExecutorLogger(log), action.WithExecutorMetrics(metrics))
+	}
+	approvals := BuildApprovals(cfg, execForActions, aud, log)
+	auto := BuildAuto(cfg, execForActions, aud, log)
+
 	ledger, setAside := openLedger(cfg.Outcome, log)
 	// The silence cap lives on the ledger so there is ONE place the invariant
 	// holds: a Matrix `silence:` command is free text and must not be able to
@@ -250,6 +251,7 @@ func RunServe(version string, args []string) error {
 	revertNotifier = notifier
 	addFactoryNotifier(notifier, cfg, factoryLedger, factoryClient, factoryCuration, log)
 	announceSetAside(ctx, notifier, setAside)
+	actions.notifier = notifier
 	// The soak check: leader-only (started in startWork), and told of each merge by the receiver.
 	factoryVerifier := BuildFactoryVerifier(cfg, deps, factoryLedger, factoryClient, notifier, metrics, log)
 	// One responder, two transports: built ONCE and shared by both Slack's and
@@ -433,8 +435,10 @@ func RunServe(version string, args []string) error {
 				log.Warn("factory ledger reload on leadership failed; serving prior state", "err", rerr)
 			}
 		}
+		// Before anything that records: verified again on every term.
+		upkeep := actions.lead(workCtx)
 		// Draft, link, observe and record the held entries; the ledgers above are reloaded first.
-		if factoryCuration != nil {
+		if factoryCuration != nil && upkeep {
 			go factoryCuration.Run(workCtx, time.Minute)
 		}
 		// Resume the soak checks the previous leader left in the file (the deadline is in the
@@ -480,7 +484,7 @@ func RunServe(version string, args []string) error {
 		// In-server grooming sweeps (leader-only, like the pollers above, so one
 		// replica grooms): the same passes as `lore curate`, on a timer, over the
 		// live ledger. Cancelled with workCtx on leadership loss.
-		if sw := BuildSweeper(cfg, ledger, cat, aud, log); sw != nil {
+		if sw := BuildSweeper(cfg, ledger, cat, aud, log); sw != nil && upkeep {
 			mode := config.SweepApply
 			if cfg.Curate.Sweeps.DryRun() {
 				mode = config.SweepDryRun
@@ -510,6 +514,11 @@ func RunServe(version string, args []string) error {
 	if cfg.Telemetry.MetricsEnabled {
 		if err := telemetry.RegisterRuntimeGauges(version, leader.Load); err != nil {
 			log.Warn("runtime gauges registration failed", "err", err)
+		}
+		if actions.log != nil {
+			if err := telemetry.RegisterAuditHealthGauge(actions.log.Health); err != nil {
+				log.Warn("audit health gauge registration failed", "err", err)
+			}
 		}
 	}
 

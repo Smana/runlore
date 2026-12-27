@@ -251,38 +251,48 @@ MCP tools.
 
 ## Tamper-evident audit log
 
-Every action attempt — inputs, gate result, op, target, actor, outcome — is appended to a
-**hash-chained** JSON log (`internal/audit`): each record carries the previous record's hash, the file
-is `0600` and **fsync'd after every write**, and a `Verify` pass detects the first broken link. Outcomes
-recorded: `executed` / `dry-run` / `skipped` / `denied` / `failed`.
+Every action attempt — gate result, op, target, actor, outcome — is appended to a **hash-chained**
+JSON log (`internal/audit`): each record carries the previous record's hash, and the file is `0600`
+and **fsync'd after every write**. Outcomes recorded: `attempting` / `executed` / `failed` /
+`interrupted` / `dry-run` / `skipped` / `denied`, plus `note` when RunLore changes the log itself.
 
-The chain is **load-bearing**, not just an artifact tests check:
+**No action without its record.** An `attempting` record is written before an action runs. If it
+cannot be written (full disk, read-only volume), the action is refused. The result is recorded after.
+An attempt left without a result, by a crash for example, gets an `interrupted` record the next time
+the log is opened, and a warning in the RunLore log: check the target.
 
-- **Verified on startup, fail-closed under `approve`/`auto`.** Both executing modes are **required** to
-  set `actions.audit_log_path` (enforced by config validation), so the guarantee always has a chain to
-  verify — neither can silently downgrade to an unaudited run. When the agent opens the log it re-walks
-  the existing chain in a single read pass and reuses that same handle for appends (no verify→append
-  re-read window). If a link is broken and `actions.mode` is `approve` or `auto`, **startup fails** —
-  RunLore refuses to execute and audit cluster mutations against a history it can no longer vouch for.
-  Under `off`/`suggest` (nothing executes) it logs a loud **warning** and keeps appending, so a
-  read-only deployment isn't blocked by a damaged file. An empty or absent log is a valid (zero-record)
-  chain.
-- **Verifiable on demand.** `lore audit verify --path <audit.jsonl>` (or `--config <runlore.yaml>` to
-  read `actions.audit_log_path`) re-walks the chain out-of-band: it prints `OK: chain intact (<N>
-  records)` and exits `0`, or prints the first broken link and exits non-zero. Run it from CI, a cron, or
-  an incident review.
+**What damage does.** Both executing modes are **required** to set `actions.audit_log_path`.
 
-Verification catches **insertion**, **edit** (any byte of a recorded field), and **mid-chain deletion**
-— each breaks a `prev_hash`/`hash` link.
+| State of the log | `approve` / `auto` | `off` / `suggest` |
+|---|---|---|
+| Intact, empty or absent | works | works |
+| Last line unfinished (a crash during a write) | the line is moved to `<log>.torn-<time>`, a record says so, then works | the same |
+| A write fails | the partial line is cut off and the action refused. If it cannot be cut off, no further action runs | a warning |
+| Looks edited, or cannot be opened | investigates, **refuses every action**, posts one line in Slack at start, and knowledge base upkeep in `serve` is off | a warning; `serve` keeps appending |
+| Moved, removed or cut while open | refuses every action until the next start | records fail with a warning until the next start |
 
-**Honest residual limit — tail-truncation.** Dropping the *most-recent* records leaves a shorter but
-internally consistent prefix, which still verifies. Chain verification alone therefore cannot detect
-that the tail was lopped off. Fully closing this needs an **external anchor** (e.g. periodically
-publishing the head hash + record count to an append-only store the writer can't rewrite), which is out
-of scope: a sidecar high-water mark doesn't help — a privileged writer that can truncate the log can
-truncate the sidecar too, and making it crash-consistent is fiddly. Until an external anchor exists,
-mitigate operationally: keep the log on **durable storage with restricted write access** (ideally a
-medium where the agent's own identity cannot rewrite history), and back it up.
+`runlore_audit_healthy` on the leader is `0` while the log cannot be used.
+
+**Repairing.** `lore audit archive --path <audit.jsonl>` keeps the damaged log as
+`<log>.archived-<time>` and starts a new one, whose first record names the old file and its SHA-256.
+RunLore accepts actions again after its next start.
+
+**Verifiable on demand.** `lore audit verify --path <audit.jsonl>` (or `--config <runlore.yaml>`)
+re-walks the chain, also while RunLore runs: it prints `OK: chain intact (<N> records)`, then each
+attempt without a result, or prints the first broken link and exits non-zero.
+
+**Replicas.** Only the leader opens the log for writing, and verifies it again each time it becomes
+leader. Writers lock the file, so the two that overlap during a failover keep one chain. The volume
+must support file locks.
+
+**What the chain cannot detect.** Verification catches **insertion**, **edit** of a recorded field and
+**mid-chain deletion**. It does not stop someone who can write the file:
+
+- they can edit a record and recompute every hash after it;
+- they can drop the most recent records, or replace the whole file, and what remains still verifies.
+
+The remedy is a copy of the log, or of its last hash and record count, kept outside the volume where
+RunLore's identity cannot rewrite it. RunLore does not make that copy.
 
 ## The feedback channels (👍/👎) — exposure & trust model
 

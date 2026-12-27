@@ -142,3 +142,40 @@ func TestRunAuditVerifyConfigNoAuditPathErrors(t *testing.T) {
 		t.Fatal("a --config with no actions.audit_log_path must error")
 	}
 }
+
+func TestRunAuditArchive(t *testing.T) {
+	path := writeAuditChain(t, t.TempDir())
+	if err := runAudit([]string{"archive", "--path", path}); err != nil {
+		t.Fatal(err)
+	}
+	aside, err := filepath.Glob(path + ".archived-*")
+	if err != nil || len(aside) != 1 {
+		t.Fatalf("archived files = %v, %v", aside, err)
+	}
+	var buf bytes.Buffer
+	if err := auditVerify(&buf, path); err != nil || !strings.Contains(buf.String(), "1 records") {
+		t.Fatalf("new log: %q, %v", buf.String(), err)
+	}
+	if err := runAudit([]string{"archive"}); err == nil {
+		t.Fatal("archive without a path must fail")
+	}
+}
+
+func TestAuditVerifyNamesUnansweredAttempts(t *testing.T) {
+	path := writeAuditChain(t, t.TempDir())
+	l, err := audit.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Log(audit.Record{Actor: "auto", Op: "suspend", Target: "Kustomization/apps/api", Decision: audit.DecisionAttempting}); err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+	var buf bytes.Buffer
+	if err := auditVerify(&buf, path); err != nil {
+		t.Fatalf("an unanswered attempt is not a broken chain: %v", err)
+	}
+	if !strings.Contains(buf.String(), "no recorded result: suspend Kustomization/apps/api") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
