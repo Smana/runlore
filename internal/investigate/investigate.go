@@ -68,6 +68,10 @@ type Request struct {
 	// Untrusted alert-derived text: flows through the seed's egress redaction. Bounded
 	// at the flush site so one pathological storm can't blow up the seed.
 	CoalescedWorkloads []string
+	// BatchSummary and BatchKeys describe every alert of a coalesced batch, the
+	// representative included, so that giving the request up reports them all.
+	BatchSummary string
+	BatchKeys    []string
 }
 
 // IsCritical reports whether this is a paging-grade critical incident.

@@ -5,6 +5,61 @@ weight: 30
 
 How to upgrade RunLore in place, what survives a restart, and how to remove it cleanly.
 
+## Changes in 0.22.0
+
+**RunLore now tries not to lose an incident, and says so when it gives up on one.** Check one thing
+before you upgrade: an unknown key under `sources.alertmanager` now stops the start. Only `url`,
+`receiver` and `enabled` are accepted, and `url` must be an `http(s)` URL with a host.
+
+| | Up to 0.21.0 | From 0.22.0 |
+|---|---|---|
+| RunLore gives up on an alert | a log line and a metric | also one short "Not investigated" message on Slack and Matrix |
+| An investigation fails | retried with no limit | 4 tries: at once, then after 1, 5 and 15 more minutes. A permanent error is not retried |
+| The hourly limit is reached | dropped almost at once | waits for a slot, critical first, for up to `investigation.rate_limit.max_wait` |
+| A waiting alert resolves | the rest of its group could be lost | the rest of its group is looked at again, and the alert is new if it returns |
+| Delivery fails in a way that can pass | one attempt | tried again for `notify.retry_for` |
+| RunLore restarts | waiting alerts wait for Alertmanager to repeat them | it can ask Alertmanager what is firing |
+| The outcome ledger cannot be read | `serve` does not start | the file is renamed, RunLore starts with an empty one and says so |
+| A trigger is not seen for a long time | kept | forgotten after `outcome.forget_after` |
+
+**New settings.** All are optional.
+
+| Key | Default | `0` means |
+|---|---|---|
+| `investigation.rate_limit.max_wait` | `1h` | give up at once when no slot is free |
+| `notify.retry_for` | `1h` | one attempt |
+| `outcome.forget_after` | `4320h` (six months) | keep everything |
+| `sources.alertmanager.url` | empty: `factory.verify.alertmanager_url` | |
+| `sources.alertmanager.receiver` | empty: every receiver | |
+
+**What changes for you**
+
+- **The message.** Alerts given up within the same minute share one message: five by name, then "and
+  N more". An alert is reported at most once per hour. The generic webhook and templated notifiers do
+  not get it.
+- **`rate_limit.max_requeues`** is still accepted. It has no effect and logs a warning.
+- **`runlore_investigations_throttled_total`** now counts each waiting request once. Review any
+  threshold set on it.
+- **Old triggers.** At the first start, triggers not seen for six months lose their count, votes,
+  silence and open incidents. What was counted for a catalog entry stays. Set
+  `outcome.forget_after: 0` before the upgrade to keep everything.
+- **A ledger that cannot be read** becomes `<ledger_path>.unreadable-<UTC time>`. The three newest
+  such files are kept. See
+  [Troubleshooting]({{< relref "troubleshooting.md#runlore-says-it-could-not-read-its-memory" >}}).
+- **Pick up at start.** It needs `sources.alertmanager.url` (or `factory.verify.alertmanager_url`).
+  With the Helm chart it also needs a `networkPolicy.extraEgress` rule for Alertmanager's port, since
+  the policy opens 443 and 6443 only. See
+  [Alertmanager]({{< relref "/docs/integrations/triggers/alertmanager.md#pick-up-after-a-restart" >}}).
+- **Shutdown** can take a few seconds longer, up to 33 s. The chart's
+  `terminationGracePeriodSeconds: 40` covers it.
+- **Waiting alerts and undelivered messages** live in memory. A restart loses them, unless
+  Alertmanager still reports the alert as firing and the pick-up is set.
+
+**Going back to 0.21**
+
+- Remove the new keys first: 0.21 refuses to start on a key it does not know.
+- 0.21 cannot read a ledger with a line over 1 MiB. Set such a file aside by hand.
+
 ## Breaking changes in 0.21.0
 
 **RunLore now compares causes, not wording, before it proposes a knowledge base entry.** This applies
@@ -151,10 +206,14 @@ leader dies unexpectedly, the hot standby takes over within the lease window (15
 after validating it in your environment.
 
 `terminationGracePeriodSeconds: 40` gives the draining leader time to finish (the internal drain is
-~25s): on shutdown it logs `msg="shutdown: stopping intake; draining in-flight investigation"`,
-stops accepting new work, and lets the in-flight investigation complete.
+up to 33s): on shutdown it logs `msg="shutdown: stopping intake; draining in-flight investigation"`,
+stops accepting new work, and lets the in-flight investigation complete (25s). It then sends a waiting
+"Not investigated" message (3s) and gives waiting deliveries one last attempt (5s).
 
 ## What persists across upgrades, restarts, and failover
+
+Alerts that wait to be investigated and messages that wait to be delivered live in memory only. After
+a restart, RunLore can [ask Alertmanager what is firing]({{< relref "/docs/integrations/triggers/alertmanager.md#pick-up-after-a-restart" >}}).
 
 > [!IMPORTANT]
 > **State is ephemeral by default**

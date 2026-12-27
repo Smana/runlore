@@ -1,7 +1,7 @@
 # Design: never lose an incident
 
 - **Date:** 2026-12-27
-- **Status:** Approved (grilled 2026-12-27), not implemented
+- **Status:** Approved (grilled 2026-12-27), implemented. The platform settings follow the release
 - **Owner:** Smaine Kahlouch
 - **Follows:** [KB identity and recall](2026-12-26-kb-identity-and-recall-design.md) (spec A) and [KB backlog upkeep](2026-12-26-kb-backlog-upkeep-design.md) (spec B). Decision numbers continue from them.
 - **Touches:** `internal/investigate`, `internal/coalesce`, `internal/source`, `internal/trigger`, `internal/notify`, `internal/outcome`, `internal/ratelimit`, `internal/app`, `internal/config`

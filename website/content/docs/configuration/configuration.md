@@ -93,6 +93,8 @@ incident webhook. Known keys: `alertmanager`, `gitops`, `pagerduty`, `custom`.
 
   > **Operational caveat.** A held alert is lost if the process shuts down mid-hold: Alertmanager
   > already received its `200`, so it will not resend until its own `repeat_interval` (often hours).
+  > The [pick-up after a restart]({{< relref "/docs/integrations/triggers/alertmanager.md#pick-up-after-a-restart" >}})
+  > finds it sooner when it is set.
   > The drop is logged at **WARN** (naming the alert + fingerprint) and counted in
   > `runlore_incidents_dropped_on_shutdown_total`. The hold window can exceed the drain grace period,
   > so draining does not rescue it — keep `debounce` short, or `0s`, if this matters more than the
@@ -154,6 +156,14 @@ incident webhook. Known keys: `alertmanager`, `gitops`, `pagerduty`, `custom`.
   A request that the cap has held back for `max_wait` is given up. `max_wait: 0` gives it up at once. Time
   spent behind another investigation does not count. `max_requeues` is still accepted, has no effect and
   logs a warning.
+
+  When RunLore gives up on a request, Slack and Matrix get one short message:
+
+  > ⚠️ Not investigated: **PodDown** (apps/web), because the model did not answer after 4 tries.
+
+  The other reasons are "the model refused the request" and "the hourly limit left no free slot in
+  time". Alerts given up within the same minute share one message: five by name, then "and N more".
+  An alert is reported at most once per hour.
 
   A failed investigation is tried four times: at once, then after 1, 5 and 15 more minutes. A permanent
   error, such as a 400 from the model, is not tried again. A new firing of a waiting alert replaces its
@@ -631,7 +641,7 @@ once. It is tried again when the failure may pass: a network error, a `429`, a `
 - With a Slack bot token, only the summary is retried. A thread reply that fails is not sent again.
 - At most 100 messages wait. Beyond that the oldest is abandoned.
 - Waiting messages live in memory. At shutdown each gets one last attempt, within 5 seconds.
-- Findings are retried. Progress pings, knowledge-base announcements and other one-line notices are
+- Findings and the "Not investigated" message are retried. Progress pings, knowledge-base announcements and other one-line notices are
   not.
 
 `runlore_deliveries_abandoned_total` counts what never arrived.
