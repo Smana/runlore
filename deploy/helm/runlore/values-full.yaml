@@ -4,8 +4,8 @@
 #
 # It is an OVERLAY on the chart's own values.yaml, NOT the effective config. Helm
 # deep-merges the two, so what actually runs also carries every default this file
-# leaves unmentioned — resources, probes, tolerations, affinity, curate.cronjob,
-# the trigger debounces, the coalesce/rate-limit ceilings. Nothing here is the
+# leaves unmentioned — resources, probes, tolerations, affinity, the trigger
+# debounces, the coalesce/rate-limit ceilings. Nothing here is the
 # complete picture of a running install; deploy/helm/runlore/values.yaml is the
 # exhaustive, commented list. The keys below are the ones a production install has
 # to decide for itself.
@@ -19,14 +19,16 @@
 #
 # https://runlore.io/docs/getting-started/#the-full-loop--production-install
 #
-# The Secret this expects (one extra key over values-standard.yaml: APPROVAL_TOKEN,
-# which gates the action approval + kill-switch endpoints):
+# The Secret this expects. Two keys more than values-standard.yaml: APPROVAL_TOKEN,
+# which gates the action approval + kill-switch endpoints, and SLACK_SIGNING_SECRET
+# (your Slack app's "Signing Secret"), without which the Slack buttons do not work:
 #
 #   kubectl -n runlore create secret generic runlore-secrets \
 #     --from-literal=ANTHROPIC_API_KEY=sk-ant-... \
 #     --from-literal=RUNLORE_WEBHOOK_TOKEN="$(openssl rand -hex 32)" \
 #     --from-literal=APPROVAL_TOKEN="$(openssl rand -hex 32)" \
 #     --from-literal=SLACK_WEBHOOK_URL=https://hooks.slack.com/services/... \
+#     --from-literal=SLACK_SIGNING_SECRET=... \
 #     --from-file=GITHUB_APP_PRIVATE_KEY=/path/to/app-private-key.pem
 
 # HA: every warm replica is Ready and serves the webhook, but only the elected
@@ -210,8 +212,12 @@ config:
   notify:
     slack:
       webhook_url_env: SLACK_WEBHOOK_URL
-      # Verifies every button click below (±5 min replay window).
+      # Verifies every button click below (±5 min replay window). Buttons also need
+      # Slack to reach POST /slack/interactions through your ingress.
       signing_secret_env: SLACK_SIGNING_SECRET
+      # Approve/Reject in Slack also needs the user IDs allowed to click them. Empty,
+      # nobody can approve from Slack.
+      # approver_ids: [U0123ABCDEF]
       # OPT-IN 🔕: a third control beside 👍/👎 that suppresses re-investigating a
       # trigger for the chosen window (notify.silence below) — no model call, no
       # notification, no ledger open — until it expires, a CRITICAL fires, a 👎

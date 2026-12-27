@@ -44,7 +44,19 @@ runlore_tool_calls_total{result="ok",tool="network_drops"} 1
 
 `result="error"` after 20 seconds usually means a NetworkPolicy blocks RunLore. Allow egress to port
 **4245**, where the Relay pod listens. The Service's port 80 is not enough: a policy is checked after
-the Service is resolved.
+the Service is resolved. The chart opens the port written in `network.hubble.url`, so add 4245 in
+`networkPolicy.extraEgress`:
+
+<!-- docsguard:ignore Helm chart values, not a runlore.yaml -->
+```yaml
+networkPolicy:
+  extraEgress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+      ports:
+        - { protocol: TCP, port: 4245 }
+```
 
 ## Notes
 

@@ -8,12 +8,46 @@ How to upgrade RunLore in place, what survives a restart, and how to remove it c
 ## Changes in 0.24.0
 
 **Safety limits that hold: secrets and addresses stay where they belong, and no action runs without
-a record.** Check two things before you upgrade:
+a record.** **Settings are checked early, and the chart works as written.** Check these before you
+upgrade:
 
 - **`actions.revert_pr`** with a GitHub App needs `private_key_env`. `private_key_ref` alone is now
   refused when the config loads: nothing ever read it.
 - **`revert_pr` enabled and its forge cannot be built** (an empty or bad key or token) now stops the
   start. Until now RunLore started, and every approval failed.
+- **Wrong values are refused**, first by Helm, then when RunLore starts. Until now many of them
+  loaded without a message.
+- **`model.provider`** must be `openai`, `anthropic`, `gemini` or `mistral`. For any other
+  OpenAI-compatible server, write `openai` and keep its `base_url`.
+- **Three settings are removed** and are now errors: `actions.require_approval` (`actions.mode:
+  approve` is what asks for approval), `github_app.private_key_ref` (use `private_key_env`) and
+  `telemetry.otlp_endpoint` (metrics are scraped from `/metrics`).
+- **The curation CronJob is gone.** `curate.cronjob.enabled: true` is refused. RunLore runs these
+  sweeps itself: set `config.curate.sweeps.mode`.
+- **Switching a Deployment to a StatefulSet?** Upgrade to 0.24.0 first, then switch. The volume is
+  protected only once this chart has annotated it.
+
+**Models**
+
+- **`provider: mistral` is built in.** It is reported as `mistral` in metrics (it was `openai`), so
+  check dashboards that filter on the provider. `effort` with it is refused at start.
+- **On OpenAI's own API** the output limit is sent as `max_completion_tokens`.
+
+**Paused Crossplane objects**
+
+- **They need a read rule of your own**, or a known answer shows their state as not checked. See
+  [Kubernetes]({{< relref "/docs/integrations/data-sources/kubernetes.md" >}}).
+
+**The chart**
+
+- **The network rule opens more ports:** those of the addresses under `config`, such as
+  `metrics.url` and `logs.url`, to any destination. Review this if you relied on only 443 and 6443,
+  and use `networkPolicy.strict: true` to open nothing by itself. It applies to the pod's port, which
+  can differ from the Service's (Hubble Relay: 80 and 4245).
+- **The volume is kept** by `helm uninstall` and by a switch to a StatefulSet.
+- **`podSecurityContext.fsGroup: 65532`** is now the default, so RunLore can write to a block
+  storage volume. The files on the volume get that group at the next start. On OpenShift, set
+  `podSecurityContext.fsGroup: null`.
 
 **New setting**
 
@@ -330,7 +364,7 @@ Three things live on that volume; point their config keys inside the mount path:
 | What | Config key | Notes |
 |---|---|---|
 | **Catalog git-sync mirror** | `catalog.dir` (= the mount path) | the local clone of your KB repo, re-synced on an interval |
-| **Outcome ledger** | `outcome.ledger_path` (e.g. `/var/lib/runlore/catalog/outcomes.jsonl`) | append-only JSONL written by `serve`, **read by the curate CronJob** — both must share the volume |
+| **Outcome ledger** | `outcome.ledger_path` (e.g. `/var/lib/runlore/catalog/outcomes.jsonl`) | append-only JSONL written by `serve` |
 | **Audit log** | `actions.audit_log_path` | hash-chained, required for both `actions.mode=approve` and `actions.mode=auto` (all executing rungs must be audited) |
 
 The **bleve search index is *not* persisted** — it is built in memory (`NewMemOnly`) and rebuilt from
@@ -353,12 +387,20 @@ helm uninstall runlore -n runlore
 This removes the Deployment, Service, ConfigMap, ServiceAccount, RBAC (ClusterRole/Roles + bindings),
 and PodDisruptionBudget. It does **not** remove three things, which you must clean up by hand:
 
-1. **The PVC `<release>-data`** (and its underlying PV / EFS / Filestore volume). Helm never deletes
-   PVCs it templated, so your catalog mirror, outcome ledger, and audit log survive the uninstall:
+1. **The volume.** The PVC `<release>-data` carries `helm.sh/resource-policy: keep`, so your catalog
+   mirror, outcome ledger and audit log survive. A StatefulSet's own claims
+   (`catalog-<release>-<n>`) are never deleted by Helm either. To remove them:
+
    ```bash
    kubectl delete pvc <release>-data -n runlore
    # then delete the backing PV / cloud volume if your StorageClass doesn't reclaim it
    ```
+
+   **Installing again** with the same release name in the same namespace takes the kept PVC back,
+   with its data. Use the same `persistence` values: the install fails if they ask to change what a
+   PVC cannot change (storage class, access modes, a smaller size). Another release name makes a new,
+   empty volume and leaves the old one.
+
 2. **The credentials `Secret`.** The chart never creates it — it only references an existing Secret
    via `envFrom`/`env`. Delete whatever Secret you created for the GitHub App key, LLM API key, and
    notifier tokens:

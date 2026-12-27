@@ -534,7 +534,7 @@ dry-run first**: check the logs for `curate dry-run: skipped forge write` lines 
 audit log for `"actor":"curate"` records) to see what it *would* do, then set
 `curate.sweeps.mode: apply` to let it act, or `mode: "off"` to silence it. Every
 automated action, applied or skipped, lands in the same tamper-evident audit chain as
-cluster actions when `actions.audit_log_path` is set. A `lore curate` CronJob remains
+cluster actions when `actions.audit_log_path` is set. The `lore curate` command remains
 available for out-of-server runs. See
 [getting-started]({{< relref "getting-started.md#step-7--the-learn-loop-kb-lifecycle--re-runs" >}}).
 

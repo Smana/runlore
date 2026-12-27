@@ -181,28 +181,26 @@ service name, or a host ending in `.svc`, `.cluster.local`, `.local` or `.intern
 `mcp-grafana` on anything outside that set and you must terminate TLS and use `https://` before
 adding `token_env` — startup fails otherwise.
 
-## If you run the chart's NetworkPolicy, open port 8000
+## The chart's NetworkPolicy and port 8000
 
-This is the step most likely to make the recipe look like it silently did nothing.
-`networkPolicy.enabled` renders `policyTypes: [Ingress, Egress]`, and **neither egress mode lets
-this through on its own**: the permissive default opens only 443 and 6443, and `strict: true`
-denies by default and allows only what you declare. `mcp-grafana` listens on **8000**, so it is
-blocked either way, in the same namespace or not.
+In its default mode the chart opens the port written in `mcp.servers[].url`, so
+`http://mcp-grafana:8000/mcp` needs nothing more. If the Service forwards to another pod port, add
+the pod's port: a policy is checked after the Service is resolved.
 
-Add it via `extraEgress`, which is appended verbatim in both modes:
+Under `networkPolicy.strict: true` the chart opens nothing by itself. Add a rule in
+`networkPolicy.extraEgress`:
 
 <!-- docsguard:ignore Helm chart values, not a runlore.yaml -->
 ```yaml
 networkPolicy:
-  egress:
-    extraEgress:
-      - to:
-          - podSelector:
-              matchLabels:
-                app: mcp-grafana
-        ports:
-          - protocol: TCP
-            port: 8000
+  extraEgress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: mcp-grafana
+      ports:
+        - protocol: TCP
+          port: 8000
 ```
 
 Add a `namespaceSelector` alongside the `podSelector` if you put `mcp-grafana` in a different

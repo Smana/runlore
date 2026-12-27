@@ -56,7 +56,9 @@ sources:
 - If Alertmanager does not answer, RunLore tries 5 times, one minute apart, then logs a warning.
 - Keep `triggers.incidents.dedup.window` above `0`. It stops an alert that arrives by webhook at the
   same moment from being submitted twice.
-- With the Helm chart, the NetworkPolicy opens ports 443 and 6443 only. Allow Alertmanager's port:
+- With the Helm chart, the NetworkPolicy opens the port written in the URL. Under
+  `networkPolicy.strict: true`, or when the Service forwards to another pod port, allow the port
+  yourself:
 
 <!-- docsguard:ignore Helm values, not a runlore.yaml -->
 ```yaml

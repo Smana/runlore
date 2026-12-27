@@ -258,3 +258,115 @@ spec:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 {{- end -}}
+
+{{/*
+The TCP port an address names. Input: {value, kind: url|grpc|git|repo}. Output: the
+port, "" when the address needs none, or "?" when it cannot be read. Parsed by hand
+because urlParse fails the whole render on a bad URL.
+*/}}
+{{- define "runlore.addressPort" -}}
+{{- $a := .value | toString | trim -}}
+{{- if eq .kind "grpc" -}}
+{{-   $a = regexReplaceAll "^(dns|passthrough):(//[^/]*/)?" $a "" -}}
+{{- end -}}
+{{- $hostPort := "^(\\[[0-9A-Za-z:.%_-]+\\]|[^\\[\\]:/@\\s]+)(:[0-9]+)?$" -}}
+{{- $out := "?" -}}
+{{- $port := "" -}}
+{{- $default := "" -}}
+{{- if and (eq .kind "repo") (not (contains "://" $a)) -}}
+{{-   if hasPrefix "/" $a -}}
+{{-     $out = "" -}}
+{{-   else -}}
+{{-     $port = regexFind ":[0-9]+$" (regexFind "^[^/]*" $a) -}}
+{{-     $default = "443" -}}
+{{-   end -}}
+{{- else if regexMatch "^[A-Za-z][A-Za-z0-9+.-]*://" $a -}}
+{{-   $scheme := lower (regexFind "^[^:]+" $a) -}}
+{{-   $rest := regexReplaceAll "^[^:]+://" $a "" -}}
+{{-   $authority := regexFind "^[^/?#]*" $rest -}}
+{{-   $hp := regexReplaceAll "^.*@" $authority "" -}}
+{{- /* "user:12/34@host": a "/" in a password, so what looks like a port is part of it. */}}
+{{-   $split := and (not (contains "@" $authority)) (contains ":" $authority) (contains "@" (trimPrefix $authority $rest)) -}}
+{{-   if eq $scheme "file" -}}
+{{-     $out = "" -}}
+{{-   else if and (regexMatch $hostPort $hp) (not $split) -}}
+{{-     $port = regexFind ":[0-9]+$" $hp -}}
+{{-     $default = get (dict "http" "80" "https" "443" "ssh" "22" "git" "9418") $scheme -}}
+{{-   end -}}
+{{- else if eq .kind "grpc" -}}
+{{-   if regexMatch $hostPort $a -}}
+{{-     $port = regexFind ":[0-9]+$" $a -}}
+{{-     $default = "443" -}}
+{{-   end -}}
+{{- else if eq .kind "git" -}}
+{{-   if or (hasPrefix "/" $a) (hasPrefix "." $a) -}}
+{{-     $out = "" -}}
+{{-   else if regexMatch "^([^/@:]+@)?[^/@:]+:[^0-9]" $a -}}
+{{-     $default = "22" -}}
+{{-   end -}}
+{{- end -}}
+{{- $n := atoi (trimPrefix ":" (default $default $port)) -}}
+{{- if and (gt $n 0) (le $n 65535) -}}
+{{-   $out = toString $n -}}
+{{- end -}}
+{{- $out -}}
+{{- end -}}
+
+{{/*
+The ports of every address under .Values.config, as JSON:
+{"ports": {"<port>": ["<setting>", …]}, "unread": ["<setting>", …]}.
+Setting names and ports only: an address can hold a credential.
+A new address setting belongs here (TestEveryAddressIsConsidered).
+*/}}
+{{- define "runlore.addresses" -}}
+{{- $c := .Values.config | default dict -}}
+{{- $model := $c.model | default dict -}}
+{{- $forge := $c.forge | default dict -}}
+{{- $factory := $c.factory | default dict -}}
+{{- $catalog := $c.catalog | default dict -}}
+{{- $network := $c.network | default dict -}}
+{{- $revert := (($c.actions | default dict).revert_pr | default dict).forge | default dict -}}
+{{- $all := list
+      (list "model.base_url" $model.base_url "url")
+      (list "model.verify.base_url" ($model.verify | default dict).base_url "url")
+      (list "model.chat.base_url" ($model.chat | default dict).base_url "url")
+      (list "model.embeddings.base_url" ($model.embeddings | default dict).base_url "url")
+      (list "decision_model.base_url" ($c.decision_model | default dict).base_url "url")
+      (list "metrics.url" ($c.metrics | default dict).url "url")
+      (list "logs.url" ($c.logs | default dict).url "url")
+      (list "network.url" $network.url "grpc")
+      (list "network.hubble.url" ($network.hubble | default dict).url "grpc")
+      (list "sources.alertmanager.url" (($c.sources | default dict).alertmanager | default dict).url "url")
+      (list "factory.url" $factory.url "url")
+      (list "factory.token_url" $factory.token_url "url")
+      (list "factory.verify.alertmanager_url" ($factory.verify | default dict).alertmanager_url "url")
+      (list "notify.matrix.homeserver" (($c.notify | default dict).matrix | default dict).homeserver "url")
+      (list "forge.github_api_url" $forge.github_api_url "url")
+      (list "forge.gitlab.base_url" ($forge.gitlab | default dict).base_url "url")
+      (list "actions.revert_pr.forge.github_api_url" $revert.github_api_url "url")
+      (list "actions.revert_pr.forge.gitlab.base_url" ($revert.gitlab | default dict).base_url "url")
+      (list "catalog.git.url" ($catalog.git | default dict).url "git")
+      (list "catalog.commons.url" ($catalog.commons | default dict).url "git")
+-}}
+{{- range $i, $s := ($c.mcp | default dict).servers -}}
+{{-   $all = append $all (list (printf "mcp.servers[%d].url" $i) ($s | default dict).url "url") -}}
+{{- end -}}
+{{- range ($c.source_repos | default dict).allow -}}
+{{-   $all = append $all (list "source_repos.allow" . "repo") -}}
+{{- end -}}
+{{- $ports := dict -}}
+{{- $unread := list -}}
+{{- range $all -}}
+{{-   $name := index . 0 -}}
+{{-   $value := index . 1 -}}
+{{-   if $value -}}
+{{-     $port := include "runlore.addressPort" (dict "value" $value "kind" (index . 2)) -}}
+{{-     if eq $port "?" -}}
+{{-       $unread = append $unread $name | uniq -}}
+{{-     else if $port -}}
+{{-       $_ := set $ports $port (append (get $ports $port | default list) $name | uniq) -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- dict "ports" $ports "unread" $unread | toJson -}}
+{{- end -}}

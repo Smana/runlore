@@ -785,6 +785,39 @@ fi
 kubectl -n "$NS" logs deploy/runlore > /tmp/runlore.log 2>&1
 check "argocd execution audit-logged" /tmp/runlore.log 'action approved and executed'
 
+# The chart's network rule is off above, so nothing has shown that it lets RunLore work.
+# Turned on with no extraEgress, the mocks' ports (model, Slack, metrics, logs on
+# $MOCK_PORT) are reachable only because the chart opens the ports of the addresses in
+# `config`. k3d only: k3s enforces NetworkPolicy, other providers may not.
+if [[ "$PROVIDER" == "k3d" ]]; then
+  step "12 network rule on: the configured ports are open"
+  helm upgrade runlore deploy/helm/runlore -n "$NS" --reuse-values \
+    --set networkPolicy.enabled=true >/dev/null
+  # A new pod: a connection opened before the rule could otherwise outlive it.
+  kubectl -n "$NS" rollout restart deploy/runlore >/dev/null
+  kubectl -n "$NS" rollout status deploy/runlore --timeout=120s
+  wait_for_leader
+  before=$(grep -c 'MOCK chat/completions' /tmp/runlore-mock.log || true)
+  NPORT=18093; free_port "$NPORT"
+  kubectl -n "$NS" port-forward svc/runlore "$NPORT:8080" >/tmp/runlore-netpol-pf.log 2>&1 &
+  NPF=$!; sleep 3
+  webhook_post netpol "$NPORT" '{"alerts":[{"status":"firing","labels":{"alertname":"E2ENetworkRule","severity":"critical","namespace":"apps"},"annotations":{"summary":"network rule check"},"startsAt":"2026-01-01T00:00:00Z"}]}'
+  after=$before
+  for _ in $(seq 1 45); do
+    after=$(grep -c 'MOCK chat/completions' /tmp/runlore-mock.log || true)
+    [[ "$after" -gt "$before" ]] && break
+    sleep 2
+  done
+  kill "$NPF" 2>/dev/null || true; free_port "$NPORT"
+  if [[ "$after" -gt "$before" ]]; then
+    green "PASS: with the network rule on, RunLore reaches the model on port $MOCK_PORT"; PASS=$((PASS+1))
+  else
+    red "FAIL: with the network rule on, the model was never called on port $MOCK_PORT"; FAIL=$((FAIL+1))
+    kubectl -n "$NS" get networkpolicy runlore -o yaml
+    kubectl -n "$NS" logs deploy/runlore --tail=40
+  fi
+fi
+
 step "RESULTS"
 echo "PASS=$PASS FAIL=$FAIL"
 echo "--- runlore.log (tail) ---"; tail -n 15 /tmp/runlore.log

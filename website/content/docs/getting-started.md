@@ -407,8 +407,10 @@ kubectl -n runlore create secret generic runlore-secrets \
 ```
 
 On an OpenAI-compatible endpoint the key is `OPENAI_API_KEY` instead (omit it entirely when the
-endpoint is keyless), and `values-full.yaml` adds one more: `APPROVAL_TOKEN`, which gates the action
-approval and kill-switch endpoints.
+endpoint is keyless), and `values-full.yaml` adds two more: `APPROVAL_TOKEN`, which gates the action
+approval and kill-switch endpoints, and `SLACK_SIGNING_SECRET`, the "Signing Secret" of your Slack
+app, without which its Slack buttons do not work. Approving from Slack also needs
+`notify.slack.approver_ids`.
 
 > **`RUNLORE_WEBHOOK_TOKEN` is required once a model is configured.** The `serve` path
 > **fails closed** — it refuses to start with an anonymous alert webhook when an LLM is wired (the
@@ -513,6 +515,36 @@ Every key either profile sets is documented in
 [Configuration]({{< relref "/docs/configuration/configuration.md" >}}), and the chart's own
 [`values.yaml`](https://github.com/Smana/runlore/blob/main/deploy/helm/runlore/values.yaml) carries the
 exhaustive, commented list of chart-level knobs.
+
+### The network rule
+
+The chart installs a `NetworkPolicy` by default, in every profile. Outgoing traffic is limited to
+the cluster DNS, ports 443 and 6443, and **the ports of the addresses under `config`** (such as
+`metrics.url`, `logs.url`, `model.base_url` or `mcp.servers[].url`), to any destination. Check these
+cases:
+
+- **A Service that forwards to another port.** A policy is checked after the Service is resolved, so
+  it applies to the pod's port. Hubble Relay's Service listens on 80 and its pods on 4245: add 4245
+  in `networkPolicy.extraEgress`.
+- **An address in an environment variable** (`notify.webhook.url_env`, a proxy). The chart cannot
+  read it: add its port when it is not 443.
+- **`networkPolicy.strict: true`.** No port opens by itself. The install notes list the ports to allow.
+
+### Permissions
+
+To read a custom resource, such as a paused Crossplane composite, add a rule to
+`rbac.resourceSpecRules`. A list replaces the chart's default list, so copy that list first and append
+your rule:
+
+<!-- docsguard:ignore Helm chart values, not a runlore.yaml -->
+```yaml
+rbac:
+  resourceSpecRules:
+    # … every rule from the chart's values.yaml, then:
+    - apiGroups: ["cloud.example.com"]
+      resources: ["xsqlinstances", "sqlinstances"]
+      verbs: ["get", "list"]
+```
 
 ### Install
 
