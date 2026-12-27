@@ -249,7 +249,7 @@ unauthorized
 | **200** | anything | nothing is verifying signatures on that URL | stop — do not point Slack at it |
 | **405** | `Method Not Allowed` | you sent a `GET`; the route is `POST`-only | resend with `-X POST` |
 | **503** | `no leader known; retry` / `leader unreachable; retry` | leader-forwarded, and no leader is routable right now | retry once leader election settles |
-| **421** | `not the leader (request already forwarded once)` | mid-failover, on a stale holder view | retry against the Service |
+| **503** | `not the leader (request already forwarded once); retry` | mid-failover, on a stale holder view | retry against the Service |
 | anything else | — | the ingress or a proxy answered, not RunLore (`502`, `504`, a redirect to an SSO page…) | read the body; fix routing first |
 
 **Not wired.** A handler that is actually serving announces itself at startup:

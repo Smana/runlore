@@ -8,7 +8,8 @@ import (
 	"time"
 )
 
-// authGuard throttles repeated FAILED authentications per remote host with an
+// authGuard throttles repeated FAILED authentications per remote host (the
+// client's, also behind a follower: see clientHost) with an
 // exponential, capped block — bounding brute-force attempts on the shared-token
 // endpoints. Invariants:
 //

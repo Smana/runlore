@@ -388,7 +388,7 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 // rung-2/3 server always has one.) Repeated failures from one host arm an
 // exponential backoff (see authGuard) — checked BEFORE the compare.
 func (s *Server) authorized(r *http.Request) bool {
-	host := remoteHost(r.RemoteAddr)
+	host := clientHost(r)
 	if s.guard.blocked(host) {
 		s.log.Warn("auth backoff engaged; rejecting without compare", "host", host)
 		return false
@@ -1017,7 +1017,7 @@ func (s *Server) webhookAuthorized(r *http.Request) bool {
 	if s.webhookToken == "" {
 		return true
 	}
-	host := remoteHost(r.RemoteAddr)
+	host := clientHost(r)
 	if s.guard.blocked(host) {
 		s.log.Warn("webhook auth backoff engaged; rejecting without compare", "host", host)
 		return false

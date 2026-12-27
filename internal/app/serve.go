@@ -609,6 +609,7 @@ func RunServe(version string, args []string) error {
 		// the follower serves locally instead of proxying to a stale IP / itself.
 		SelfName:   PodName(),
 		LeaderName: tracker.Name,
+		Secrets:    []string{webhookToken, approvalToken, slackSigningSecret},
 		Log:        log,
 	}
 	srv := server.New(ReadyFunc(cat, CatalogExpected(cfg)), acts, built, pipe, metricsHandler, fwd, log)

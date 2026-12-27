@@ -16,7 +16,7 @@ import (
 // ForwardedHeader marks a request a follower has already proxied once to the
 // replica it believed was the leader. A request carrying it is NEVER forwarded
 // again: if the receiver isn't the leader either (a stale holder view during a
-// failover, or two followers briefly pointing at each other), it answers 421
+// failover, or two followers briefly pointing at each other), it answers 503
 // instead of hopping on — forwarding is strictly single-hop, loops are
 // structurally impossible.
 const ForwardedHeader = "X-Runlore-Forwarded"
@@ -76,6 +76,10 @@ type Forward struct {
 	// stable StatefulSet name) so we serve locally instead of proxying to
 	// ourselves.
 	LeaderName func() string
+	// Secrets are the shared secrets every replica holds (webhook token, approval
+	// token, Slack signing secret). The key that proves a forwarded client address
+	// is derived from all of them; with none set, no proof is sent or accepted.
+	Secrets []string
 	// Client posts the proxied request. nil defaults to a bounded
 	// httpx.SecureClient — never http.DefaultClient (unbounded hang).
 	Client *http.Client
@@ -93,16 +97,17 @@ func (f *Forward) middleware(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.IsLeader != nil && f.IsLeader() {
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, f.withClient(r))
 			return
 		}
 		if r.Header.Get(ForwardedHeader) != "" {
 			// Already proxied once and this replica STILL isn't the leader:
-			// the sender's holder view is stale (mid-failover). 421 instead of
-			// re-forwarding keeps routing single-hop and loop-free; the
-			// original sender retries against the Service and lands on the
-			// settled leader.
-			http.Error(w, "not the leader (request already forwarded once)", http.StatusMisdirectedRequest)
+			// the sender's holder view is stale (mid-failover). Refusing instead of
+			// re-forwarding keeps routing single-hop and loop-free; 503 because
+			// Alertmanager retries only 5xx, and the retry lands on the settled
+			// leader.
+			w.Header().Set("Retry-After", forwardRetryAfter)
+			http.Error(w, "not the leader (request already forwarded once); retry", http.StatusServiceUnavailable)
 			return
 		}
 		if f.SelfName != "" && f.LeaderName != nil && f.LeaderName() == f.SelfName {
@@ -170,6 +175,7 @@ func (f *Forward) proxy(w http.ResponseWriter, r *http.Request, addr string) {
 		req.Header.Del(h)
 	}
 	req.Header.Set(ForwardedHeader, "1")
+	f.setClient(req.Header, remoteHost(r.RemoteAddr))
 	client := f.Client
 	if client == nil {
 		client = httpx.SecureClient(forwardTimeout)
