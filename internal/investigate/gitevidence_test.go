@@ -173,6 +173,21 @@ func TestRevertRefusesARange(t *testing.T) {
 	}
 }
 
+// A commit whose diff could not be read was never shown, so nothing says what a revert undoes.
+func TestRevertRefusesAnUnreadDiff(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	for name, d := range map[string]providers.Diff{
+		"failed":       {},
+		"empty commit": {FromRev: strings.Repeat("b", 40), ToRev: sha, Single: true},
+	} {
+		ctx := WithObservedChanges(context.Background())
+		recordObservedGitOpsChange(ctx, gitopsURL, "", sha, d)
+		if target, ok := matchSingleGitOpsCommit(sha, observedChangesFrom(ctx).snapshot(), nil); ok {
+			t.Errorf("%s: target = %+v, want none", name, target)
+		}
+	}
+}
+
 func TestRevertRefusesTwoCommits(t *testing.T) {
 	dir, commit := gitRepo(t)
 	commit("apps/web/values.yaml", "tag: v1\n", 1000)
