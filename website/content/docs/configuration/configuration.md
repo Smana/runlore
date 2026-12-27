@@ -41,6 +41,12 @@ Per-source enablement map; presence enables a source. `alertmanager: {}` mounts 
 `gitops: { enabled: true }` watches GitOps `Ready=False`; `pagerduty: {}` mounts the PagerDuty V3
 incident webhook. Known keys: `alertmanager`, `gitops`, `pagerduty`, `custom`.
 
+- **`alertmanager`** takes two optional keys. They let RunLore ask what is firing when it starts
+  leading, see [Alertmanager]({{< relref "/docs/integrations/triggers/alertmanager.md#pick-up-after-a-restart" >}}).
+  Any other key is refused.
+  - `url`: Alertmanager's http(s) base URL. Empty uses `factory.verify.alertmanager_url`.
+  - `receiver`: ask only for alerts routed to this receiver.
+
 - **`pagerduty`** — mounts `POST /webhook/pagerduty` for [PagerDuty V3 webhook subscriptions](https://developer.pagerduty.com/docs/webhooks-overview).
   `incident.triggered` starts an investigation; `incident.resolved` closes the outcome (like an
   Alertmanager resolved alert); every other event type is ignored. The incident title becomes the

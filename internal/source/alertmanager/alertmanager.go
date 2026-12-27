@@ -91,6 +91,42 @@ func rawWorkloadFromLabels(labels map[string]string) (kind, name string) {
 	return "", ""
 }
 
+// requestFrom maps one firing alert to an investigation request. The webhook and the API
+// (Firing) both go through it, so one alert gets one identity whichever way it arrives.
+func requestFrom(a amAlert, groupKey string) investigate.Request {
+	startsAt, _ := time.Parse(time.RFC3339, a.StartsAt)
+	w := workloadFromLabels(a.Labels)
+	var fps []string
+	if a.Fingerprint != "" {
+		fps = []string{a.Fingerprint}
+	}
+	return investigate.Request{
+		Source:      investigate.SourceAlert,
+		Title:       a.Labels["alertname"],
+		Severity:    a.Labels["severity"],
+		Environment: cmp.Or(a.Labels["environment"], a.Labels["env"]),
+		Workload:    w,
+		Reason:      a.Labels["severity"],
+		// The description/summary annotation is the alert's most informative human
+		// text (the templated "what is wrong") — without it the seed prompt carried
+		// only the alertname. Remaining annotations (runbook_url, dashboards, …)
+		// travel on Annotations for the seed prompt to surface.
+		Message:      cmp.Or(a.Annotations["description"], a.Annotations["summary"], a.Annotations["message"]),
+		Labels:       a.Labels,
+		Annotations:  a.Annotations,
+		At:           startsAt,
+		Fingerprint:  a.Fingerprint,
+		Fingerprints: fps,
+		GroupKey:     groupKey,
+		// Host-invariant per-class dedup key (alertname + workload family +
+		// cluster + AWS account, pod-hash suffix stripped): dedupes re-fires of one
+		// series (#137) AND the same alert on a different pod/node (CORE-681), while
+		// keeping two AWS accounts that share an instance name apart. Attribution
+		// still uses the per-series Alertmanager Fingerprint above.
+		TriggerKey: curator.IncidentKey(a.Labels["alertname"], w, a.Labels["cluster"]),
+	}
+}
+
 // Decode parses an Alertmanager webhook body into investigation requests (firing
 // alerts) and resolutions (resolved alerts). "environment" is taken from the label
 // of the same name, falling back to "env". Resolved alerts carry the receipt time.
@@ -105,37 +141,7 @@ func (Source) Decode(body []byte, _ http.Header) (source.DecodeResult, error) {
 			out.Resolved = append(out.Resolved, source.Resolution{Fingerprint: a.Fingerprint, At: time.Now()})
 			continue
 		}
-		startsAt, _ := time.Parse(time.RFC3339, a.StartsAt)
-		w := workloadFromLabels(a.Labels)
-		var fps []string
-		if a.Fingerprint != "" {
-			fps = []string{a.Fingerprint}
-		}
-		out.Requests = append(out.Requests, investigate.Request{
-			Source:      investigate.SourceAlert,
-			Title:       a.Labels["alertname"],
-			Severity:    a.Labels["severity"],
-			Environment: cmp.Or(a.Labels["environment"], a.Labels["env"]),
-			Workload:    w,
-			Reason:      a.Labels["severity"],
-			// The description/summary annotation is the alert's most informative human
-			// text (the templated "what is wrong") — without it the seed prompt carried
-			// only the alertname. Remaining annotations (runbook_url, dashboards, …)
-			// travel on Annotations for the seed prompt to surface.
-			Message:      cmp.Or(a.Annotations["description"], a.Annotations["summary"], a.Annotations["message"]),
-			Labels:       a.Labels,
-			Annotations:  a.Annotations,
-			At:           startsAt,
-			Fingerprint:  a.Fingerprint,
-			Fingerprints: fps,
-			GroupKey:     p.GroupKey,
-			// Host-invariant per-class dedup key (alertname + workload family +
-			// cluster + AWS account, pod-hash suffix stripped): dedupes re-fires of one
-			// series (#137) AND the same alert on a different pod/node (CORE-681), while
-			// keeping two AWS accounts that share an instance name apart. Attribution
-			// still uses the per-series Alertmanager Fingerprint above.
-			TriggerKey: curator.IncidentKey(a.Labels["alertname"], w, a.Labels["cluster"]),
-		})
+		out.Requests = append(out.Requests, requestFrom(a, p.GroupKey))
 	}
 	return out, nil
 }

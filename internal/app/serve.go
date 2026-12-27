@@ -422,6 +422,9 @@ func RunServe(version string, args []string) error {
 			"note", "queued (not yet started) investigations are dropped when the alert resolves first")
 	}
 
+	// What Alertmanager is asked on taking the lead; nil when there is nothing to ask.
+	firing := buildFiring(cfg, log)
+
 	// startWork runs the leader-only loops (investigation queue + failure watch +
 	// re-investigate poller), scoped to a context cancelled when leadership is lost.
 	startWork := func(workCtx context.Context) {
@@ -449,6 +452,10 @@ func RunServe(version string, args []string) error {
 			go factoryVerifier.Run(workCtx, time.Minute)
 		}
 		go queue.Run(workCtx)
+		// Pick up what fired while nobody was looking; after the ledger reload above.
+		if firing != nil {
+			go catchUp(workCtx, firing, ledger, pipe, time.Minute, log)
+		}
 		// The gitops watcher source is built only when sources.gitops.enabled, so
 		// RunWatchers no-ops when no watcher source is present.
 		if gitops != nil {

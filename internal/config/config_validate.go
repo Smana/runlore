@@ -435,6 +435,9 @@ func (c *Config) Validate() error {
 	if err := validateCloud(c.Cloud); err != nil {
 		return err
 	}
+	if _, err := c.AlertmanagerSource(); err != nil {
+		return err
+	}
 	// Reject a nonsensical output-token cap before it reaches a provider request. 0
 	// means "use the default"; a negative value is always a misconfiguration.
 	if c.Model.MaxTokens < 0 {
