@@ -3,14 +3,17 @@
 // Package revertpr implements the pure-Go, deterministic Git-revert Draft PR/MR
 // executor for the approve-only "revert_pr" action. It constructs an exact
 // inverse commit over the forge API (no git CLI binary) for a single
-// server-observed GitOps commit, failing closed on merge commits, root commits,
-// oversized diffs (>50 files), protected paths, or overlapping later edits.
+// server-observed GitOps commit on the default branch, failing closed on merge
+// commits, root commits, oversized diffs (>50 files), protected paths, submodules,
+// or later edits. It reads Git trees, never a file list the forge may cut.
 package revertpr
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -24,6 +27,8 @@ import (
 const (
 	// maxRevertFiles bounds the blast radius of a single deterministic revert.
 	maxRevertFiles = 50
+	// maxNamed bounds the files a refusal names.
+	maxNamed = 5
 	// branchPrefix prefixes every branch created by revert_pr.
 	branchPrefix = "runlore/revert-"
 )
@@ -60,7 +65,10 @@ type Executor struct {
 	onOpened       OnOpenedFunc
 }
 
-var _ action.Executor = (*Executor)(nil)
+var (
+	_ action.Executor    = (*Executor)(nil)
+	_ action.Preflighter = (*Executor)(nil)
+)
 
 // New builds a pure-Go revert_pr Executor. allowedRepos is enforced as defense
 // in depth at execution time (empty permits nothing). protectedPaths are
@@ -87,182 +95,276 @@ func New(forge providers.RevertForge, allowedRepos, protectedPaths []string, opt
 	return e
 }
 
+// Preflight runs every check of Execute with reading requests only, so an action that would
+// be refused is never offered for approval.
+func (e *Executor) Preflight(ctx context.Context, a providers.Action) error {
+	_, err := e.check(ctx, a)
+	return err
+}
+
 // Execute validates all deterministic revert invariants and opens (or reuses) a
 // Draft revert PR/MR for a single server-observed GitOps commit.
 func (e *Executor) Execute(ctx context.Context, a providers.Action) error {
-	if a.Op != "revert_pr" {
-		return fmt.Errorf("revertpr: unsupported op %q", a.Op)
-	}
-	if e.forge == nil {
-		return fmt.Errorf("revertpr: revert forge client is not configured")
-	}
-	if a.Revert == nil || strings.TrimSpace(a.Revert.Repo) == "" || strings.TrimSpace(a.Revert.CommitSHA) == "" {
-		return fmt.Errorf("revertpr: missing server-resolved revert target")
-	}
-	repo := strings.TrimSpace(a.Revert.Repo)
-	sha := strings.TrimSpace(a.Revert.CommitSHA)
-	if !repoAllowed(repo, e.allowedRepos) {
-		return fmt.Errorf("revertpr: repo %q is not in allowed_repos", repo)
-	}
-	if len(sha) < 7 {
-		return fmt.Errorf("revertpr: commit SHA %q is too short", sha)
-	}
-
-	// 1. Resolve default branch + current HEAD.
-	branch, headSHA, err := e.forge.DefaultBranch(ctx, repo)
+	p, err := e.check(ctx, a)
 	if err != nil {
-		return fmt.Errorf("revertpr: resolve default branch for %s: %w", repo, err)
+		return err
 	}
-	a.Revert.Branch = branch
-
-	// 2. Idempotency: reuse an existing open PR/MR for this commit's revert branch.
-	short := sha
-	if len(short) > 12 {
-		short = short[:12]
-	}
-	headBranch := branchPrefix + short
-	existingURL, _, found, err := e.forge.FindOpenPRByHead(ctx, repo, headBranch)
-	if err != nil {
-		return fmt.Errorf("revertpr: check existing PR for %s: %w", headBranch, err)
-	}
-	if found && existingURL != "" {
-		a.Revert.ResultURL = existingURL
-		_ = e.aud.Log(audit.Record{
+	a.Revert.Branch = p.req.BaseBranch
+	if p.openURL != "" {
+		a.Revert.ResultURL = p.openURL
+		if err := e.aud.Log(audit.Record{
 			Actor:    "revert_pr",
 			Op:       a.Op,
-			Target:   repo + "@" + short,
+			Target:   p.req.Repo + "@" + p.short,
 			Decision: audit.DecisionExecuted,
-			Reason:   "reused_existing_pr: " + existingURL,
-		})
-		e.log.Info("revert_pr reused existing open Draft PR", "repo", repo, "branch", headBranch, "url", existingURL)
+			Reason:   "reused_existing_pr: " + p.openURL,
+		}); err != nil {
+			e.log.Error("revert_pr reuse not recorded", "repo", p.req.Repo, "url", p.openURL, "err", err)
+		}
+		e.log.Info("revert_pr reused existing open Draft PR", "repo", p.req.Repo, "branch", p.req.HeadBranch, "url", p.openURL)
 		if e.onOpened != nil {
-			e.onOpened(ctx, a, existingURL, true)
+			e.onOpened(ctx, a, p.openURL, true)
 		}
 		return nil
 	}
 
-	// 3. Fetch commit detail and enforce single-parent, size cap, and protected paths.
-	detail, err := e.forge.CommitDetail(ctx, repo, sha)
-	if err != nil {
-		return fmt.Errorf("revertpr: fetch commit %s in %s: %w", sha, repo, err)
-	}
-	switch len(detail.Parents) {
-	case 0:
-		return fmt.Errorf("revertpr: refusing commit %s with 0 parents (root commit)", short)
-	case 1:
-		// clean single-parent commit
-	default:
-		return fmt.Errorf("revertpr: refusing merge commit %s (%d parents)", short, len(detail.Parents))
-	}
-	if len(detail.Files) == 0 {
-		return fmt.Errorf("revertpr: refusing commit %s with no changed files", short)
-	}
-	if len(detail.Files) > maxRevertFiles {
-		return fmt.Errorf("revertpr: refusing commit %s touching %d files (exceeds safety cap of %d)", short, len(detail.Files), maxRevertFiles)
-	}
-	for _, f := range detail.Files {
-		if reason, blocked := isProtectedPath(f.Path, e.protectedPaths); blocked {
-			return fmt.Errorf("revertpr: refusing commit %s: file %q matches protected path (%s)", short, f.Path, reason)
-		}
-		if f.PreviousPath != "" {
-			if reason, blocked := isProtectedPath(f.PreviousPath, e.protectedPaths); blocked {
-				return fmt.Errorf("revertpr: refusing commit %s: file %q matches protected path (%s)", short, f.PreviousPath, reason)
-			}
-		}
-	}
+	subject := commitSubject(p.message, p.short)
+	req := p.req
+	req.CommitMessage = fmt.Sprintf("Revert %q\n\nThis reverts commit %s.", subject, p.sha)
+	req.Title = fmt.Sprintf("Revert %q", subject)
+	req.Body = renderPRBody(a, p.sha, subject)
 
-	// 4. Clean-head invariant: fail closed if any touched file changed between C and HEAD.
-	if headSHA != "" && !strings.EqualFold(sha, headSHA) {
-		later, err := e.forge.CompareChangedFiles(ctx, repo, sha, headSHA)
+	if !p.branchReady {
+		if err := e.forge.CreateRevertBranch(ctx, req); err != nil {
+			return e.unreadable("create the revert branch", err)
+		}
+		// Read back before asking anyone to review: a forge may change a mode or a line ending.
+		written, found, err := e.forge.BranchHead(ctx, req.Repo, req.HeadBranch)
 		if err != nil {
-			return fmt.Errorf("revertpr: compare %s..%s in %s: %w", short, headSHA, repo, err)
+			return e.unreadable("read the revert branch", err)
 		}
-		touched := make(map[string]bool, len(detail.Files)*2)
-		for _, f := range detail.Files {
-			touched[cleanSlashPath(f.Path)] = true
-			if f.PreviousPath != "" {
-				touched[cleanSlashPath(f.PreviousPath)] = true
-			}
+		if !found {
+			return fmt.Errorf("revertpr: branch %s is missing after it was written", req.HeadBranch)
 		}
-		var conflicts []string
-		seenConflict := map[string]bool{}
-		for _, lf := range later {
-			norm := cleanSlashPath(lf)
-			if touched[norm] && !seenConflict[norm] {
-				seenConflict[norm] = true
-				conflicts = append(conflicts, norm)
-			}
+		if err := e.verifyBranch(ctx, p, written); err != nil {
+			return err
 		}
-		if len(conflicts) > 0 {
-			slices.Sort(conflicts)
-			return fmt.Errorf("revertpr: refusing commit %s: overlapping later edits on %s for %s", short, branch, strings.Join(conflicts, ", "))
-		}
-	}
-
-	// 5. Materialize exact inverse file actions from parent P.
-	parentSHA := detail.Parents[0]
-	actions, err := e.buildInverseActions(ctx, repo, parentSHA, detail.Files)
-	if err != nil {
-		return err
-	}
-
-	// 6. Create atomic inverse commit + Draft PR/MR.
-	subject := commitSubject(detail.Message, short)
-	req := providers.RevertPRRequest{
-		Repo:          repo,
-		BaseBranch:    branch,
-		BaseSHA:       headSHA,
-		HeadBranch:    headBranch,
-		CommitMessage: fmt.Sprintf("Revert %q\n\nThis reverts commit %s.", subject, sha),
-		Title:         fmt.Sprintf("Revert %q", subject),
-		Body:          renderPRBody(a, sha, subject),
-		Files:         actions,
 	}
 	prURL, _, err := e.forge.CreateRevertDraftPR(ctx, req)
 	if err != nil {
-		return fmt.Errorf("revertpr: create draft revert PR in %s: %w", repo, err)
+		return e.unreadable("open the draft pull request", err)
 	}
 	a.Revert.ResultURL = prURL
-	e.log.Info("revert_pr opened Draft PR", "repo", repo, "branch", headBranch, "url", prURL)
+	e.log.Info("revert_pr opened Draft PR", "repo", req.Repo, "branch", req.HeadBranch, "url", prURL)
 	if e.onOpened != nil {
 		e.onOpened(ctx, a, prURL, false)
 	}
 	return nil
 }
 
-func (e *Executor) buildInverseActions(ctx context.Context, repo, parentSHA string, files []providers.CommitFile) ([]providers.RevertFileAction, error) {
-	out := make([]providers.RevertFileAction, 0, len(files))
-	for _, f := range files {
-		switch strings.ToLower(strings.TrimSpace(f.Status)) {
-		case "added":
-			out = append(out, providers.RevertFileAction{Path: f.Path, Delete: true})
-		case "modified", "removed":
-			blob, found, err := e.forge.FileBlob(ctx, repo, parentSHA, f.Path)
-			if err != nil {
-				return nil, fmt.Errorf("revertpr: fetch parent blob %s@%s: %w", f.Path, parentSHA, err)
-			}
-			if !found {
-				return nil, fmt.Errorf("revertpr: parent blob %s not found at %s", f.Path, parentSHA)
-			}
-			out = append(out, providers.RevertFileAction{Path: f.Path, Content: blob})
-		case "renamed":
-			if f.PreviousPath == "" {
-				return nil, fmt.Errorf("revertpr: renamed file %q missing previous_path", f.Path)
-			}
-			out = append(out, providers.RevertFileAction{Path: f.Path, Delete: true})
-			blob, found, err := e.forge.FileBlob(ctx, repo, parentSHA, f.PreviousPath)
-			if err != nil {
-				return nil, fmt.Errorf("revertpr: fetch parent blob %s@%s: %w", f.PreviousPath, parentSHA, err)
-			}
-			if !found {
-				return nil, fmt.Errorf("revertpr: parent blob %s not found at %s", f.PreviousPath, parentSHA)
-			}
-			out = append(out, providers.RevertFileAction{Path: f.PreviousPath, Content: blob})
-		default:
-			return nil, fmt.Errorf("revertpr: unsupported file status %q for %q", f.Status, f.Path)
+// plan is what the checks found out: what Execute may write.
+type plan struct {
+	req         providers.RevertPRRequest // without its texts
+	sha, short  string
+	message     string
+	changes     []change // what the reverted commit did
+	openURL     string   // a pull request is already open
+	branchReady bool     // a branch already holds the exact revert
+}
+
+// check holds every refusal and only reads. Preflight and Execute both go through it.
+func (e *Executor) check(ctx context.Context, a providers.Action) (plan, error) {
+	var p plan
+	if a.Op != "revert_pr" {
+		return p, fmt.Errorf("revertpr: unsupported op %q", a.Op)
+	}
+	if e.forge == nil {
+		return p, fmt.Errorf("revertpr: revert forge client is not configured")
+	}
+	if a.Revert == nil || strings.TrimSpace(a.Revert.Repo) == "" || strings.TrimSpace(a.Revert.CommitSHA) == "" {
+		return p, fmt.Errorf("revertpr: missing server-resolved revert target")
+	}
+	repo := strings.TrimSpace(a.Revert.Repo)
+	sha := strings.TrimSpace(a.Revert.CommitSHA)
+	if !repoAllowed(repo, e.allowedRepos) {
+		return p, fmt.Errorf("revertpr: repo %q is not in allowed_repos", repo)
+	}
+	// owner/repo alone would match a repository of the same name on another forge.
+	if !onHost(a.Revert.RepoURL, e.forge.WebHost(), repo) {
+		return p, fmt.Errorf("revertpr: repo %q is not on the forge's host %q", repo, e.forge.WebHost())
+	}
+	if len(sha) < 7 {
+		return p, fmt.Errorf("revertpr: commit SHA %q is too short", sha)
+	}
+	p.short = sha[:min(len(sha), 12)]
+	p.req = providers.RevertPRRequest{Repo: repo, HeadBranch: branchPrefix + p.short}
+
+	branch, head, err := e.forge.DefaultBranch(ctx, repo)
+	if err != nil {
+		return p, e.unreadable("read the default branch", err)
+	}
+	if head == "" {
+		return p, fmt.Errorf("revertpr: default branch %s has no head commit", branch)
+	}
+	p.req.BaseBranch, p.req.BaseSHA = branch, head
+
+	url, _, found, err := e.forge.FindOpenPRByHead(ctx, repo, p.req.HeadBranch)
+	if err != nil {
+		return p, e.unreadable("look for an open pull request", err)
+	}
+	if found && url != "" {
+		p.openURL = url
+		return p, nil
+	}
+
+	detail, err := e.forge.CommitDetail(ctx, repo, sha)
+	if err != nil {
+		return p, e.unreadable("read commit "+p.short, err)
+	}
+	if !strings.HasPrefix(strings.ToLower(detail.SHA), strings.ToLower(sha)) {
+		return p, fmt.Errorf("revertpr: %s does not name one commit", p.short)
+	}
+	switch len(detail.Parents) {
+	case 0:
+		return p, fmt.Errorf("revertpr: refusing commit %s with 0 parents (root commit)", p.short)
+	case 1:
+	default:
+		return p, fmt.Errorf("revertpr: refusing merge commit %s (%d parents)", p.short, len(detail.Parents))
+	}
+	p.sha, p.message = detail.SHA, detail.Message
+	onBranch, err := e.contains(ctx, repo, detail.SHA, head)
+	if err != nil {
+		return p, e.unreadable("compare commit "+p.short+" with "+branch, err)
+	}
+	if !onBranch {
+		return p, fmt.Errorf("revertpr: commit %s is not on the default branch %s", p.short, branch)
+	}
+
+	trees := e.trees(ctx, repo)
+	if p.changes, err = trees.diff(detail.Parents[0], detail.SHA); err != nil {
+		return p, refusal("revertpr: refusing commit "+p.short, err)
+	}
+	if len(p.changes) == 0 {
+		return p, fmt.Errorf("revertpr: refusing commit %s with no changed files", p.short)
+	}
+	for _, c := range p.changes {
+		if reason, blocked := isProtectedPath(c.path, e.protectedPaths); blocked {
+			return p, fmt.Errorf("revertpr: refusing commit %s: file %q matches protected path (%s)", p.short, c.path, reason)
 		}
 	}
-	return out, nil
+
+	// No later edit: every file the commit touched is still as the commit left it.
+	var edited []string
+	for _, c := range p.changes {
+		then, err := trees.at(detail.SHA, c.path)
+		if err != nil {
+			return p, refusal("revertpr", err)
+		}
+		now, err := trees.at(head, c.path)
+		if err != nil {
+			return p, refusal("revertpr", err)
+		}
+		if then != now {
+			edited = append(edited, c.path)
+		}
+	}
+	if len(edited) > 0 {
+		more := ""
+		if len(edited) > maxNamed {
+			more = fmt.Sprintf(" and %d more", len(edited)-maxNamed)
+			edited = edited[:maxNamed]
+		}
+		return p, fmt.Errorf("revertpr: refusing commit %s: later edits on %s for %s%s", p.short, branch, strings.Join(edited, ", "), more)
+	}
+
+	for _, c := range p.changes {
+		f := providers.RevertFileAction{
+			Path: c.path, Delete: c.before.SHA == "",
+			Mode: c.before.Mode, SHA: c.before.SHA, BaseMode: c.after.Mode,
+		}
+		if err := e.forge.CheckRevertFile(f); err != nil {
+			return p, fmt.Errorf("revertpr: refusing commit %s: %w", p.short, err)
+		}
+		p.req.Files = append(p.req.Files, f)
+	}
+
+	existing, found, err := e.forge.BranchHead(ctx, repo, p.req.HeadBranch)
+	if err != nil {
+		return p, e.unreadable("read the revert branch", err)
+	}
+	if found {
+		if err := e.verifyBranch(ctx, p, existing); err != nil {
+			return p, err
+		}
+		p.branchReady = true
+	}
+	return p, nil
+}
+
+func (e *Executor) contains(ctx context.Context, repo, commit, head string) (bool, error) {
+	if strings.EqualFold(commit, head) {
+		return true, nil
+	}
+	return e.forge.IsAncestor(ctx, repo, commit, head)
+}
+
+// verifyBranch accepts the revert branch only when it is one commit on the default branch's
+// history that does exactly the inverse of the reverted commit. It never changes the branch.
+func (e *Executor) verifyBranch(ctx context.Context, p plan, tip string) error {
+	other := fmt.Errorf("revertpr: branch %s does not hold exactly this revert; it is left as it is, delete it to try again", p.req.HeadBranch)
+	detail, err := e.forge.CommitDetail(ctx, p.req.Repo, tip)
+	if err != nil {
+		return e.unreadable("read the revert branch", err)
+	}
+	if len(detail.Parents) != 1 {
+		return other
+	}
+	onBranch, err := e.contains(ctx, p.req.Repo, detail.Parents[0], p.req.BaseSHA)
+	if err != nil {
+		return e.unreadable("compare the revert branch with "+p.req.BaseBranch, err)
+	}
+	if !onBranch {
+		return other
+	}
+	got, err := e.trees(ctx, p.req.Repo).diff(detail.Parents[0], tip)
+	if err != nil {
+		return refusal(other.Error(), err)
+	}
+	want := slices.Clone(p.changes)
+	for i := range want {
+		want[i].before, want[i].after = want[i].after, want[i].before
+	}
+	if !slices.Equal(got, want) {
+		return other
+	}
+	return nil
+}
+
+// refusal prefixes a reason, except the forge's failures, which already read whole.
+func refusal(prefix string, err error) error {
+	var fe *forgeError
+	if errors.As(err, &fe) {
+		return fe
+	}
+	return fmt.Errorf("%s: %w", prefix, err)
+}
+
+// forgeError keeps the forge's answer, which is long and written by the server, out of what
+// people read. The log has it.
+type forgeError struct {
+	what string
+	err  error
+}
+
+func (e *forgeError) Error() string {
+	return "revertpr: cannot " + e.what + " (the RunLore log has the forge's answer)"
+}
+
+func (e *forgeError) Unwrap() error { return e.err }
+
+func (e *Executor) unreadable(what string, err error) error {
+	e.log.Warn("revert_pr forge request failed", "what", what, "err", err)
+	return &forgeError{what: what, err: err}
 }
 
 func renderPRBody(a providers.Action, sha, subject string) string {
@@ -308,16 +410,26 @@ func commitSubject(msg, fallback string) string {
 }
 
 func repoAllowed(repo string, allowed []string) bool {
-	target := strings.ToLower(strings.TrimSpace(repo))
+	target := providers.FoldASCII(strings.TrimSpace(repo))
 	if target == "" {
 		return false
 	}
 	for _, entry := range allowed {
-		if strings.ToLower(strings.TrimSpace(entry)) == target {
+		if providers.FoldASCII(strings.TrimSpace(entry)) == target {
 			return true
 		}
 	}
 	return false
+}
+
+// onHost reports whether repoURL is repo on host.
+func onHost(repoURL, host, repo string) bool {
+	u, err := url.Parse(repoURL)
+	if err != nil || host == "" || u.Scheme != "https" || u.User != nil {
+		return false
+	}
+	path := providers.FoldASCII(strings.Trim(u.Path, "/"))
+	return providers.FoldASCII(u.Hostname()) == host && path != "" && path == providers.FoldASCII(repo)
 }
 
 func cleanSlashPath(p string) string {

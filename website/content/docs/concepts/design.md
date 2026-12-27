@@ -369,10 +369,12 @@ none of this was a retrofit.
 > **Draft** revert PR/MR for a single server-observed GitOps commit (`what_changed` only, never
 > `source_repos`). The executor fails closed on merge commits, root commits, >50 changed files,
 > any file matching built-in (`flux-system`, `kube-system`, `.github/**`, `.gitlab-ci.yml`,
-> `.gitlab/**`) or operator `protected_paths`, overlapping later edits between the commit and
-> `HEAD`, empty `allowed_repos`, or missing credentials (dedicated `actions.revert_pr.forge`
-> credentials required unless `reuse_forge_credentials: true` is opted in explicitly). Human
-> review and merge on the forge is always required.
+> `.gitlab/**`) or operator `protected_paths`, a commit that is not on the default branch, a
+> repository that is not on the forge's host, later edits to a touched file (content or mode, compared
+> by blob hash), and empty `allowed_repos`. Credentials are dedicated (`actions.revert_pr.forge`)
+> unless `reuse_forge_credentials: true` is opted in explicitly, and `serve` refuses to start when
+> they cannot be used. The same checks run without writing (`Preflight`). Human review and merge on
+> the forge is always required.
 
 ## 7. Provider abstraction
 

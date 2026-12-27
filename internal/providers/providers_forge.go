@@ -375,11 +375,15 @@ type RelatedEntry struct {
 // Ref is a URL handle to a created issue or PR.
 type Ref struct{ URL string }
 
-// CommitFile describes one file modified by a single Git commit.
-type CommitFile struct {
-	Path         string
-	Status       string // "added" | "modified" | "removed" | "renamed"
-	PreviousPath string // populated when Status == "renamed"
+// FoldASCII lowercases a repository path or a host name before an authorisation compares it.
+// It returns "" for anything outside ASCII: Unicode folding and IDNA disagree there.
+func FoldASCII(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return ""
+		}
+	}
+	return strings.ToLower(s)
 }
 
 // CommitDetail describes a single Git commit fetched from a forge API.
@@ -387,18 +391,35 @@ type CommitDetail struct {
 	SHA     string
 	Parents []string
 	Message string
-	Files   []CommitFile
 }
 
-// RevertFileAction describes one atomic file mutation in a deterministic revert commit.
+// TreeDir names one directory of a commit.
+type TreeDir struct {
+	Commit string
+	Path   string // "" for the root
+	SHA    string // the directory's tree object, "" for the root
+}
+
+// TreeEntry is one name in a Git directory.
+type TreeEntry struct {
+	Name string
+	Mode string // "100644", "100755", "120000", "160000" or "040000"
+	Type string // "blob", "tree" or "commit" (a submodule)
+	SHA  string
+}
+
+// RevertFileAction describes one file mutation in a deterministic revert commit. It names
+// content by its blob hash, so a restored file is byte for byte the parent's.
 type RevertFileAction struct {
-	Path    string
-	Delete  bool   // true => delete Path; false => restore Content at Path
-	Content []byte // exact parent blob bytes when Delete is false
+	Path     string
+	Delete   bool   // true => delete Path; false => restore Mode and SHA at Path
+	Mode     string // mode to restore
+	SHA      string // blob to restore
+	BaseMode string // mode of the file at BaseSHA, "" when it is not there
 }
 
-// RevertPRRequest carries the parameters to atomically create a revert branch,
-// single inverse commit, and Draft PR/MR on a forge.
+// RevertPRRequest carries the parameters to create a revert branch holding a single
+// inverse commit on top of BaseSHA, and its Draft PR/MR.
 type RevertPRRequest struct {
 	Repo          string
 	BaseBranch    string
@@ -413,11 +434,21 @@ type RevertPRRequest struct {
 // RevertForge is the minimal forge API surface required by the pure-Go
 // deterministic revert_pr executor. Implemented by both GitHub and GitLab.
 type RevertForge interface {
+	// WebHost is the host name, without a port, that serves this forge's repositories.
+	WebHost() string
 	DefaultBranch(ctx context.Context, repo string) (branch, headSHA string, err error)
 	CommitDetail(ctx context.Context, repo, sha string) (CommitDetail, error)
-	CompareChangedFiles(ctx context.Context, repo, baseSHA, headSHA string) ([]string, error)
-	FileBlob(ctx context.Context, repo, ref, path string) ([]byte, bool, error)
+	// IsAncestor reports whether the commit ancestor is part of descendant's history.
+	IsAncestor(ctx context.Context, repo, ancestor, descendant string) (bool, error)
+	// ListDir returns every entry of dir, or an error: never a part of them.
+	ListDir(ctx context.Context, repo string, dir TreeDir) ([]TreeEntry, error)
+	BranchHead(ctx context.Context, repo, branch string) (sha string, found bool, err error)
 	FindOpenPRByHead(ctx context.Context, repo, headBranch string) (url string, number int, found bool, err error)
+	// CheckRevertFile says why this forge's API cannot write f exactly, or nil.
+	CheckRevertFile(f RevertFileAction) error
+	// CreateRevertBranch creates req.HeadBranch, which must not exist, with one commit.
+	CreateRevertBranch(ctx context.Context, req RevertPRRequest) error
+	// CreateRevertDraftPR opens a Draft PR/MR from req.HeadBranch.
 	CreateRevertDraftPR(ctx context.Context, req RevertPRRequest) (url string, number int, err error)
 }
 

@@ -209,13 +209,14 @@ func TestRepeatCommentStillReadsBack(t *testing.T) {
 	}
 }
 
-// mailReads write nothing (WithLogger only configures). CreateRevertDraftPR (revert.go) is
-// left out of the table on purpose: it restores files byte for byte, and only its
-// description is masked, by request. Its own test covers it.
+// mailReads write nothing (WithLogger only configures; WebHost and CheckRevertFile ask
+// nothing). CreateRevertBranch and CreateRevertDraftPR (revert.go) are left out of the table
+// on purpose: a revert restores files byte for byte, and only its texts are masked, by
+// request. TestRevertBodyHidesEmail in internal/executor/revertpr covers them.
 var mailReads = []string{
-	"CommitDetail", "CompareChangedFiles", "CreateRevertDraftPR", "DefaultBranch", "FileBlob",
-	"FindOpenPRByHead", "IsPROpen", "ListClosedUnmergedPRsByLabel", "ListIssuesByLabel",
-	"ListPRsByLabel", "WithLogger",
+	"BranchHead", "CheckRevertFile", "CommitDetail", "CreateRevertBranch", "CreateRevertDraftPR",
+	"DefaultBranch", "FindOpenPRByHead", "IsAncestor", "IsPROpen", "ListClosedUnmergedPRsByLabel",
+	"ListDir", "ListIssuesByLabel", "ListPRsByLabel", "WebHost", "WithLogger",
 }
 
 func TestForgeWritesComplete(t *testing.T) {

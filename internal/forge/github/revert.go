@@ -4,7 +4,6 @@ package github
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -31,6 +30,21 @@ func encodeGitHubContentPath(p string) string {
 	return strings.Join(segs, "/")
 }
 
+// WebHost is the host that serves the repositories behind the configured API URL.
+func (c *Client) WebHost() string {
+	u, err := url.Parse(c.baseURL)
+	if err != nil {
+		return ""
+	}
+	host := providers.FoldASCII(u.Hostname())
+	// github.com and GitHub Enterprise Cloud serve their API on an "api." subdomain;
+	// Enterprise Server serves it under /api/v3 on the web host itself.
+	if host == "api.github.com" || strings.HasSuffix(host, ".ghe.com") {
+		host = strings.TrimPrefix(host, "api.")
+	}
+	return host
+}
+
 // DefaultBranch resolves the repository's default branch name and its current HEAD SHA.
 func (c *Client) DefaultBranch(ctx context.Context, repo string) (branch, headSHA string, err error) {
 	owner, name, err := splitGitHubRepo(repo)
@@ -46,18 +60,37 @@ func (c *Client) DefaultBranch(ctx context.Context, repo string) (branch, headSH
 	if meta.DefaultBranch == "" {
 		return "", "", fmt.Errorf("github repo %s returned empty default_branch", repo)
 	}
+	head, found, err := c.BranchHead(ctx, repo, meta.DefaultBranch)
+	if err != nil {
+		return "", "", err
+	}
+	if !found {
+		return "", "", fmt.Errorf("github repo %s has no branch %s", repo, meta.DefaultBranch)
+	}
+	return meta.DefaultBranch, head, nil
+}
+
+// BranchHead returns the commit branch points at, or found=false when there is none.
+func (c *Client) BranchHead(ctx context.Context, repo, branch string) (sha string, found bool, err error) {
+	owner, name, err := splitGitHubRepo(repo)
+	if err != nil {
+		return "", false, err
+	}
 	var ref struct {
 		Object struct {
 			SHA string `json:"sha"`
 		} `json:"object"`
 	}
-	if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/git/ref/heads/%s", owner, name, url.PathEscape(meta.DefaultBranch)), nil, &ref); err != nil {
-		return "", "", err
+	if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/git/ref/heads/%s", owner, name, encodeGitHubContentPath(branch)), nil, &ref); err != nil {
+		if isNotFound(err) {
+			return "", false, nil
+		}
+		return "", false, err
 	}
-	return meta.DefaultBranch, ref.Object.SHA, nil
+	return ref.Object.SHA, true, nil
 }
 
-// CommitDetail fetches a single commit's parents, message, and touched files.
+// CommitDetail fetches a single commit's parents and message.
 func (c *Client) CommitDetail(ctx context.Context, repo, sha string) (providers.CommitDetail, error) {
 	owner, name, err := splitGitHubRepo(repo)
 	if err != nil {
@@ -71,11 +104,6 @@ func (c *Client) CommitDetail(ctx context.Context, repo, sha string) (providers.
 		Commit struct {
 			Message string `json:"message"`
 		} `json:"commit"`
-		Files []struct {
-			Filename         string `json:"filename"`
-			Status           string `json:"status"`
-			PreviousFilename string `json:"previous_filename"`
-		} `json:"files"`
 	}
 	if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/commits/%s", owner, name, url.PathEscape(sha)), nil, &raw); err != nil {
 		return providers.CommitDetail{}, err
@@ -84,92 +112,93 @@ func (c *Client) CommitDetail(ctx context.Context, repo, sha string) (providers.
 	for _, p := range raw.Parents {
 		parents = append(parents, p.SHA)
 	}
-	files := make([]providers.CommitFile, 0, len(raw.Files))
-	for _, f := range raw.Files {
-		files = append(files, providers.CommitFile{
-			Path:         f.Filename,
-			Status:       f.Status,
-			PreviousPath: f.PreviousFilename,
-		})
-	}
-	return providers.CommitDetail{
-		SHA:     raw.SHA,
-		Parents: parents,
-		Message: raw.Commit.Message,
-		Files:   files,
-	}, nil
+	return providers.CommitDetail{SHA: raw.SHA, Parents: parents, Message: raw.Commit.Message}, nil
 }
 
-// CompareChangedFiles returns all file paths modified between baseSHA and headSHA.
-func (c *Client) CompareChangedFiles(ctx context.Context, repo, baseSHA, headSHA string) ([]string, error) {
+// IsAncestor reports whether ancestor is part of descendant's history.
+func (c *Client) IsAncestor(ctx context.Context, repo, ancestor, descendant string) (bool, error) {
+	owner, name, err := splitGitHubRepo(repo)
+	if err != nil {
+		return false, err
+	}
+	var cmp struct {
+		Status    string `json:"status"`
+		MergeBase struct {
+			SHA string `json:"sha"`
+		} `json:"merge_base_commit"`
+	}
+	// per_page=1 keeps the answer small: only the relation is read, never the lists.
+	p := fmt.Sprintf("/repos/%s/%s/compare/%s...%s?per_page=1", owner, name, url.PathEscape(ancestor), url.PathEscape(descendant))
+	if err := c.do(ctx, http.MethodGet, p, nil, &cmp); err != nil {
+		return false, err
+	}
+	return (cmp.Status == "ahead" || cmp.Status == "identical") && strings.EqualFold(cmp.MergeBase.SHA, ancestor), nil
+}
+
+// treeSHA returns the root tree of a commit.
+func (c *Client) treeSHA(ctx context.Context, owner, name, commit string) (string, error) {
+	var out struct {
+		Tree struct {
+			SHA string `json:"sha"`
+		} `json:"tree"`
+	}
+	if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/git/commits/%s", owner, name, url.PathEscape(commit)), nil, &out); err != nil {
+		return "", err
+	}
+	return out.Tree.SHA, nil
+}
+
+// ListDir returns the entries of one directory. A listing GitHub cut is an error.
+func (c *Client) ListDir(ctx context.Context, repo string, dir providers.TreeDir) ([]providers.TreeEntry, error) {
 	owner, name, err := splitGitHubRepo(repo)
 	if err != nil {
 		return nil, err
 	}
-	var raw struct {
-		Files []struct {
-			Filename         string `json:"filename"`
-			PreviousFilename string `json:"previous_filename"`
-		} `json:"files"`
-	}
-	path := fmt.Sprintf("/repos/%s/%s/compare/%s...%s", owner, name, url.PathEscape(baseSHA), url.PathEscape(headSHA))
-	if err := c.do(ctx, http.MethodGet, path, nil, &raw); err != nil {
-		return nil, err
-	}
-	seen := map[string]bool{}
-	out := make([]string, 0, len(raw.Files))
-	for _, f := range raw.Files {
-		if f.Filename != "" && !seen[f.Filename] {
-			seen[f.Filename] = true
-			out = append(out, f.Filename)
-		}
-		if f.PreviousFilename != "" && !seen[f.PreviousFilename] {
-			seen[f.PreviousFilename] = true
-			out = append(out, f.PreviousFilename)
+	sha := dir.SHA
+	if sha == "" {
+		if sha, err = c.treeSHA(ctx, owner, name, dir.Commit); err != nil {
+			return nil, err
 		}
 	}
-	return out, nil
+	out, complete, err := c.tree(ctx, owner, name, url.PathEscape(sha))
+	if err == nil && !complete {
+		err = fmt.Errorf("github tree %s of %s is too large to list in full", sha, repo)
+	}
+	return out, err
 }
 
-// FileBlob returns the exact bytes of filePath at ref, or (nil, false, nil) if absent.
-func (c *Client) FileBlob(ctx context.Context, repo, ref, filePath string) ([]byte, bool, error) {
+// ListTree returns every entry of a commit, named by its full path. complete is false when
+// GitHub cut the listing (over 100,000 entries or 7 MB).
+func (c *Client) ListTree(ctx context.Context, repo, commit string) (entries []providers.TreeEntry, complete bool, err error) {
 	owner, name, err := splitGitHubRepo(repo)
 	if err != nil {
 		return nil, false, err
 	}
-	var raw struct {
-		SHA      string `json:"sha"`
-		Encoding string `json:"encoding"`
-		Content  string `json:"content"`
-	}
-	p := fmt.Sprintf("/repos/%s/%s/contents/%s?ref=%s", owner, name, encodeGitHubContentPath(filePath), url.QueryEscape(ref))
-	if err := c.do(ctx, http.MethodGet, p, nil, &raw); err != nil {
-		if isNotFound(err) {
-			return nil, false, nil
-		}
+	sha, err := c.treeSHA(ctx, owner, name, commit)
+	if err != nil {
 		return nil, false, err
 	}
-	// Files >1 MiB omit inline content on the contents API; fall back to git/blobs.
-	if raw.Content == "" && raw.SHA != "" {
-		var blob struct {
-			Encoding string `json:"encoding"`
-			Content  string `json:"content"`
-		}
-		if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/git/blobs/%s", owner, name, url.PathEscape(raw.SHA)), nil, &blob); err != nil {
-			return nil, false, err
-		}
-		raw.Encoding = blob.Encoding
-		raw.Content = blob.Content
+	return c.tree(ctx, owner, name, url.PathEscape(sha)+"?recursive=1")
+}
+
+func (c *Client) tree(ctx context.Context, owner, name, which string) (entries []providers.TreeEntry, complete bool, err error) {
+	var raw struct {
+		Tree []struct {
+			Path string `json:"path"`
+			Mode string `json:"mode"`
+			Type string `json:"type"`
+			SHA  string `json:"sha"`
+		} `json:"tree"`
+		Truncated bool `json:"truncated"`
 	}
-	if raw.Encoding == "base64" {
-		cleaned := strings.ReplaceAll(raw.Content, "\n", "")
-		data, err := base64.StdEncoding.DecodeString(cleaned)
-		if err != nil {
-			return nil, false, fmt.Errorf("decode base64 blob %s: %w", filePath, err)
-		}
-		return data, true, nil
+	if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/git/trees/%s", owner, name, which), nil, &raw); err != nil {
+		return nil, false, err
 	}
-	return []byte(raw.Content), true, nil
+	entries = make([]providers.TreeEntry, 0, len(raw.Tree))
+	for _, e := range raw.Tree {
+		entries = append(entries, providers.TreeEntry{Name: e.Path, Mode: e.Mode, Type: e.Type, SHA: e.SHA})
+	}
+	return entries, !raw.Truncated, nil
 }
 
 // FindOpenPRByHead returns an existing open PR for headBranch if one exists.
@@ -192,69 +221,44 @@ func (c *Client) FindOpenPRByHead(ctx context.Context, repo, headBranch string) 
 	return prs[0].HTMLURL, prs[0].Number, true, nil
 }
 
-// CreateRevertDraftPR atomically builds a single inverse commit via the GitHub
-// Git Data API (blobs -> tree -> commit -> ref) and opens a Draft pull request.
-func (c *Client) CreateRevertDraftPR(ctx context.Context, req providers.RevertPRRequest) (string, int, error) {
+// CheckRevertFile accepts every file: the Git Data API writes any mode.
+func (c *Client) CheckRevertFile(providers.RevertFileAction) error { return nil }
+
+// CreateRevertBranch builds a single inverse commit on req.BaseSHA via the GitHub Git Data
+// API (tree -> commit -> ref). Restored files reuse the parent's blobs, so no content is sent.
+func (c *Client) CreateRevertBranch(ctx context.Context, req providers.RevertPRRequest) error {
 	owner, name, err := splitGitHubRepo(req.Repo)
 	if err != nil {
-		return "", 0, err
+		return err
 	}
-	// 1. Fetch base commit's tree SHA.
-	var baseCommit struct {
-		Tree struct {
-			SHA string `json:"sha"`
-		} `json:"tree"`
+	baseTree, err := c.treeSHA(ctx, owner, name, req.BaseSHA)
+	if err != nil {
+		return err
 	}
-	if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/git/commits/%s", owner, name, url.PathEscape(req.BaseSHA)), nil, &baseCommit); err != nil {
-		return "", 0, err
-	}
-	// 2. Create blobs for restored files and assemble tree entries (sha: null deletes).
 	type treeEntry struct {
 		Path string  `json:"path"`
 		Mode string  `json:"mode"`
 		Type string  `json:"type"`
-		SHA  *string `json:"sha"`
+		SHA  *string `json:"sha"` // null deletes
 	}
 	entries := make([]treeEntry, 0, len(req.Files))
 	for _, f := range req.Files {
 		if f.Delete {
-			entries = append(entries, treeEntry{
-				Path: f.Path,
-				Mode: "100644",
-				Type: "blob",
-				SHA:  nil,
-			})
+			entries = append(entries, treeEntry{Path: f.Path, Mode: f.BaseMode, Type: "blob"})
 			continue
 		}
-		var blobOut struct {
-			SHA string `json:"sha"`
-		}
-		err := c.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/git/blobs", owner, name), map[string]any{
-			"content":  base64.StdEncoding.EncodeToString(f.Content),
-			"encoding": "base64",
-		}, &blobOut)
-		if err != nil {
-			return "", 0, err
-		}
-		sha := blobOut.SHA
-		entries = append(entries, treeEntry{
-			Path: f.Path,
-			Mode: "100644",
-			Type: "blob",
-			SHA:  &sha,
-		})
+		sha := f.SHA
+		entries = append(entries, treeEntry{Path: f.Path, Mode: f.Mode, Type: "blob", SHA: &sha})
 	}
-	// 3. Create new tree atop base tree.
 	var newTree struct {
 		SHA string `json:"sha"`
 	}
 	if err := c.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/git/trees", owner, name), map[string]any{
-		"base_tree": baseCommit.Tree.SHA,
+		"base_tree": baseTree,
 		"tree":      entries,
 	}, &newTree); err != nil {
-		return "", 0, err
+		return err
 	}
-	// 4. Create atomic revert commit.
 	var newCommit struct {
 		SHA string `json:"sha"`
 	}
@@ -263,16 +267,21 @@ func (c *Client) CreateRevertDraftPR(ctx context.Context, req providers.RevertPR
 		"tree":    newTree.SHA,
 		"parents": []string{req.BaseSHA},
 	}, &newCommit); err != nil {
-		return "", 0, err
+		return err
 	}
-	// 5. Create branch ref pointing to the new commit.
-	if err := c.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/git/refs", owner, name), map[string]any{
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/git/refs", owner, name), map[string]any{
 		"ref": "refs/heads/" + req.HeadBranch,
 		"sha": newCommit.SHA,
-	}, nil); err != nil {
+	}, nil)
+}
+
+// CreateRevertDraftPR opens a Draft pull request from the revert branch.
+func (c *Client) CreateRevertDraftPR(ctx context.Context, req providers.RevertPRRequest) (string, int, error) {
+	owner, name, err := splitGitHubRepo(req.Repo)
+	if err != nil {
 		return "", 0, err
 	}
-	// 6. Open Draft PR (draft: true is hardcoded; never auto-ready).
+	// draft: true is hardcoded; never auto-ready.
 	var pr struct {
 		HTMLURL string `json:"html_url"`
 		Number  int    `json:"number"`

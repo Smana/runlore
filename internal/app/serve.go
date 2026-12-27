@@ -194,7 +194,10 @@ func RunServe(version string, args []string) error {
 	}
 	metrics := telemetry.NewMetrics() // bound to global provider (no-op when disabled)
 
-	revertExec := BuildRevertExecutor(cfg, aud, onRevertOpened, log)
+	revertExec, err := BuildRevertExecutor(cfg, aud, onRevertOpened, log)
+	if err != nil {
+		return err
+	}
 	executor = CombineExecutors(executor, revertExec)
 	execForActions := executor
 	if executor != nil {

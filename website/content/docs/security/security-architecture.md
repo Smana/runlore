@@ -54,7 +54,17 @@ There is no `delete`, no `apply`, no `exec`, and no cluster-mutating MCP tool. A
 - **Pure-Go deterministic Draft PR/MR only:** `internal/executor/revertpr` never shells out to `git`
   and never auto-merges. It fails closed on merge/root commits, >50 files, protected paths
   (`flux-system`, `kube-system`, `.github/**`, `.gitlab-ci.yml`, `.gitlab/**`, plus operator
-  `protected_paths`), overlapping later edits on `HEAD`, or empty `allowed_repos`.
+  `protected_paths`), submodules, a file and a directory changing places, or empty `allowed_repos`.
+- **One commit, on the right branch:** the repository must be in `allowed_repos` **and** on the
+  forge's own host, and the commit must be on the default branch.
+- **No later edit is undone:** every file the commit touched must have, at the head of the default
+  branch, the same content and mode as at that commit. RunLore compares blob hashes in Git trees,
+  not a file list the forge may cut.
+- **Exact restore:** content and mode come from the parent commit. GitLab's API cannot create a
+  symbolic link, so that revert is refused there. The new branch is read back before the pull request
+  is opened.
+- **Nothing is deleted or overwritten:** a branch left by a failed attempt is reused only when it is
+  one commit on the default branch's history holding exactly this revert.
 - **Credential separation:** requires dedicated `actions.revert_pr.forge` credentials unless the
   operator explicitly opts in with `reuse_forge_credentials: true`.
 
