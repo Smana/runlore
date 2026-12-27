@@ -290,6 +290,13 @@ lines here are shared.)*
 
 ---
 
+## RunLore says it could not read its memory
+
+| signal | meaning | fix |
+|---|---|---|
+| a chat message "RunLore could not read its memory", a `<ledger_path>.unreadable-<UTC time>` file, `msg="outcome ledger could not be read: set aside, starting empty"` | the ledger could not be read after three tries, or held no valid line. RunLore renamed it and started empty: past findings, votes and silences are not applied. The three newest set-aside files are kept | see the cause in `msg="outcome ledger: set aside"`, `err=`. Fix it, stop RunLore, move the set-aside file back to `outcome.ledger_path` (this replaces what was recorded since), then start RunLore |
+| `msg="outcome ledger disabled: it cannot be read or set aside"` | the file could not be renamed either. RunLore runs without a ledger: no recurrence, votes or silences | check that the volume is mounted and that RunLore can write to the ledger's directory, then restart |
+
 ## `/readyz` never goes green
 
 `/readyz` is gated by **catalog warmth** (`internal/app/runtime.go`) — deliberately **not** by

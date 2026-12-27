@@ -332,6 +332,7 @@ config:
   #     SAME persistent volume. With persistence disabled they get separate ephemeral
   #     volumes and `lore curate`'s Queue + Recurrence passes read an empty ledger
   #     (the command warns loudly at startup when the ledger it sees is absent/empty).
+  #   forget_after: 4320h   # a trigger not seen for six months is forgotten. 0 keeps everything.
   # notify:
   #   slack:
   #     # Option A — incoming webhook (simplest):

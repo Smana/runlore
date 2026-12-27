@@ -407,6 +407,14 @@ recall decay; **must be on the PVC** to compound (see [Upgrade & Uninstall]({{< 
 Also records the human 👍/👎 ratings when `notify.slack.feedback_buttons` is enabled (see
 [`notify`](#notify--where-findings-go) below).
 
+`forget_after` (**`4320h`**, six months) - a trigger not seen for this long is forgotten when the
+ledger is loaded: its count, votes and silence are dropped. A silence still running keeps its trigger.
+What was already counted for a catalog entry stays counted. `0` keeps everything.
+
+A ledger that cannot be read does not stop RunLore. It is renamed to
+`<ledger_path>.unreadable-<UTC time>` and RunLore starts with an empty one (see
+[Troubleshooting]({{< relref "../operations/troubleshooting.md" >}})).
+
 ### `actions` — the autonomy ladder (off by default)
 - `mode` — `off` (default) · `suggest` · `approve` · `auto` (experimental, frozen/not recommended).
 - `allow` — the envelope: `reversible_only`, `namespaces` (allowlist — **empty permits nothing**),
