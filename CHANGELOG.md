@@ -14,6 +14,27 @@ Read the ⚠ BREAKING CHANGES section of every release you cross; the migration 
 are spelled out under
 [Upgrade & Uninstall](https://runlore.io/docs/operations/upgrade-uninstall/).
 
+## [0.23.0](https://github.com/Smana/runlore/compare/v0.22.0...v0.23.0) (2026-12-27)
+
+
+### Features
+
+* **investigate:** compute confidence from facts, next to the model's ([#687](https://github.com/Smana/runlore/issues/687)) ([5aa2e82](https://github.com/Smana/runlore/commit/5aa2e822f47d8f160d20a1a2596fefb0f05d2c16))
+* **investigate:** name what an investigation could not check ([#681](https://github.com/Smana/runlore/issues/681)) ([419b94d](https://github.com/Smana/runlore/commit/419b94d655e8f2a126fe48e60adfd274cccdbdf7))
+
+
+### Bug Fixes
+
+* **argocd,aws:** report what is deployed, and every node group ([#682](https://github.com/Smana/runlore/issues/682)) ([00258b2](https://github.com/Smana/runlore/commit/00258b2a635270e5afdc6f8c567265c50bca866e))
+* **investigate:** Kubernetes tools say what they do not know ([#686](https://github.com/Smana/runlore/issues/686)) ([d1cc5d8](https://github.com/Smana/runlore/commit/d1cc5d8d2f7bd50339ca9e299fbe0cff57913731))
+* **investigate:** let code decide what is reversible ([#684](https://github.com/Smana/runlore/issues/684)) ([783c858](https://github.com/Smana/runlore/commit/783c858579be500566b9ab9a20b7fe61460f0d1d))
+* **whatchanged:** name the commit a change really comes from ([#685](https://github.com/Smana/runlore/issues/685)) ([545b887](https://github.com/Smana/runlore/commit/545b88747aea376a46a9645d51aa6f5095c5cf5c))
+
+
+### Documentation
+
+* **superpowers:** spec and plan for evidence people can trust ([#680](https://github.com/Smana/runlore/issues/680)) ([9ce318e](https://github.com/Smana/runlore/commit/9ce318e0b01ef54207f10237a5b4576df28d1ef6))
+
 ## [0.22.0](https://github.com/Smana/runlore/compare/v0.21.0...v0.22.0) (2026-12-27)
 
 
