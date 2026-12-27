@@ -62,8 +62,8 @@ func (f fakeReader) ListEvents(context.Context, string, string, string) ([]strin
 
 func TestProviderChanges(t *testing.T) {
 	r := fakeReader{apps: []application{
-		{Name: "harbor", Namespace: "argocd", RepoURL: "https://github.com/org/repo", Path: "apps/harbor", Revision: "newsha", PrevRevision: "oldsha"},
-		{Name: "incomplete", Namespace: "argocd", RepoURL: "", Revision: "x"}, // skipped: no repoURL
+		{Name: "harbor", Namespace: "argocd", Sources: []appSource{{RepoURL: "https://github.com/org/repo", Path: "apps/harbor", Revision: "newsha", PrevRevision: "oldsha"}}},
+		{Name: "incomplete", Namespace: "argocd", Sources: []appSource{{RepoURL: "", Revision: "x"}}}, // skipped: no repoURL
 	}}
 	p := New(r, &whatchanged.Differ{})
 	changes, err := p.Changes(context.Background(), providers.TimeWindow{}, providers.Selector{})
@@ -92,7 +92,7 @@ func TestProviderChangesMultiSource(t *testing.T) {
 	// A multi-source app (its source fields populated from spec.sources[0] by the
 	// reader) must yield a Change, not be silently dropped.
 	r := fakeReader{apps: []application{
-		{Name: "multi", Namespace: "argocd", RepoURL: "https://github.com/org/manifests", Path: "apps/multi", Revision: "newsha", PrevRevision: "oldsha"},
+		{Name: "multi", Namespace: "argocd", Sources: []appSource{{RepoURL: "https://github.com/org/manifests", Path: "apps/multi", Revision: "newsha", PrevRevision: "oldsha"}}},
 	}}
 	p := New(r, &whatchanged.Differ{})
 	changes, err := p.Changes(context.Background(), providers.TimeWindow{}, providers.Selector{})
@@ -116,8 +116,7 @@ func TestProviderChangesDestNamespace(t *testing.T) {
 	deployedAt := time.Date(2026, 7, 1, 14, 2, 0, 0, time.UTC)
 	r := fakeReader{apps: []application{{
 		Name: "harbor", Namespace: "argocd", DestNamespace: "harbor",
-		RepoURL: "https://github.com/org/repo", Path: "apps/harbor",
-		Revision: "newsha", PrevRevision: "oldsha", DeployedAt: deployedAt,
+		Sources: []appSource{{RepoURL: "https://github.com/org/repo", Path: "apps/harbor", Revision: "newsha", PrevRevision: "oldsha", DeployedAt: deployedAt}}, DeployedAt: deployedAt,
 	}}}
 	p := New(r, &whatchanged.Differ{})
 	changes, err := p.Changes(context.Background(), providers.TimeWindow{}, providers.Selector{Namespace: "harbor"})
@@ -136,7 +135,7 @@ func TestProviderChangesDestNamespace(t *testing.T) {
 // neither lives in nor targets still resolves it by name across namespaces (B2).
 func TestProviderChangesNamespaceNameFallback(t *testing.T) {
 	r := fakeReader{apps: []application{
-		{Name: "harbor", Namespace: "argocd", DestNamespace: "harbor", RepoURL: "u", Revision: "a"},
+		{Name: "harbor", Namespace: "argocd", DestNamespace: "harbor", Sources: []appSource{{RepoURL: "u", Revision: "a"}}},
 	}}
 	p := New(r, &whatchanged.Differ{})
 	changes, err := p.Changes(context.Background(), providers.TimeWindow{}, providers.Selector{Namespace: "elsewhere", Name: "harbor"})
@@ -150,8 +149,8 @@ func TestProviderChangesNamespaceNameFallback(t *testing.T) {
 
 func TestProviderChangesSelector(t *testing.T) {
 	r := fakeReader{apps: []application{
-		{Name: "harbor", Namespace: "argocd", RepoURL: "u", Revision: "a"},
-		{Name: "infra", Namespace: "argocd", RepoURL: "u", Revision: "b"},
+		{Name: "harbor", Namespace: "argocd", Sources: []appSource{{RepoURL: "u", Revision: "a"}}},
+		{Name: "infra", Namespace: "argocd", Sources: []appSource{{RepoURL: "u", Revision: "b"}}},
 	}}
 	p := New(r, &whatchanged.Differ{})
 	changes, err := p.Changes(context.Background(), providers.TimeWindow{}, providers.Selector{Name: "infra"})
@@ -270,8 +269,7 @@ func TestProviderChangesTimeWindow(t *testing.T) {
 	dir, head := buildMultiCommitRepo(t)
 	r := fakeReader{apps: []application{{
 		Name: "harbor", Namespace: "argocd", DestNamespace: "harbor",
-		RepoURL: dir, Path: "apps/harbor",
-		Revision: head, PrevRevision: "oldsha", DeployedAt: time.Unix(2000, 0),
+		Sources: []appSource{{RepoURL: dir, Path: "apps/harbor", Revision: head, PrevRevision: "oldsha", DeployedAt: time.Unix(2000, 0)}}, DeployedAt: time.Unix(2000, 0),
 	}}}
 	p := New(r, &whatchanged.Differ{})
 

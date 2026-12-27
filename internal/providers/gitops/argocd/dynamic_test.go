@@ -40,8 +40,8 @@ func TestApplicationFromUnstructured(t *testing.T) {
 		},
 	}}
 	a := applicationFromUnstructured(u)
-	if a.RepoURL != "https://github.com/org/repo" || a.Path != "apps/harbor" || a.Revision != "newsha" ||
-		a.PrevRevision != "oldsha" || a.HealthStatus != "Degraded" || a.SyncStatus != "Synced" || a.Message != "boom" ||
+	if a.Sources[0].RepoURL != "https://github.com/org/repo" || a.Sources[0].Path != "apps/harbor" || a.Sources[0].Revision != "newsha" ||
+		a.Sources[0].PrevRevision != "oldsha" || a.HealthStatus != "Degraded" || a.SyncStatus != "Synced" || a.Message != "boom" ||
 		a.OperationPhase != "Succeeded" {
 		t.Fatalf("unexpected application: %+v", a)
 	}
@@ -55,7 +55,7 @@ func TestApplicationFromUnstructured(t *testing.T) {
 
 // TestApplicationFromUnstructuredMultiSource verifies that a multi-source app
 // (spec.sources[] / status.sync.revisions[], no singular spec.source) is mapped
-// from its FIRST source + first revision instead of being silently dropped.
+// with every source and its own revision instead of being silently dropped.
 func TestApplicationFromUnstructuredMultiSource(t *testing.T) {
 	u := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "argoproj.io/v1alpha1",
@@ -75,11 +75,14 @@ func TestApplicationFromUnstructuredMultiSource(t *testing.T) {
 		},
 	}}
 	a := applicationFromUnstructured(u)
-	if a.RepoURL != "https://github.com/org/manifests" || a.Path != "apps/multi" || a.Revision != "newsha" {
+	if a.Sources[0].RepoURL != "https://github.com/org/manifests" || a.Sources[0].Path != "apps/multi" || a.Sources[0].Revision != "newsha" {
 		t.Fatalf("multi-source first source/revision not mapped: %+v", a)
 	}
-	if a.PrevRevision != "oldsha" {
+	if a.Sources[0].PrevRevision != "oldsha" {
 		t.Fatalf("multi-source prev revision not mapped from history[-2].revisions[0]: %+v", a)
+	}
+	if len(a.Sources) != 2 || a.Sources[1].Revision != "valsha" || a.Sources[1].PrevRevision != "oldval" {
+		t.Fatalf("second source not mapped: %+v", a)
 	}
 }
 

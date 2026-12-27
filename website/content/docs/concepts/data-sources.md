@@ -20,6 +20,11 @@ assumed).
 | Knowledge | `kb_search` | catalog index | bleve BM25 | `catalog.*` |
 | Source repos | `source_diff` | built-in (go-git) | any git host over HTTPS (GitHub App auth) | `source_repos.allow` |
 
+**What Argo CD reports as changed.** The deployed revision is the one in `status.history`. A newer
+revision that is not synced is reported as *pending, not deployed*, and is never dated as deployed or
+offered for revert. Every Git source of a multi-source `Application` is examined; Helm repository and
+OCI sources are named as not examined (`gitops_status` lists them).
+
 > **This page explains the model; it is not the setup guide.** Each backend has its own page under
 > [Integrations]({{< relref "/docs/integrations/_index.md" >}}) with the minimal config, how to
 > verify it locally, and the gotchas — and

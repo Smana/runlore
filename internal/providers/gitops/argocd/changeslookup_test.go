@@ -17,12 +17,11 @@ import (
 // a question about the tool's scope (runlore#503, one layer down).
 func TestChangesLookupReportsWhatItEstablished(t *testing.T) {
 	diffable := application{
-		Name: "monitoring", Namespace: "argocd", RepoURL: "https://github.com/org/repo",
-		Path: "apps/monitoring", Revision: "newsha", PrevRevision: "oldsha",
+		Name: "monitoring", Namespace: "argocd", Sources: []appSource{{RepoURL: "https://github.com/org/repo", Path: "apps/monitoring", Revision: "newsha", PrevRevision: "oldsha"}},
 	}
 	// Matches the selector but carries nothing to locate a source with — the Application
 	// EXISTS, which is why this must not read as absence.
-	undiffable := application{Name: "monitoring", Namespace: "argocd", RepoURL: "", Revision: ""}
+	undiffable := application{Name: "monitoring", Namespace: "argocd", Sources: []appSource{{RepoURL: "", Revision: ""}}}
 
 	for _, tc := range []struct {
 		name       string
@@ -79,8 +78,7 @@ func TestChangesLookupReportsWhatItEstablished(t *testing.T) {
 // never disagree about what the enumeration found.
 func TestChangesDelegatesToChangesLookup(t *testing.T) {
 	r := fakeReader{apps: []application{{
-		Name: "harbor", Namespace: "argocd", RepoURL: "https://github.com/org/repo",
-		Path: "apps/harbor", Revision: "newsha", PrevRevision: "oldsha",
+		Name: "harbor", Namespace: "argocd", Sources: []appSource{{RepoURL: "https://github.com/org/repo", Path: "apps/harbor", Revision: "newsha", PrevRevision: "oldsha"}},
 	}}}
 	p := New(r, &whatchanged.Differ{})
 	viaChanges, err := p.Changes(context.Background(), providers.TimeWindow{}, providers.Selector{})

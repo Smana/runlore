@@ -5,6 +5,7 @@ package aws
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,13 +56,19 @@ type fakeASG struct {
 	call       int
 	descErr    error
 	lastIn     *autoscaling.DescribeAutoScalingGroupsInput
+	filters    []asgtypes.Filter   // every filter sent, in order
 	activities []asgtypes.Activity // returned by DescribeScalingActivities for every ASG
 }
 
 func (f *fakeASG) DescribeAutoScalingGroups(_ context.Context, in *autoscaling.DescribeAutoScalingGroupsInput, _ ...func(*autoscaling.Options)) (*autoscaling.DescribeAutoScalingGroupsOutput, error) {
 	f.lastIn = in
+	f.filters = append(f.filters, in.Filters...)
 	if f.descErr != nil {
 		return nil, f.descErr
+	}
+	// The pages answer the first cluster-tag query; the self-managed one finds nothing.
+	if len(in.Filters) == 1 && deref(in.Filters[0].Name) == "tag-key" {
+		return &autoscaling.DescribeAutoScalingGroupsOutput{}, nil
 	}
 	out := f.pages[f.call]
 	f.call++
@@ -384,15 +391,13 @@ func TestDescribeASGsClusterFilter(t *testing.T) {
 		if asgF.lastIn == nil {
 			t.Fatal("lastIn not captured")
 		}
-		if len(asgF.lastIn.Filters) != 1 {
-			t.Fatalf("expected 1 filter, got %d: %v", len(asgF.lastIn.Filters), asgF.lastIn.Filters)
+		var got []string
+		for _, f := range asgF.filters {
+			got = append(got, deref(f.Name)+"="+strings.Join(f.Values, ","))
 		}
-		f := asgF.lastIn.Filters[0]
-		if deref(f.Name) != "tag:eks:cluster-name" {
-			t.Fatalf("expected filter name tag:eks:cluster-name, got %q", deref(f.Name))
-		}
-		if len(f.Values) != 1 || f.Values[0] != "prod" {
-			t.Fatalf("expected filter value [prod], got %v", f.Values)
+		want := []string{"tag:eks:cluster-name=prod", "tag-key=kubernetes.io/cluster/prod"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("filters = %q, want %q", got, want)
 		}
 	})
 

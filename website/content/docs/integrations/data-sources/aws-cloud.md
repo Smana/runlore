@@ -35,6 +35,10 @@ kubectl -n runlore logs deploy/runlore | grep -E 'tool=cloud_'
 
 - **Opt-in** — `cloud.provider` is empty (disabled) by default; set it to `aws` to enable the cloud
   tools. `aws` and `gcp` are the supported values; see [GCP Cloud](gcp-cloud.md) for the latter.
+- **Node groups are found by their cluster tag, not by their name**: `eks:cluster-name` for managed
+  node groups (whose Auto Scaling Group is named `eks-<nodegroup>-<id>`) and
+  `kubernetes.io/cluster/<cluster_name>` for self-managed ones. A group with neither tag is not
+  listed. A failed query or unread scaling activities are said in the tool's output.
 - `region` defaults to `AWS_REGION` / IMDS when unset. `cluster_name` scopes nodegroup/ASG queries to
   your EKS cluster — set it, or those queries have nothing to filter on.
 - **Read-only IAM policy** — the Pod Identity / IRSA role needs: `cloudtrail:LookupEvents`,

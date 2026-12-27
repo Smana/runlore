@@ -5,6 +5,7 @@ package argocd
 import (
 	"context"
 	"strings"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -35,6 +36,7 @@ func (p *Provider) ResourceStatus(ctx context.Context, w providers.Workload) (pr
 		return rs, err
 	}
 	rs.Ready, rs.Reason, rs.Message = appReady(u)
+	addRevisionRefs(rs.Refs, appSources(u))
 	// sourceRepoPath handles both single-source (spec.source) and multi-source
 	// (spec.sources[0]) schemas, mirroring the Changes() path in dynamic.go.
 	if repo, path := sourceRepoPath(u); repo != "" {
@@ -62,6 +64,38 @@ func (p *Provider) ResourceStatus(ctx context.Context, w providers.Workload) (pr
 	// another namespace than the workload selector's).
 	rs.Events, _ = p.reader.ListEvents(ctx, u.GetNamespace(), u.GetName(), "Application") // best-effort
 	return rs, nil
+}
+
+// addRevisionRefs says what each source has deployed, what is pending, and which
+// sources are not examined. Sources are named only when there are several.
+func addRevisionRefs(refs map[string]string, sources []appSource) {
+	var deployed, pending, skipped []string
+	for _, s := range sources {
+		of := ""
+		if len(sources) > 1 {
+			of = " for " + s.name()
+		}
+		if s.Revision != "" {
+			at := ""
+			if !s.DeployedAt.IsZero() {
+				at = " at " + s.DeployedAt.UTC().Format(time.RFC3339)
+			}
+			deployed = append(deployed, s.Revision+at+of)
+		}
+		if s.Pending != "" {
+			pending = append(pending, s.Pending+" (pending, not deployed)"+of)
+		}
+		if !s.git() {
+			skipped = append(skipped, s.name()+" (not a Git source)")
+		}
+	}
+	for key, values := range map[string][]string{
+		"deployedRevision": deployed, "pendingRevision": pending, "notExamined": skipped,
+	} {
+		if len(values) > 0 {
+			refs[key] = strings.Join(values, "; ")
+		}
+	}
 }
 
 // DependencyTree returns the Application with its FAILING managed resources
@@ -122,20 +156,25 @@ func (p *Provider) appNode(ctx context.Context, w providers.Workload, seen map[s
 
 // appReady maps Argo health + sync into the (Ready, Reason, Message) shape the
 // inspector contract expects. Ready is "True"/"False"/"Unknown"/"" — Healthy→True,
-// Degraded/Missing→False, a failed sync forces False, others Unknown.
+// Degraded/Missing→False, a failed sync that still matters (see
+// failedOperation) forces False, others Unknown.
 func appReady(u *unstructured.Unstructured) (ready, reason, message string) {
 	health, _, _ := unstructured.NestedString(u.Object, "status", "health", "status")
 	phase, _, _ := unstructured.NestedString(u.Object, "status", "operationState", "phase")
 	opMsg, _, _ := unstructured.NestedString(u.Object, "status", "operationState", "message")
+	syncStatus, _, _ := unstructured.NestedString(u.Object, "status", "sync", "status")
 	ready = healthToReady(health)
 	reason = health
-	if phase == "Failed" || phase == "Error" {
+	if failedOperation(phase, syncStatus, health) {
 		reason = strings.TrimSpace(reason + " Sync" + phase)
 		if ready != "False" {
 			ready = "False" // a failed sync is not-ready even if health hasn't flipped yet
 		}
 	}
 	msgs := conditionMessages(u)
+	if opMsg != "" && (phase == "Failed" || phase == "Error") && !failedOperation(phase, syncStatus, health) {
+		opMsg = "an earlier sync operation failed, the app is Synced and Healthy now: " + opMsg
+	}
 	if opMsg != "" {
 		msgs = append([]string{opMsg}, msgs...)
 	}
