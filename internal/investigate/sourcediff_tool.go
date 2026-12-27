@@ -9,6 +9,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/Smana/runlore/internal/sourcerepo"
 	"github.com/Smana/runlore/internal/whatchanged"
@@ -58,20 +59,40 @@ const sourceDiffMaxDistinctRepos = 10
 type SourceDiffTool struct {
 	Source sourceDiffer
 	Allow  *sourcerepo.Allowlist
-	// cloned tracks the distinct clone URLs used this investigation, to enforce
-	// sourceDiffMaxDistinctRepos. It is populated per-investigation by
+	// budget enforces sourceDiffMaxDistinctRepos. It is made per investigation by
 	// withIncidentNamespace (via the loop's scopeTools); the shared registered
-	// instance has nil cloned ⇒ unbounded, but it is never called directly.
+	// instance has a nil budget ⇒ unbounded, but it is never called directly.
+	budget *cloneBudget
+}
+
+// cloneBudget tracks the distinct clone URLs one investigation used. Safe for the
+// concurrent calls of one turn.
+type cloneBudget struct {
+	mu     sync.Mutex
 	cloned map[string]bool
+}
+
+// take reports whether url may be cloned: it already was, or the budget has room.
+func (b *cloneBudget) take(url string) bool {
+	if b == nil {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.cloned[url] && len(b.cloned) >= sourceDiffMaxDistinctRepos {
+		return false
+	}
+	b.cloned[url] = true
+	return true
 }
 
 // withIncidentNamespace gives each investigation a fresh SourceDiffTool with its
 // own distinct-clone budget. source_diff does not use the incident namespace,
 // but implementing incidentScoped is how a tool gets per-investigation state:
-// scopeTools calls this once per run, so the returned copy's cloned set counts
+// scopeTools calls this once per run, so the returned copy's budget counts
 // only this investigation's clones.
 func (t SourceDiffTool) withIncidentNamespace(string) Tool {
-	t.cloned = make(map[string]bool)
+	t.budget = &cloneBudget{cloned: map[string]bool{}}
 	return t
 }
 
@@ -130,14 +151,11 @@ func (t SourceDiffTool) Call(ctx context.Context, args string) (string, error) {
 	}
 	// Distinct-clone budget (per investigation). Re-diffing an already-cloned repo
 	// is free; a NEW repo beyond the budget is refused so the loop can't walk the
-	// whole allowlist. nil cloned (shared instance, never called directly) ⇒ off.
-	if t.cloned != nil && !t.cloned[cloneURL] {
-		if len(t.cloned) >= sourceDiffMaxDistinctRepos {
-			return "", fmt.Errorf("source_diff clone budget reached (%d distinct repos this investigation); "+
-				"re-diffing an already-fetched repo is fine, but no new repos — you have likely gathered enough source context",
-				sourceDiffMaxDistinctRepos)
-		}
-		t.cloned[cloneURL] = true
+	// whole allowlist.
+	if !t.budget.take(cloneURL) {
+		return "", fmt.Errorf("source_diff clone budget reached (%d distinct repos this investigation); "+
+			"re-diffing an already-fetched repo is fine, but no new repos — you have likely gathered enough source context",
+			sourceDiffMaxDistinctRepos)
 	}
 	sc, err := t.Source.Source(ctx, cloneURL, in.From, in.To, sourceDiffMaxCommits)
 	if err != nil {

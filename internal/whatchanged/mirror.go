@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/transport"
@@ -19,21 +20,56 @@ import (
 
 // MirrorCache keeps one persistent bare mirror per remote URL so repeated
 // what_changed calls fetch incrementally instead of re-cloning full history
-// (the differ.go clone-per-call NOTE). Safe for concurrent use: fetch runs
-// under a per-URL write lock, callers hold a read lock while diffing —
-// go-git never GCs packs, so the only torn state a concurrent fetch could
-// expose is a mid-update ref, which the lock excludes.
+// (the differ.go clone-per-call NOTE). Safe for concurrent use: one caller at a
+// time holds a mirror, from its fetch until it has finished reading, so nothing
+// is fetched into or evicted while it is read. Waiting for a mirror is bounded:
+// two batches that each hold the mirror the other wants must not stop each other.
 type MirrorCache struct {
 	dir     string
 	max     int
-	mu      sync.Mutex // guards entries
-	entries map[string]*mirrorEntry
+	mu      sync.Mutex              // guards entries
+	entries map[string]*mirrorEntry // by mirrorKey
 }
 
 type mirrorEntry struct {
-	lock sync.RWMutex
+	held chan struct{} // capacity 1: full while a caller holds the mirror
 	path string
 }
+
+// maxMirrorWait is the longest a caller waits for a mirror another one holds
+// before it gives up and clones for itself.
+const maxMirrorWait = 10 * time.Second
+
+// entry returns the lock and path of the mirror named key.
+func (m *MirrorCache) entry(key string) *mirrorEntry {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.entries[key]
+	if !ok {
+		e = &mirrorEntry{held: make(chan struct{}, 1), path: filepath.Join(m.dir, key)}
+		m.entries[key] = e
+	}
+	return e
+}
+
+// lock takes the mirror. It waits at most half of what is left of ctx's deadline,
+// so that the caller still has time to clone instead.
+func (e *mirrorEntry) lock(ctx context.Context) error {
+	wait := maxMirrorWait
+	if deadline, ok := ctx.Deadline(); ok {
+		wait = min(wait, time.Until(deadline)/2)
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	select {
+	case e.held <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("mirror busy: %w", ctx.Err())
+	}
+}
+
+func (e *mirrorEntry) unlock() { <-e.held }
 
 // NewMirrorCache creates the cache rooted at dir ("" ⇒ a runlore-mirrors dir
 // under os.TempDir()), keeping at most maxMirrors mirrors (<=0 ⇒ 10).
@@ -55,29 +91,19 @@ func NewMirrorCache(dir string, maxMirrors int) (*MirrorCache, error) {
 // present). The returned release func MUST be called exactly once; the repo
 // must not be used after release. Errors are safe to fall back from.
 func (m *MirrorCache) Acquire(ctx context.Context, url string, auth transport.AuthMethod) (*git.Repository, func(), error) {
-	m.mu.Lock()
-	e, ok := m.entries[url]
-	if !ok {
-		e = &mirrorEntry{path: filepath.Join(m.dir, mirrorKey(url))}
-		m.entries[url] = e
-	}
-	m.mu.Unlock()
-
-	e.lock.Lock()
-	repo, err := m.syncLocked(ctx, e, url, auth)
-	if err != nil {
-		e.lock.Unlock()
+	e := m.entry(mirrorKey(url))
+	if err := e.lock(ctx); err != nil {
 		return nil, nil, err
 	}
-	// Downgrade to a read lock for the caller's diffs. The gap between Unlock
-	// and RLock only lets another Acquire fetch first — harmless repetition.
-	e.lock.Unlock()
-	e.lock.RLock()
-	return repo, e.lock.RUnlock, nil
+	repo, err := m.syncLocked(ctx, e, url, auth)
+	if err != nil {
+		e.unlock()
+		return nil, nil, scrubbedError{err}
+	}
+	return repo, e.unlock, nil
 }
 
-// syncLocked clones (first use) or fetches (steady state) under e.lock held
-// for writing. A failed first clone removes the half-created dir.
+// syncLocked clones (first use) or fetches (steady state) with e held. A failed first clone removes the half-created dir.
 func (m *MirrorCache) syncLocked(ctx context.Context, e *mirrorEntry, url string, auth transport.AuthMethod) (*git.Repository, error) {
 	if _, statErr := os.Stat(e.path); statErr != nil {
 		m.evictLocked(e.path)
@@ -107,13 +133,12 @@ func mirrorKey(url string) string {
 }
 
 // evictLocked deletes oldest-mtime mirrors until fewer than max remain,
-// making room for the mirror about to be cloned at keep. A dir whose entry
-// read/write lock is currently held (an in-flight Acquire) is skipped —
-// never delete a mirror out from under a reader. Only entries whose names
-// are mirror keys (isMirrorName) are considered — foreign content such as the
-// source_diff "source/" subdir or operator files on a mirror PV is never touched.
-// Touches disk state only; best-effort by design (an undeletable dir is skipped,
-// not fatal).
+// making room for the mirror about to be cloned at keep. A mirror a caller holds
+// is skipped — never delete a mirror out from under a reader — and each victim is
+// held while it is removed. Only entries whose names are mirror keys
+// (isMirrorName) are considered — foreign content such as the source_diff
+// "source/" subdir or operator files on a mirror PV is never touched. Touches disk
+// state only; best-effort by design (an undeletable dir is skipped, not fatal).
 func (m *MirrorCache) evictLocked(keep string) {
 	entries, err := os.ReadDir(m.dir)
 	if err != nil || len(entries) < m.max {
@@ -124,25 +149,12 @@ func (m *MirrorCache) evictLocked(keep string) {
 		mod  int64
 	}
 	var victims []victim
-	m.mu.Lock()
-	locked := map[string]bool{}
-	for _, e := range m.entries {
-		if e.path == keep {
-			continue
-		}
-		if e.lock.TryLock() {
-			e.lock.Unlock()
-		} else {
-			locked[e.path] = true
-		}
-	}
-	m.mu.Unlock()
 	for _, de := range entries {
 		if !isMirrorName(de.Name()) {
 			continue
 		}
 		p := filepath.Join(m.dir, de.Name())
-		if p == keep || locked[p] {
+		if p == keep || len(m.entry(de.Name()).held) > 0 {
 			continue
 		}
 		info, err := de.Info()
@@ -153,7 +165,13 @@ func (m *MirrorCache) evictLocked(keep string) {
 	}
 	sort.Slice(victims, func(i, j int) bool { return victims[i].mod < victims[j].mod })
 	for i := 0; len(victims)-i > m.max-1 && i < len(victims); i++ {
-		_ = os.RemoveAll(victims[i].path)
+		e := m.entry(filepath.Base(victims[i].path))
+		select {
+		case e.held <- struct{}{}:
+			_ = os.RemoveAll(e.path)
+			e.unlock()
+		default: // taken since it was listed
+		}
 	}
 }
 

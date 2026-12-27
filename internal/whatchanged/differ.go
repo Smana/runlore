@@ -13,6 +13,8 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -104,7 +106,8 @@ func diffCommits(ctx context.Context, from, to *object.Commit, scope string) (pr
 	if err != nil {
 		return providers.Diff{}, fmt.Errorf("patch: %w", err)
 	}
-	var out providers.Diff
+	scope = cleanScope(scope)
+	out := coveredBy(from, to)
 	for _, fp := range patch.FilePatches() {
 		path := filePatchPath(fp)
 		if !underScope(path, scope) {
@@ -119,6 +122,22 @@ func diffCommits(ctx context.Context, from, to *object.Commit, scope string) (pr
 	return out, nil
 }
 
+// coveredBy is the empty Diff for the commits from..to.
+func coveredBy(from, to *object.Commit) providers.Diff {
+	return providers.Diff{
+		FromRev: from.Hash.String(),
+		ToRev:   to.Hash.String(),
+		When:    to.Committer.When,
+		Single:  len(to.ParentHashes) == 1 && to.ParentHashes[0] == from.Hash,
+	}
+}
+
+// cleanScope turns a path as a GitOps object writes it ("./apps/web", "apps/web/")
+// into the form Git names files by. The repository root is "".
+func cleanScope(scope string) string {
+	return strings.TrimPrefix(path.Clean("/"+scope), "/")
+}
+
 // underScope reports whether path is within scope, matching on path-segment
 // boundaries so "apps/harbor" does not also match a sibling like
 // "apps/harbor-staging". Empty scope matches everything.
@@ -126,7 +145,6 @@ func underScope(path, scope string) bool {
 	if scope == "" {
 		return true
 	}
-	scope = strings.TrimSuffix(scope, "/")
 	return path == scope || strings.HasPrefix(path, scope+"/")
 }
 
@@ -238,7 +256,7 @@ func (d *Differ) cloneToDisk(ctx context.Context, rawURL string) (*git.Repositor
 	repo, err := git.PlainCloneContext(ctx, dir, false, &git.CloneOptions{URL: url, Auth: auth, NoCheckout: true})
 	if err != nil {
 		_ = os.RemoveAll(dir)
-		return nil, noop, fmt.Errorf("clone %s: %w", url, err)
+		return nil, noop, scrubbedError{fmt.Errorf("clone %s: %w", url, err)}
 	}
 	if cc != nil {
 		winner, kept := cc.put(url, repo, dir)
@@ -249,6 +267,18 @@ func (d *Differ) cloneToDisk(ctx context.Context, rawURL string) (*git.Repositor
 	}
 	return repo, func() { _ = os.RemoveAll(dir) }, nil
 }
+
+// urlUserinfoRE matches the "user:password@" of a URL.
+var urlUserinfoRE = regexp.MustCompile(`://[^/\s"']*@`)
+
+// ScrubURLs removes the userinfo, where a credential sits, from every URL in s.
+func ScrubURLs(s string) string { return urlUserinfoRE.ReplaceAllString(s, "://") }
+
+// scrubbedError is a Git error whose text quotes no URL credential.
+type scrubbedError struct{ err error }
+
+func (e scrubbedError) Error() string { return ScrubURLs(e.err.Error()) }
+func (e scrubbedError) Unwrap() error { return e.err }
 
 // effectiveCloneURL returns the URL cloneToDisk should actually clone.
 //
@@ -467,7 +497,11 @@ func (d *Differ) ForChange(ctx context.Context, c providers.Change) (providers.D
 	}
 	// RemoteLastPathChange is a no-op for an empty path, so no guard needed here.
 	if len(diff.Files) == 0 {
-		if fb, ferr := d.RemoteLastPathChange(ctx, c.Source.RepoURL, c.ToRev, c.Source.Path); ferr == nil && len(fb.Files) > 0 {
+		fb, ferr := d.RemoteLastPathChange(ctx, c.Source.RepoURL, c.ToRev, c.Source.Path)
+		if ferr != nil {
+			return diff, fmt.Errorf("last change to %s: %w", c.Source.Path, ferr)
+		}
+		if len(fb.Files) > 0 {
 			return fb, nil
 		}
 	}
@@ -501,6 +535,7 @@ func (d *Differ) CommitTime(ctx context.Context, url, rev string) (time.Time, er
 // RunLore #239). Returns an empty diff when scope is empty, no ancestor of atRev
 // touches scope, or the touching commit is a root commit (no parent).
 func (d *Differ) RemoteLastPathChange(ctx context.Context, url, atRev, scope string) (providers.Diff, error) {
+	scope = cleanScope(scope)
 	if scope == "" {
 		return providers.Diff{}, nil
 	}
@@ -558,6 +593,7 @@ func revisionsInWindow(repo *git.Repository, atRev, scope string, w providers.Ti
 	if err != nil {
 		return nil, fmt.Errorf("resolve %q: %w", atRev, err)
 	}
+	scope = cleanScope(scope)
 	opts := &git.LogOptions{From: from.Hash, Order: git.LogOrderCommitterTime}
 	if scope != "" {
 		opts.PathFilter = func(p string) bool { return underScope(p, scope) }
@@ -588,28 +624,54 @@ func revisionsInWindow(repo *git.Repository, atRev, scope string, w providers.Ti
 	return out, nil
 }
 
-// lastPathChange walks history from atRev and returns the path-scoped diff of the
-// newest commit that modified scope, against its first parent.
+// lastPathChange returns the diff of the newest commit, in the history of atRev,
+// that made scope what it is at atRev, against its first parent. It follows history
+// the way "git log -- scope" does: at a merge that kept one side's version of scope,
+// only that side is followed, so a change the merge discarded is never reported.
 func lastPathChange(ctx context.Context, repo *git.Repository, atRev, scope string) (providers.Diff, error) {
-	from, err := resolveCommit(repo, atRev)
+	c, err := resolveCommit(repo, atRev)
 	if err != nil {
 		return providers.Diff{}, fmt.Errorf("resolve %q: %w", atRev, err)
 	}
-	iter, err := repo.Log(&git.LogOptions{
-		From:       from.Hash,
-		Order:      git.LogOrderCommitterTime,
-		PathFilter: func(p string) bool { return underScope(p, scope) },
-	})
+walk:
+	for {
+		if err := ctx.Err(); err != nil {
+			return providers.Diff{}, fmt.Errorf("log %s: %w", scope, err)
+		}
+		at, err := pathHash(c, scope)
+		if err != nil {
+			return providers.Diff{}, fmt.Errorf("log %s: %w", scope, err)
+		}
+		for i := range c.NumParents() {
+			parent, err := c.Parent(i)
+			if err != nil {
+				return providers.Diff{}, fmt.Errorf("parent of %s: %w", c.Hash, err)
+			}
+			before, err := pathHash(parent, scope)
+			if err != nil {
+				return providers.Diff{}, fmt.Errorf("log %s: %w", scope, err)
+			}
+			if before == at {
+				c = parent
+				continue walk
+			}
+		}
+		return diffAgainstFirstParent(ctx, c, scope)
+	}
+}
+
+// pathHash is the object scope names in c's tree, or the zero hash when c has none.
+func pathHash(c *object.Commit, scope string) (plumbing.Hash, error) {
+	tree, err := c.Tree()
 	if err != nil {
-		return providers.Diff{}, fmt.Errorf("log %s: %w", scope, err)
+		return plumbing.ZeroHash, err
 	}
-	defer iter.Close()
-	to, err := iter.Next()
-	if errors.Is(err, io.EOF) {
-		return providers.Diff{}, nil // nothing in history touched scope
+	entry, err := tree.FindEntry(scope)
+	if errors.Is(err, object.ErrEntryNotFound) || errors.Is(err, object.ErrDirectoryNotFound) {
+		return plumbing.ZeroHash, nil
 	}
 	if err != nil {
-		return providers.Diff{}, fmt.Errorf("log %s: %w", scope, err)
+		return plumbing.ZeroHash, err
 	}
-	return diffAgainstFirstParent(ctx, to, scope)
+	return entry.Hash, nil
 }

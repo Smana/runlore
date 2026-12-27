@@ -72,6 +72,7 @@ func (t GitOpsTreeTool) Call(ctx context.Context, args string) (string, error) {
 	// F2: every existing node in the tree is a server-confirmed resource — record them
 	// observed so an action may legitimately target the root failure or a dependency.
 	recordObservedTree(ctx, root)
+	recordTreeGaps(ctx, t.Name(), root)
 	var b strings.Builder
 	renderDepNode(&b, root, 0)
 	return b.String(), nil
@@ -90,11 +91,23 @@ func recordObservedTree(ctx context.Context, n providers.DepNode) {
 	}
 }
 
+// recordTreeGaps records every node that could not be read.
+func recordTreeGaps(ctx context.Context, tool string, n providers.DepNode) {
+	recordLookupGap(ctx, tool, fmt.Sprintf("%s %s/%s", n.Workload.Kind, n.Workload.Namespace, n.Workload.Name), n.Lookup)
+	for _, c := range n.Children {
+		recordTreeGaps(ctx, tool, c)
+	}
+}
+
 // renderDepNode renders a node and its children with indentation, flagging the
 // not-Ready nodes and the ones the API did not return.
 func renderDepNode(b *strings.Builder, n providers.DepNode, depth int) {
 	indent := strings.Repeat("  ", depth)
 	id := fmt.Sprintf("%s %s/%s", n.Workload.Kind, n.Workload.Namespace, n.Workload.Name)
+	suspended := ""
+	if n.Suspended {
+		suspended = ", suspended"
+	}
 	switch {
 	case n.Lookup.Reason != "" || n.NotFound:
 		// No "← root". The branch's own commit message says that arrow "hands back a
@@ -103,11 +116,11 @@ func renderDepNode(b *strings.Builder, n providers.DepNode, depth int) {
 		// each other about the same object. Nominating the root is the loop's job.
 		fmt.Fprintf(b, "%s%s: %s\n", indent, id, gitopsLookupNote(n.Lookup))
 	case n.Ready == "False" || n.Ready == "Unknown":
-		fmt.Fprintf(b, "%s%s (Ready=%s%s)\n", indent, id, n.Ready, reasonSuffix(n.Reason))
+		fmt.Fprintf(b, "%s%s (Ready=%s%s%s)\n", indent, id, n.Ready, reasonSuffix(n.Reason), suspended)
 	case n.Ready == "":
-		fmt.Fprintf(b, "%s%s (Ready=unknown)\n", indent, id)
+		fmt.Fprintf(b, "%s%s (Ready=unknown%s)\n", indent, id, suspended)
 	default:
-		fmt.Fprintf(b, "%s%s (Ready=%s)\n", indent, id, n.Ready)
+		fmt.Fprintf(b, "%s%s (Ready=%s%s)\n", indent, id, n.Ready, suspended)
 	}
 	for _, c := range n.Children {
 		renderDepNode(b, c, depth+1)

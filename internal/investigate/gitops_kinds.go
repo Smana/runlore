@@ -203,6 +203,17 @@ func gitopsLookupNote(lk providers.Lookup) string {
 	}
 }
 
+// recordLookupGap records a lookup that was refused or failed. An object that is absent, or
+// of a kind these tools do not look up, is an answer and not a gap.
+func recordLookupGap(ctx context.Context, tool, id string, lk providers.Lookup) {
+	switch lk.Reason {
+	case providers.LookupDenied:
+		recordGap(ctx, tool, id, "access denied")
+	case providers.LookupFailed:
+		recordGap(ctx, tool, id, "read failed")
+	}
+}
+
 // gitopsKindSchema builds the argument schema with kind constrained to what the engine can
 // own. The enum is the part that actually prevents the failure: a description can be
 // disregarded, whereas an out-of-enum value is refused before the call is made.

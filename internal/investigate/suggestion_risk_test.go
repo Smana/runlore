@@ -149,7 +149,8 @@ func TestRevertKeepsItsCauseAfterSort(t *testing.T) {
 				[]verdict{{Index: 0, Verdict: "downgrade", Confidence: 0.2}, {Index: 1, Verdict: "keep"}}, false)
 			obs := &observedChanges{}
 			for _, sha := range []string{shaA, shaB} {
-				obs.changes = append(obs.changes, observedChange{IsGitOps: true, ToRev: sha, RepoURL: "https://github.com/o/r"})
+				obs.changes = append(obs.changes, observedChange{IsGitOps: true, Single: true, ToRev: sha,
+					RepoURL: "https://github.com/o/r", Files: []observedFile{{Path: "apps/web.yaml"}}})
 			}
 			resolveRevertTargets(&out, obs, nil, nil)
 			got := out.Actions[0].Revert

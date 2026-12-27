@@ -22,7 +22,8 @@ func TestResolveRevertTargets(t *testing.T) {
 	styles := provenance.DefaultHostStyles("", "", "")
 
 	ctx := WithObservedChanges(context.Background())
-	recordObservedGitOpsChange(ctx, "https://github.com/org/gitops-infra.git", prevSHA, gitopsSHA, providers.Diff{})
+	recordObservedGitOpsChange(ctx, "https://github.com/org/gitops-infra.git", prevSHA, gitopsSHA, providers.Diff{
+		FromRev: prevSHA, ToRev: gitopsSHA, Single: true, Files: []providers.FileDiff{{Path: "apps/payments/values.yaml"}}})
 	recordObservedChange(ctx, "https://github.com/org/app-service.git", "v1.0.0", "v1.0.1", providers.Diff{}, sourceSHA)
 	obs := observedChangesFrom(ctx)
 

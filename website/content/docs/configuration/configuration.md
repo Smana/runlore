@@ -1400,6 +1400,10 @@ preserved (the history walks behind the `#239` fallback and time-window enumerat
 - `max` — maximum mirrors kept on disk; **default `10`**. When exceeded, the oldest-mtime mirror is
   evicted. Must be `>= 0` (`0` = use the default).
 
+One tool call at a time holds a mirror. Another that needs it waits at most 10 s, and at most half
+of its remaining tool timeout, then clones for itself. A clone or fetch that cannot finish in time is
+reported as a data gap naming the repository, without any credential from its URL.
+
 ### `source_repos` — source-repo allowlist for `source_diff`
 
 `what_changed` stops at the manifest layer ("image `v1.2.2 → v1.2.3`"). Listing source repos

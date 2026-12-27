@@ -67,26 +67,44 @@ func (t GitOpsStatusTool) Call(ctx context.Context, args string) (string, error)
 		return "", err
 	}
 	id := fmt.Sprintf("%s %s/%s", in.Kind, in.Namespace, in.Name)
+	// A provider that found the object in another namespace says which.
+	ns := in.Namespace
+	if rs.Workload.Namespace != "" {
+		ns = rs.Workload.Namespace
+	}
 	if rs.NotFound {
 		// Reports the lookup, not a verdict — and reports WHICH lookup, from the scopes
 		// the provider actually completed. The first version of this fix still asserted
 		// "no such object exists" over a fixed scope list that named flux-system even on
 		// Argo CD, where nothing ever searches it. See gitopsLookupAnswer.
+		recordLookupGap(ctx, t.Name(), id, rs.Lookup)
 		return gitopsLookupAnswer(id, rs.Lookup), nil
 	}
 	// F2: the inspector confirmed this resource exists server-side — record it observed.
-	recordObserved(ctx, providers.Workload{Kind: in.Kind, Name: in.Name, Namespace: in.Namespace})
+	recordObserved(ctx, providers.Workload{Kind: in.Kind, Name: in.Name, Namespace: ns})
+	id = fmt.Sprintf("%s %s/%s", in.Kind, ns, in.Name)
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s  Ready=%s", id, emptyDash(rs.Ready))
 	if rs.Reason != "" {
 		fmt.Fprintf(&b, " (%s)", rs.Reason)
 	}
 	b.WriteString("\n")
+	if rs.Suspended {
+		b.WriteString("  suspended: spec.suspend is true, so nothing is reconciled and Ready is from before\n")
+	}
+	if rs.Generation > 0 && rs.ObservedGeneration != 0 && rs.ObservedGeneration != rs.Generation {
+		fmt.Fprintf(&b, "  not applied: spec is at generation %d but the controller last observed %d; Ready describes an older spec\n",
+			rs.Generation, rs.ObservedGeneration)
+	}
 	if rs.Message != "" {
 		fmt.Fprintf(&b, "  message: %s\n", rs.Message)
 	}
 	for _, k := range sortedKeys(rs.Refs) {
 		fmt.Fprintf(&b, "  %s: %s\n", k, rs.Refs[k])
+	}
+	if rs.EventsError != "" {
+		recordGap(ctx, t.Name(), "events of "+id, rs.EventsError)
+		fmt.Fprintf(&b, "  events: not read (%s)\n", rs.EventsError)
 	}
 	if len(rs.Events) > 0 {
 		b.WriteString("Events:\n")

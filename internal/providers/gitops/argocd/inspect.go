@@ -62,7 +62,9 @@ func (p *Provider) ResourceStatus(ctx context.Context, w providers.Workload) (pr
 	}
 	// Use the resolved object's namespace/name (GetApplication may have found it in
 	// another namespace than the workload selector's).
-	rs.Events, _ = p.reader.ListEvents(ctx, u.GetNamespace(), u.GetName(), "Application") // best-effort
+	if rs.Events, err = p.reader.ListEvents(ctx, u.GetNamespace(), u.GetName(), "Application"); err != nil {
+		rs.EventsError = err.Error()
+	}
 	return rs, nil
 }
 
