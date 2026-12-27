@@ -56,8 +56,8 @@ func TestRequestWorkloadAlwaysObserved(t *testing.T) {
 	if out[0].Op != "suspend" || !out[0].Mutating {
 		t.Fatalf("action targeting the request's own workload must stay executable, got %+v", out[0])
 	}
-	if strings.Contains(out[0].Description, "WARNING") {
-		t.Fatalf("action targeting the request's own workload must not be flagged, got %q", out[0].Description)
+	if strings.Contains(out[0].ServerNote, "WARNING") {
+		t.Fatalf("action targeting the request's own workload must not be flagged, got %q", out[0].ServerNote)
 	}
 }
 
@@ -102,14 +102,14 @@ func TestGuardUnobservedTargetsApprove(t *testing.T) {
 	}
 	out := guardUnobservedTargets(ctx, actions, false /* approve/suggest */, nil)
 
-	if out[0].Op != "suspend" || strings.Contains(out[0].Description, "WARNING") {
+	if out[0].Op != "suspend" || strings.Contains(out[0].ServerNote, "WARNING") {
 		t.Fatalf("observed-target action should be unchanged, got %+v", out[0])
 	}
 	if out[1].Op != "suspend" || !out[1].Mutating {
 		t.Fatalf("under a human gate the unobserved-target action must stay executable, got %+v", out[1])
 	}
-	if !strings.HasPrefix(out[1].Description, unobservedTargetWarning) {
-		t.Fatalf("unobserved-target action should carry the approver warning, got %q", out[1].Description)
+	if !strings.HasPrefix(out[1].ServerNote, unobservedTargetWarning) {
+		t.Fatalf("unobserved-target action should carry the approver warning, got %q", out[1].ServerNote)
 	}
 }
 

@@ -84,6 +84,7 @@ func TestSlackInteraction(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("valid interaction = %d, want 200", rr.Code)
 	}
+	srv.Drain(context.Background()) // the action runs after Slack has its answer
 	if len(exec.ran) != 1 || exec.ran[0].Op != "suspend" {
 		t.Fatalf("approved action not executed: %+v", exec.ran)
 	}

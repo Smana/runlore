@@ -101,7 +101,7 @@ actually read. An executable action whose target was never observed is handled p
 
 - **`auto`:** the executable op is **stripped** — the proposal is still delivered, but only as a
   suggestion. A hallucinated or injected target cannot reach an unattended cluster write.
-- **`approve`/`suggest`:** the action stays executable but its description carries an explicit
+- **`approve`/`suggest`:** the action stays executable but it carries an explicit
   *"target was never observed server-side"* warning into the approval queue and chat message. The
   human approval is the gate; the observed set is a heuristic with false negatives (a legitimate
   target the investigation never re-read), so under a human gate its verdict is advisory — it arms
@@ -126,7 +126,12 @@ execution boundary**, so a decision made earlier can't go stale between check an
 
 - `Approvals.Approve` (`internal/action/approvals.go`) **claims** the pending entry under the same
   lock that reads it — two concurrent approvals of one id cannot both execute — then re-runs
-  `deriveSafety` + `policy.violation` before touching the executor.
+  `deriveSafety` + `policy.violation` before touching the executor, which makes its own checks again
+  (`revert_pr`: the same ones as before the button was offered). The action runs on a context the caller cannot cancel, with a 2 minute limit. One that fails stays
+  approvable until it expires.
+- The line a human approves (`action.Describe`) is built from the operation and target alone, and
+  escapes every character a Kubernetes name or repository path cannot hold, so neither model prose
+  nor a crafted name can imitate it, add a mention or hide part of it.
 - `Auto.runOne` (`internal/action/auto.go`) re-checks the kill-switch immediately before executing
   (a `Pause()` landing mid-gate wins), re-derives safety, re-validates the full envelope, and only
   then reserves a rate-limit slot — so a denial can't burn budget for an action that never ran.

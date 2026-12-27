@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -78,7 +79,7 @@ func (a *Auto) Run(ctx context.Context, inv providers.Investigation) []providers
 
 func (a *Auto) runOne(ctx context.Context, inv providers.Investigation, act providers.Action) providers.Action {
 	annotate := func(prefix string) providers.Action {
-		act.Description = prefix + " " + act.Description
+		act.ServerNote = strings.TrimSpace(act.ServerNote + " " + prefix)
 		return act
 	}
 	switch {
@@ -141,8 +142,8 @@ func (a *Auto) runOne(ctx context.Context, inv providers.Investigation, act prov
 			// Redacted because this string is DELIVERED and the egress chokepoint has
 			// already run: Auto.Run is called from app.onInvestigationComplete, which
 			// investigate.LoopInvestigator.deliver invokes only AFTER
-			// redactInvestigation — and notify.Format renders Action.Description
-			// verbatim into the webhook payload with no second pass. The reason is a
+			// redactInvestigation — and notify.Format renders what is added here
+			// (ServerNote) into the webhook payload with no second pass. The reason is a
 			// live apiserver response body, so it carries whatever the apiserver put
 			// in it. Every other annotation on this path is server-derived (the op
 			// enum, the target workload, policy/config values), which is why this is

@@ -127,7 +127,8 @@ func cardGoldenFixtures() []struct {
 				},
 			},
 			Actions: []providers.Action{
-				{Description: "suspend the harbor HelmRelease", Op: "suspend", Reversible: true, ApprovalID: "apr-7f3"},
+				{Description: "suspend the harbor HelmRelease", Op: "suspend", Reversible: true, ApprovalID: "apr-7f3",
+					Target: providers.Workload{Kind: "HelmRelease", Namespace: "tooling", Name: "harbor"}},
 			},
 			Unresolved:     []string{"why the migration lock never released"},
 			DataGaps:       []string{"harbor-db disk metrics unavailable (scrape target down)"},

@@ -215,7 +215,7 @@ func TestSlackMessageButtons(t *testing.T) {
 		t.Fatalf("did not expect Approve/Reject buttons without an ApprovalID:\n%s", raw)
 	}
 	// With ApprovalID → Block Kit Approve/Reject buttons carrying the id.
-	m = slackMessage(providers.Investigation{Confidence: 0.9, Actions: []providers.Action{{Description: "suspend ks/apps", ApprovalID: "a7"}}})
+	m = slackMessage(providers.Investigation{Confidence: 0.9, Actions: []providers.Action{{Description: "suspend ks/apps", Op: "suspend", ApprovalID: "a7"}}})
 	if _, ok := m["blocks"]; !ok {
 		t.Fatal("expected interactive blocks for a pending action")
 	}
@@ -2016,9 +2016,8 @@ func TestSuggestionLabelsOnTheCard(t *testing.T) {
 	}}
 	raw := strings.Join(mrkdwnTexts(append(summaryBlocks(inv), detailBlocks(inv)...)), "\n")
 	for _, want := range []string{
-		"suspend hr/a  _(reversible)_",
-		"suspend hr/b then delete its PVC  _⚠️ may lose data, check first_",
-		"*Proposed action:* suspend hr/b then delete its PVC  _⚠️ may lose data, check first_",
+		"*Action:* `suspend  `  _(reversible)_",
+		"*Proposed action:* `suspend  `  _⚠️ may lose data, check first_",
 	} {
 		if !strings.Contains(raw, want) {
 			t.Errorf("card lacks %q:\n%s", want, raw)

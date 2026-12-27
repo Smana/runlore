@@ -35,8 +35,8 @@ func TestAutoExecutes(t *testing.T) {
 	if len(exec.ran) != 1 || exec.ran[0].Op != "suspend" {
 		t.Fatalf("expected one execution, got %+v", exec.ran)
 	}
-	if !strings.Contains(out[0].Description, "auto-executed") {
-		t.Fatalf("description not annotated: %q", out[0].Description)
+	if !strings.Contains(out[0].ServerNote, "auto-executed") {
+		t.Fatalf("description not annotated: %q", out[0].ServerNote)
 	}
 }
 
@@ -48,8 +48,8 @@ func TestAutoRefusesIrreversible(t *testing.T) {
 	if len(exec.ran) != 0 {
 		t.Fatal("irreversible action must never auto-execute")
 	}
-	if !strings.Contains(out[0].Description, "irreversible") {
-		t.Fatalf("expected irreversible annotation: %q", out[0].Description)
+	if !strings.Contains(out[0].ServerNote, "irreversible") {
+		t.Fatalf("expected irreversible annotation: %q", out[0].ServerNote)
 	}
 }
 
@@ -61,8 +61,8 @@ func TestAutoConfidenceGate(t *testing.T) {
 	if len(exec.ran) != 0 {
 		t.Fatal("must not execute below the confidence threshold")
 	}
-	if !strings.Contains(out[0].Description, "confidence") {
-		t.Fatalf("expected confidence annotation: %q", out[0].Description)
+	if !strings.Contains(out[0].ServerNote, "confidence") {
+		t.Fatalf("expected confidence annotation: %q", out[0].ServerNote)
 	}
 }
 
@@ -74,8 +74,8 @@ func TestAutoDryRun(t *testing.T) {
 	if len(exec.ran) != 0 {
 		t.Fatal("dry-run must not execute")
 	}
-	if !strings.Contains(out[0].Description, "dry-run") {
-		t.Fatalf("expected dry-run annotation: %q", out[0].Description)
+	if !strings.Contains(out[0].ServerNote, "dry-run") {
+		t.Fatalf("expected dry-run annotation: %q", out[0].ServerNote)
 	}
 }
 
@@ -90,8 +90,8 @@ func TestAutoKillSwitch(t *testing.T) {
 	if len(exec.ran) != 0 {
 		t.Fatal("paused auto must not execute")
 	}
-	if !strings.Contains(out[0].Description, "paused") {
-		t.Fatalf("expected paused annotation: %q", out[0].Description)
+	if !strings.Contains(out[0].ServerNote, "paused") {
+		t.Fatalf("expected paused annotation: %q", out[0].ServerNote)
 	}
 	a.Resume()
 	if a.Paused() {
@@ -111,8 +111,8 @@ func TestAutoRateLimit(t *testing.T) {
 	if len(exec.ran) != 1 {
 		t.Fatalf("rate limit should allow exactly one, got %d", len(exec.ran))
 	}
-	if !strings.Contains(out[1].Description, "rate-limited") {
-		t.Fatalf("expected second action rate-limited: %q", out[1].Description)
+	if !strings.Contains(out[1].ServerNote, "rate-limited") {
+		t.Fatalf("expected second action rate-limited: %q", out[1].ServerNote)
 	}
 }
 
@@ -138,8 +138,8 @@ func TestAutoDeniesProtectedNamespace(t *testing.T) {
 	if len(exec.ran) != 0 {
 		t.Fatalf("auto must deny a protected-namespace target at the exec boundary; ran=%+v", exec.ran)
 	}
-	if !strings.Contains(out[0].Description, "denied") {
-		t.Fatalf("expected denied annotation: %q", out[0].Description)
+	if !strings.Contains(out[0].ServerNote, "denied") {
+		t.Fatalf("expected denied annotation: %q", out[0].ServerNote)
 	}
 }
 
@@ -150,7 +150,7 @@ func TestAutoDeniesProtectedNamespace(t *testing.T) {
 // app.onInvestigationComplete then replaces found.Actions with Auto.Run's output, so
 // this annotation lands on an Investigation that will never be scrubbed again. The
 // spliced text is a live executor error — a Kubernetes API response body, whatever
-// the apiserver chose to put in it — and notify.Format renders Action.Description
+// the apiserver chose to put in it — and notify.Format renders Action.ServerNote
 // verbatim into the webhook payload's text with no second redaction pass.
 func TestAutoRedactsTheExecutorError(t *testing.T) {
 	const token = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"
@@ -163,16 +163,16 @@ func TestAutoRedactsTheExecutorError(t *testing.T) {
 	if len(out) != 1 {
 		t.Fatalf("expected one annotated action, got %d", len(out))
 	}
-	if !strings.Contains(out[0].Description, "auto: FAILED") {
-		t.Fatalf("a failed execution must still be reported to the human: %q", out[0].Description)
+	if !strings.Contains(out[0].ServerNote, "auto: FAILED") {
+		t.Fatalf("a failed execution must still be reported to the human: %q", out[0].ServerNote)
 	}
-	if strings.Contains(out[0].Description, token) {
+	if strings.Contains(out[0].ServerNote, token) {
 		t.Errorf("the executor's error reached a delivered field verbatim — it is annotated "+
-			"AFTER redactInvestigation, so nothing downstream will scrub it: %q", out[0].Description)
+			"AFTER redactInvestigation, so nothing downstream will scrub it: %q", out[0].ServerNote)
 	}
 	// Masking the credential must not cost the operator the diagnosis.
-	if !strings.Contains(out[0].Description, "apiserver rejected the patch") {
-		t.Errorf("redaction ate the non-secret part of the reason: %q", out[0].Description)
+	if !strings.Contains(out[0].ServerNote, "apiserver rejected the patch") {
+		t.Errorf("redaction ate the non-secret part of the reason: %q", out[0].ServerNote)
 	}
 }
 
@@ -184,8 +184,8 @@ func TestAutoNeverActsOnAnUnreviewedFinding(t *testing.T) {
 	a.Resume()
 	inv := autoInv(0.9, revAction)
 	inv.RootCauses = []providers.Hypothesis{{Summary: "x", Unreviewed: true}}
-	if out := a.Run(context.Background(), inv); !strings.HasPrefix(out[0].Description, "[auto: skipped — not reviewed") {
-		t.Fatalf("acted on a finding nobody reviewed: %q", out[0].Description)
+	if out := a.Run(context.Background(), inv); !strings.HasPrefix(out[0].ServerNote, "[auto: skipped — not reviewed") {
+		t.Fatalf("acted on a finding nobody reviewed: %q", out[0].ServerNote)
 	}
 }
 
@@ -195,7 +195,7 @@ func TestAutoReadsActionConfidence(t *testing.T) {
 	a.Resume()
 	inv := autoInv(0.9, revAction)
 	inv.ActionConfidence = 0.55
-	if out := a.Run(context.Background(), inv); !strings.HasPrefix(out[0].Description, "[auto: skipped — confidence 0.55") {
-		t.Fatalf("ran above the lower score: %q", out[0].Description)
+	if out := a.Run(context.Background(), inv); !strings.HasPrefix(out[0].ServerNote, "[auto: skipped — confidence 0.55") {
+		t.Fatalf("ran above the lower score: %q", out[0].ServerNote)
 	}
 }

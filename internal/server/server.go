@@ -49,6 +49,8 @@ const (
 	// humans see nothing beyond the (Error-level) log line — no worse than before
 	// this fix, never worse than that.
 	maxConcurrentBusyNotices = 4
+	// maxConcurrentActions bounds approved actions running at once.
+	maxConcurrentActions = 4
 	// mentionHandlerTimeout bounds how long a single detached Slack mention
 	// handler (see handleSlackEvent) may run before its context is cancelled.
 	//
@@ -111,6 +113,10 @@ type Server struct {
 	// it must never become the next unbounded-goroutine problem.
 	eventDispatcher *thread.Dispatcher
 	busyDispatcher  *thread.Dispatcher
+	// actionDispatcher runs approved actions after Slack has its answer.
+	actionDispatcher *thread.Dispatcher
+	// cards is what this server has changed on delivered cards.
+	cards cardEdits
 
 	metrics http.Handler // optional; GET /metrics (OTel Prometheus exposition)
 	log     *slog.Logger
@@ -273,6 +279,8 @@ func New(ready func() bool, acts Actions, built []source.Built, pipe *source.Pip
 		eventDispatcher:  thread.NewDispatcher(maxConcurrentMentions, mentionHandlerTimeout, log),
 		busyDispatcher:   thread.NewDispatcher(maxConcurrentBusyNotices, mentionHandlerTimeout, log),
 		slackHTTP:        httpx.SecureClient(slackResponseTimeout),
+		// No timeout here: the approval queue bounds each action itself.
+		actionDispatcher: thread.NewDispatcher(maxConcurrentActions, 0, log),
 	}
 	mux := http.NewServeMux()
 	// work marks a route as work-bearing: on a follower the request is proxied
@@ -455,7 +463,7 @@ func (s *Server) handleReject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if err := s.approvals.Reject(id); err != nil {
+	if _, err := s.approvals.Reject(id, "reject:http"); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -496,7 +504,12 @@ type slackInteraction struct {
 	// element types and Slack adds more; a typed decode would silently drop every
 	// field it did not know about, and those dropped fields would then be missing
 	// from a card posted back with replace_original: true.
+	// Channel and Message.TS together name the message that was clicked.
+	Channel struct {
+		ID string `json:"id"`
+	} `json:"channel"`
 	Message struct {
+		TS     string           `json:"ts"`
 		Blocks []map[string]any `json:"blocks"`
 		// Text is the card's one-line notification/accessibility summary (see
 		// notify.fallbackText) — what Slack shows in a push notification and to a
@@ -554,49 +567,9 @@ func (s *Server) handleSlackInteraction(w http.ResponseWriter, r *http.Request) 
 	// disagree.
 	var marker string
 	switch act.ActionID {
-	case slackcard.ApproveActionID:
-		if s.approvals == nil {
-			msg = "❌ approvals not enabled"
-			break
-		}
-		// Authorize the *user*, not just the Slack workspace: the signature proves
-		// origin, the allowlist proves the clicker may approve cluster mutations.
-		if !s.approvers[p.User.ID] {
-			msg = "❌ not authorized to approve (user not in approver allowlist)"
-			s.log.Warn("slack approve denied: user not in allowlist", "user_id", p.User.ID, "user", p.User.Username)
-			break
-		}
-		executed, aerr := s.approvals.Approve(r.Context(), act.Value, "approve:slack:"+p.User.ID)
-		if aerr != nil {
-			msg = "❌ approval failed: " + aerr.Error()
-			s.log.Warn("slack approve failed", "id", act.Value, "user", p.User.Username, "err", aerr)
-		} else {
-			if executed.Revert != nil && executed.Revert.ResultURL != "" {
-				msg = fmt.Sprintf("✅ approved by @%s — opened Draft revert PR: %s", p.User.Username, executed.Revert.ResultURL)
-			} else {
-				msg = fmt.Sprintf("✅ approved by @%s — executed: %s %s", p.User.Username, executed.Op, executed.Description)
-			}
-			s.log.Info("slack approval executed", "id", act.Value, "user_id", p.User.ID, "user", p.User.Username, "op", executed.Op)
-		}
-	case slackcard.RejectActionID:
-		if s.approvals == nil {
-			msg = "❌ approvals not enabled"
-			break
-		}
-		// Gate reject on the same approver allowlist as approve: a signature-valid but
-		// unlisted user must not be able to cancel a pending remediation (denial-of-
-		// remediation). Rejecting is the safe direction, but it's still a privileged
-		// decision over a queued cluster action.
-		if !s.approvers[p.User.ID] {
-			msg = "❌ not authorized to reject (user not in approver allowlist)"
-			s.log.Warn("slack reject denied: user not in allowlist", "user_id", p.User.ID, "user", p.User.Username)
-			break
-		}
-		if rerr := s.approvals.Reject(act.Value); rerr != nil {
-			msg = "⚠️ " + rerr.Error()
-		} else {
-			msg = fmt.Sprintf("🚫 rejected by @%s", p.User.Username)
-		}
+	case slackcard.ApproveActionID, slackcard.RejectActionID:
+		s.handleSlackDecision(w, r, p)
+		return
 	case slackcard.FeedbackUpActionID, slackcard.FeedbackDownActionID:
 		// Feedback is deliberately unprivileged (no approver allowlist): the
 		// signature proves the workspace, and a rating is an opinion feeding the
@@ -665,8 +638,8 @@ func (s *Server) handleSlackInteraction(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.WriteHeader(http.StatusOK) // ack the click; update the message best-effort
-	// Approve/reject replace the interaction message with the outcome; a feedback
-	// ack must NOT — replacing would wipe the investigation the rating is about.
+	// A feedback ack must NOT replace the message — that would wipe the investigation
+	// the rating is about.
 	//
 	// Silence is the third case, and the only one that answers TWICE. It rewrites
 	// the card by REBUILDING it (control removed, marker appended) and then still
@@ -698,10 +671,10 @@ func (s *Server) handleSlackInteraction(w http.ResponseWriter, r *http.Request) 
 	// false and would send them to write a redundant note, so it gets its own
 	// line; see thread.SilenceCardStale.
 	if marker != "" && p.ResponseURL != "" {
-		rebuilt, outcome := slackcard.Silenced(p.Message.Blocks, act.ActionID, marker)
+		outcome, err := s.silenceCard(r.Context(), p, marker)
 		switch outcome {
 		case slackcard.SilenceRewritten:
-			if err := s.updateSlackBlocks(r.Context(), p.ResponseURL, p.Message.Text, rebuilt); err != nil {
+			if err != nil {
 				s.log.Warn("slack silence: card rewrite was not accepted", "err", err)
 				msg += "\n\n" + thread.SilenceCardUnmarked
 			}
@@ -724,8 +697,7 @@ func (s *Server) handleSlackInteraction(w http.ResponseWriter, r *http.Request) 
 			msg += "\n\n" + thread.SilenceCardUnmarked
 		}
 	}
-	replace := act.ActionID == slackcard.ApproveActionID || act.ActionID == slackcard.RejectActionID
-	s.updateSlack(r.Context(), p.ResponseURL, msg, replace)
+	s.updateSlack(r.Context(), p.ResponseURL, msg, false)
 }
 
 // slackEvent is the subset of Slack's Events API envelope this server reads.
@@ -833,12 +805,12 @@ func (s *Server) handleSlackEvent(w http.ResponseWriter, r *http.Request) {
 }
 
 // Drain waits for every currently in-flight detached handler (mention
-// processing, and the "busy" reply sent when the pool is saturated) to finish,
-// bounded by ctx. Call it during shutdown AFTER the HTTP listener has stopped
+// processing, the "busy" reply sent when the pool is saturated, and approved
+// actions) to finish, bounded by ctx. Call it during shutdown AFTER the HTTP listener has stopped
 // accepting new requests (so neither dispatcher can be handed new work) and
 // before tearing down anything a handler might still depend on.
 //
-// The two dispatchers are drained CONCURRENTLY, each against its own goroutine
+// The dispatchers are drained CONCURRENTLY, each against its own goroutine
 // racing the SAME ctx, so each gets independent access to the full ctx budget
 // from the moment Drain is called. Draining them one after another would let
 // an expired deadline silently starve the second pool of its grace period: a
@@ -856,9 +828,15 @@ func (s *Server) handleSlackEvent(w http.ResponseWriter, r *http.Request) {
 // stops waiting on it.
 func (s *Server) Drain(ctx context.Context) {
 	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); s.eventDispatcher.Drain(ctx) }()
-	go func() { defer wg.Done(); s.busyDispatcher.Drain(ctx) }()
+	for _, d := range []*thread.Dispatcher{s.eventDispatcher, s.busyDispatcher, s.actionDispatcher} {
+		wg.Add(1)
+		go func() { defer wg.Done(); d.Drain(ctx) }()
+	}
+	// An action approved over HTTP runs in its request, which may outlast the listener.
+	if s.approvals != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); s.approvals.Drain(ctx) }()
+	}
 	wg.Wait()
 }
 

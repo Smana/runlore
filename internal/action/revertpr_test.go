@@ -49,7 +49,7 @@ func TestAutoHardDeniesRevertPR(t *testing.T) {
 	if len(exec.ran) != 0 {
 		t.Fatalf("auto must NEVER execute revert_pr, got %d executions", len(exec.ran))
 	}
-	if len(out) != 1 || !strings.Contains(out[0].Description, "denied") {
+	if len(out) != 1 || !strings.Contains(out[0].ServerNote, "denied") {
 		t.Fatalf("expected denied annotation for revert_pr under auto, got %+v", out)
 	}
 }

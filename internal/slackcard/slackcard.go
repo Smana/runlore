@@ -21,6 +21,7 @@ package slackcard
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -84,6 +85,27 @@ func ContextBlock(text string) map[string]any {
 		"type":     "context",
 		"elements": []any{map[string]any{"type": "mrkdwn", "text": text}},
 	}
+}
+
+// Decided replaces the Approve/Reject buttons of one approval with a line that says what
+// became of it. Every other block, the buttons of other approvals included, is kept. It
+// reports false, and returns blocks as they are, when those buttons are not there.
+func Decided(blocks []map[string]any, approvalID, result string) ([]map[string]any, bool) {
+	for i, b := range blocks {
+		elems, ok := b["elements"].([]any)
+		if b["type"] != "actions" || !ok {
+			continue
+		}
+		for _, e := range elems {
+			m, isMap := e.(map[string]any)
+			if isMap && m["value"] == approvalID && (m["action_id"] == ApproveActionID || m["action_id"] == RejectActionID) {
+				out := slices.Clone(blocks)
+				out[i] = ContextBlock(result)
+				return out, true
+			}
+		}
+	}
+	return blocks, false
 }
 
 // SilenceOutcome says WHY a rewrite did or did not happen. The two ways of

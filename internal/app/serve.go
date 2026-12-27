@@ -636,8 +636,9 @@ func RunServe(version string, args []string) error {
 		defer close(drained)
 		<-ctx.Done()
 		log.Info("shutdown: stopping intake; draining in-flight investigation")
-		_ = httpSrv.Shutdown(context.Background())
+		// Bounded: an HTTP approval holds its request for as long as the action runs.
 		dctx, cancelDrain := context.WithTimeout(context.Background(), drainGracePeriod)
+		_ = httpSrv.Shutdown(dctx)
 		// Detached mention handlers first: Slack's (srv.Drain) are a direct
 		// extension of the HTTP intake httpSrv.Shutdown just stopped; Matrix's
 		// (matrixDispatch.Drain, matrixBusyDispatch.Drain) are a direct extension

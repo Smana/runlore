@@ -71,6 +71,35 @@ kubectl -n runlore logs deploy/runlore | grep 'msg=findings'
   latest wins.
 - `signing_secret_env` HMAC-verifies every button click (±5 min replay window).
 
+### Approve an action
+
+With `actions.mode: approve`, each action that names an operation has its own section on the card:
+
+- RunLore's own line says what will run, for example `suspend Kustomization payments/ledger-db` or
+  `revert_pr org/gitops@abcdef123456` with a link to the commit. It is built from the operation and
+  its target only. A character that no Kubernetes name or repository path holds is shown as an
+  escape, such as `\x40`.
+- The model's description follows, on one line, marked **Model's words**.
+- **Approve** and **Reject** are offered only when approving can work. Otherwise the section says
+  why: the action log cannot be written, or a check of the action failed. The finding is delivered
+  either way.
+
+Matrix, webhooks and the CLI show the same line, above the causes, with
+`POST /actions/<id>/approve`.
+
+What a click does:
+
+| Click | Result |
+|---|---|
+| Approve | Slack is answered at once and the action runs, for at most 2 minutes. The card keeps its content; this action's buttons become the result |
+| Approve, and the action fails | The reason is posted in the channel. The buttons stay, so you can approve again until the action expires, 30 minutes after it was proposed |
+| Reject | This action's buttons become the rejection |
+| Approve or Reject by someone not in `approver_ids` | Only that person is answered. The card does not change |
+| A second click on a running or decided action | Only that person is answered. The action runs once |
+
+Rejections and refused clicks are recorded in the [action log]({{< relref "security-model.md" >}})
+with the Slack user ID. A shutdown waits for a running action within the drain time (25 seconds).
+
 ### Silence a recurring incident
 
 **`notify.slack.silence_button` (opt-in, default `false`)** adds a third control to investigation

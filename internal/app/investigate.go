@@ -43,6 +43,7 @@ import (
 	"github.com/Smana/runlore/internal/redact"
 	"github.com/Smana/runlore/internal/sourcerepo"
 	"github.com/Smana/runlore/internal/telemetry"
+	"github.com/Smana/runlore/internal/thread"
 	"github.com/Smana/runlore/internal/whatchanged"
 )
 
@@ -1058,16 +1059,9 @@ func onInvestigationComplete(ctx context.Context, found providers.Investigation,
 		// rate/kill-switch gated); descriptions are annotated with the outcome.
 		found.Actions = auto.Run(ctx, found)
 	case approvals != nil:
-		// Rung 2: register envelope-compliant actions for human approval; annotate
-		// with how to approve (curl) and the ApprovalID (Slack buttons).
-		for i := range found.Actions {
-			id := approvals.Register(found.Actions[i])
-			found.Actions[i].ApprovalID = id
-			found.Actions[i].Description = fmt.Sprintf("%s — approve: POST /actions/%s/approve", found.Actions[i].Description, id)
-		}
-		if len(found.Actions) > 0 {
-			log.Info("actions registered for approval", "count", len(found.Actions))
-		}
+		// Rung 2: register the actions that can run for human approval. The ApprovalID
+		// is what the notifiers build the buttons and the approve route from.
+		offerActions(ctx, approvals, found.Actions, log)
 	}
 	log.Info("findings",
 		"confidence", found.Confidence, "root_causes", len(found.RootCauses), "unresolved", len(found.Unresolved))
@@ -1080,6 +1074,39 @@ func onInvestigationComplete(ctx context.Context, found providers.Investigation,
 	} else {
 		log.Info("delivered findings",
 			"confidence", found.Confidence, "root_causes", len(found.RootCauses), "curated_url", found.CuratedURL)
+	}
+}
+
+// maxNotOffered bounds the reason shown for an action that is not offered for approval.
+// The tail is kept: a wrapped error names the cause last.
+const maxNotOffered = 300
+
+// offerActions registers each executable action for approval. One that could not run
+// stays a suggestion that says why: a failed preflight must not lose the finding.
+func offerActions(ctx context.Context, approvals *action.Approvals, actions []providers.Action, log *slog.Logger) {
+	registered := 0
+	for i := range actions {
+		a := &actions[i]
+		a.ApprovalID, a.NotOffered = "", ""
+		if a.Op == "" {
+			continue
+		}
+		// The investigation's deadline may be spent; the preflight has its own.
+		id, err := approvals.Offer(context.WithoutCancel(ctx), *a)
+		if err != nil {
+			reason := []rune(thread.SingleLine(redact.Secrets(err.Error())))
+			if len(reason) > maxNotOffered {
+				reason = append([]rune("…"), reason[len(reason)-maxNotOffered:]...)
+			}
+			a.NotOffered = string(reason)
+			log.Warn("action not offered for approval", "op", a.Op, "action", action.Describe(*a), "reason", a.NotOffered)
+			continue
+		}
+		a.ApprovalID = id
+		registered++
+	}
+	if registered > 0 {
+		log.Info("actions registered for approval", "count", registered)
 	}
 }
 

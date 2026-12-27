@@ -718,7 +718,7 @@ func TestOnCompleteDeliversNothingUnredacted(t *testing.T) {
 	if sink.got.CurateError == "" {
 		t.Fatal("CurateError was not stamped — the curator seam never fired, so this guard is vacuous")
 	}
-	if len(sink.got.Actions) != 1 || !strings.Contains(sink.got.Actions[0].Description, "auto: FAILED") {
+	if len(sink.got.Actions) != 1 || !strings.Contains(sink.got.Actions[0].ServerNote, "auto: FAILED") {
 		t.Fatalf("the executor seam never fired, so this guard is vacuous: %+v", sink.got.Actions)
 	}
 
