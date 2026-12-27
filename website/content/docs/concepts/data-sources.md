@@ -23,7 +23,7 @@ assumed).
 **What Argo CD reports as changed.** The deployed revision is the one in `status.history`. A newer
 revision that is not synced is reported as *pending, not deployed*, and is never dated as deployed or
 offered for revert. Every Git source of a multi-source `Application` is examined; Helm repository and
-OCI sources are named as not examined (`gitops_status` lists them).
+OCI sources are named as not examined.
 
 > **This page explains the model; it is not the setup guide.** Each backend has its own page under
 > [Integrations]({{< relref "/docs/integrations/_index.md" >}}) with the minimal config, how to
