@@ -1,7 +1,7 @@
 # Design: evidence people can trust
 
 - **Date:** 2026-12-27
-- **Status:** Approved (grilled 2026-12-27)
+- **Status:** Approved (grilled 2026-12-27), implemented in 0.23.0. The new score waits for its proof
 - **Owner:** Smaine Kahlouch
 - **Follows:** [Never lose an incident](2026-12-27-never-lose-an-incident-design.md) (spec C). Decision numbers continue from it.
 - **Touches:** `internal/investigate`, `internal/providers`, `internal/whatchanged`, `internal/notify`, `internal/curator`, `internal/eval`, `internal/app`, `internal/config`

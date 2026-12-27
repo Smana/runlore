@@ -1,7 +1,7 @@
 # Design: safety boundaries that hold
 
 - **Date:** 2026-12-27
-- **Status:** Approved (grilled 2026-12-27)
+- **Status:** Approved (grilled 2026-12-27), implemented (#690 to #696)
 - **Owner:** Smaine Kahlouch
 - **Follows:** [Evidence people can trust](2026-12-27-trusted-evidence-design.md) (spec D). Decision numbers continue from it.
 - **Touches:** `internal/redact`, `internal/whatchanged`, `internal/logs`, `internal/investigate`, `internal/forge`, `internal/audit`, `internal/action`, `internal/executor/revertpr`, `internal/server`, `internal/notify`, `internal/app`, `internal/config`, `cmd/lore`
