@@ -635,7 +635,7 @@ func warnDatasourcesWithoutModel(cfg *config.Config, log *slog.Logger) {
 	}
 	log.Warn("datasource configured but no model is: none of its tools are registered, because "+
 		"every investigation tool is wired behind a configured model. Set model.provider "+
-		"(anthropic/gemini) or model.base_url to enable them.",
+		"(anthropic/gemini/mistral) or model.base_url to enable them.",
 		"configured", configured)
 }
 

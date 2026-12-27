@@ -38,10 +38,8 @@ kubectl -n runlore logs deploy/runlore | grep -E 'msg=findings|msg=incident'
 
 - `provider: openai` is the default — this is the same wire protocol as
   [OpenAI-compatible]({{< relref "openai-compatible.md" >}}), just pointed at a keyless in-cluster
-  endpoint instead of a keyed public one. **The forced-`tool_choice` requirement is identical** — read
-  that page before wiring a model here: an endpoint that only supports unforced tool calling breaks
-  the verify pass, the recall reranker, the eval judge, semantic KB validation and `kb import
-  --model`.
+  endpoint instead of a keyed public one. **What the endpoint must support is the same**: tool calling
+  and streaming.
 - Omitting `api_key_env` (or leaving it empty) is what makes the request keyless — there is no
   separate "keyless: true" flag.
 - The cleartext-key-over-`http://` check only fires when `api_key_env` is set — with it omitted,
@@ -52,9 +50,8 @@ kubectl -n runlore logs deploy/runlore | grep -E 'msg=findings|msg=incident'
   "/docs/security/security-model.md#secret-redaction-at-the-llm-and-egress-boundaries" >}}).
 - `model.embeddings` (also OpenAI-compatible) can point at the same or a different in-cluster endpoint
   for hybrid catalog recall — keyless the same way.
-- Not every local model supports the forced-`tool_choice` form reliably. Test the specific model
-  against the paths listed above before depending on them, the same way glm-4.6 turned out to be
-  broken against a hosted endpoint (see [OpenAI-compatible]({{< relref "openai-compatible.md" >}})).
+- Not every local model calls tools reliably. A forced `tool_choice` is not needed, but test your
+  model on a real investigation before relying on it.
 
 ## Reference
 

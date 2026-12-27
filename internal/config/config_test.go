@@ -382,8 +382,8 @@ func TestValidateEffort(t *testing.T) {
 			"",
 		},
 		{
-			"inherited gemini xhigh invalid for anthropic verify override",
-			Model{Provider: "gemini", Effort: "xhigh", Verify: &ModelOverride{Provider: "anthropic"}},
+			"inherited gemini minimal invalid for anthropic verify override",
+			Model{Provider: "gemini", Effort: "minimal", Verify: &ModelOverride{Provider: "anthropic"}},
 			"model.verify.effort",
 		},
 		{
@@ -1458,9 +1458,9 @@ func TestValidateModelChat(t *testing.T) {
 			c.Model.Effort = "xhigh"
 			c.Model.Chat.Model = "gemini-4-carbon"
 		}, "", ""},
-		{"inherited gemini xhigh invalid for anthropic chat override", func(c *Config) {
+		{"inherited gemini minimal invalid for anthropic chat override", func(c *Config) {
 			c.Model.Provider = "gemini"
-			c.Model.Effort = "xhigh"
+			c.Model.Effort = "minimal"
 			c.Model.Chat.Provider = "anthropic"
 		}, "model.chat.effort", ""},
 		{"chat's own thinking mode validated", func(c *Config) {

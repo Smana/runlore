@@ -66,11 +66,10 @@ kubectl -n runlore logs deploy/runlore | grep -E 'msg=findings|msg=incident|INVA
 - **`base_url` is optional** — unset, it defaults to `https://generativelanguage.googleapis.com`.
 - **Automatic `thoughtSignature` replay** — Gemini 3 and Gemini 4 attach opaque `thoughtSignature`
   fields to response parts. The client captures and replays them verbatim via `Message.Opaque` across
-  multi-turn tool loops (including parallel tool calls and forced tool turns), while keeping
-  `thought: true` summary parts out of visible text.
-- Forced tool calls (verify pass, recall reranker, eval judge, semantic KB validation, `kb import
-  --model`) use Gemini's `functionCallingConfig: {mode: "ANY", allowedFunctionNames: […]}` — the
-  provider-native equivalent of OpenAI's forced `tool_choice`.
+  multi-turn tool loops (including parallel tool calls), while keeping `thought: true` summary parts
+  out of visible text. A shortened history keeps them too: Gemini requires them.
+- RunLore never forces a tool call: it asks for the tool, and accepts the same answer as JSON text.
+- A prompt that Gemini blocks is delivered as a refusal, and not retried.
 - **`thinking: adaptive` is Anthropic-only** and is rejected at startup for this provider; use
   `model.effort` instead.
 - RunLore relies on Gemini's automatic **implicit prefix caching** (enabled on Gemini 2.5+): the

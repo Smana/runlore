@@ -31,7 +31,7 @@ type JudgeSpec struct {
 // ModelEntry is one model configuration to benchmark.
 type ModelEntry struct {
 	Name      string `yaml:"name"`     // report label; must be unique
-	Provider  string `yaml:"provider"` // "openai" (default) | "anthropic" | "gemini"
+	Provider  string `yaml:"provider"` // "openai" (default) | "anthropic" | "gemini" | "mistral"
 	BaseURL   string `yaml:"base_url"`
 	Model     string `yaml:"model"`
 	APIKeyEnv string `yaml:"api_key_env"` // env var holding the API key (empty = keyless)

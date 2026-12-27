@@ -43,6 +43,8 @@ What runs the investigation loop.
     subtitle="Native Claude, keyed or in-cluster via a compatible gateway." >}}
   {{< hextra/feature-card link="llm/gemini/" icon="chip" title="Gemini"
     subtitle="Google's Gemini models over the native streamGenerateContent API." >}}
+  {{< hextra/feature-card link="llm/mistral/" icon="chip" title="Mistral"
+    subtitle="Mistral API with a built-in default endpoint." >}}
   {{< hextra/feature-card link="llm/local-keyless/" icon="terminal" title="Local / keyless"
     subtitle="In-cluster vLLM or Ollama — no API key, no egress." >}}
 {{< /hextra/feature-grid >}}

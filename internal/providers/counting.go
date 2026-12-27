@@ -52,6 +52,11 @@ func (c *CountingModel) Complete(ctx context.Context, req CompletionRequest) (Co
 	return resp, err
 }
 
+// AfterEdit forwards a history edit to Inner (see HistoryEditor).
+func (c *CountingModel) AfterEdit(messages []Message) []Message {
+	return AfterEdit(c.Inner, messages)
+}
+
 // Total returns the usage accumulated so far.
 func (c *CountingModel) Total() Usage {
 	c.mu.Lock()

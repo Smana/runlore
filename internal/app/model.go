@@ -13,6 +13,7 @@ import (
 	"github.com/Smana/runlore/internal/decide/typesafe"
 	anthropic "github.com/Smana/runlore/internal/model/anthropic"
 	gemini "github.com/Smana/runlore/internal/model/gemini"
+	"github.com/Smana/runlore/internal/model/mistral"
 	openai "github.com/Smana/runlore/internal/model/openai"
 	"github.com/Smana/runlore/internal/providers"
 )
@@ -63,13 +64,16 @@ func chatMaxTokens(cfg *config.Config) int {
 // NewModelClient builds a ModelProvider for a wire protocol + endpoint. maxTokens
 // is the per-request output-token ceiling passed through to the provider. effort
 // is the opt-in reasoning knob (config-validated per provider; "" = omitted) and
-// is forwarded to anthropic, gemini, and openai-compatible clients.
+// is forwarded to anthropic, gemini, and openai-compatible clients (config refuses it
+// for mistral).
 // thinking is the opt-in adaptive-thinking knob (anthropic-only, config-validated;
 // "" = omitted); only the anthropic client consumes it.
 func NewModelClient(provider, baseURL, model, apiKey string, maxTokens int, effort, thinking string) providers.ModelProvider {
 	switch provider {
 	case "anthropic":
 		return anthropic.New(baseURL, model, apiKey, maxTokens, effort, thinking)
+	case "mistral":
+		return mistral.New(baseURL, model, apiKey, maxTokens, effort)
 	case "gemini":
 		return gemini.New(baseURL, model, apiKey, maxTokens, effort)
 	default:

@@ -8,43 +8,29 @@ integration: {kind: llm, id: openai-compatible}
 `/chat/completions` wire format: OpenAI itself, OpenRouter, or a self-hosted vLLM/Ollama endpoint
 kept entirely in-cluster.
 
-## The endpoint must support forced `tool_choice`
+## What the endpoint must support
 
-RunLore is not just a chat client — five paths **force** the model to answer through one named tool
-rather than free text, using the OpenAI `tool_choice: {"type":"function","function":{"name":"…"}}`
-form:
+- **Tool calling** (`tools` in the request, `tool_calls` in the reply). The investigation reads your
+  cluster through tools.
+- **Streaming** (`stream: true`).
 
-- the adversarial **verify pass** (`internal/investigate/verify.go`)
-- instant recall's **LLM reranker** (`internal/investigate/rerank.go`)
-- the **eval judge** (`internal/eval/judge.go`)
-- **semantic KB validation** (`internal/kbvalidate/semantic.go`)
-- `lore kb import --model` (`internal/kbimport/enrich.go`)
+A forced `tool_choice` is **not** needed. For a structured answer (verify pass, recall reranker, eval
+judge, semantic KB validation, `kb import --model`), RunLore offers one tool and asks the model to
+call it. A reply holding the same JSON object as text is accepted too, and the model is asked a
+second time when it gives neither.
 
-An endpoint that only honours the *unforced* form (the model may call a tool, or may not) will start
-fine and even complete ordinary investigations — then hang or error the moment one of the paths above
-runs. **Before wiring a new endpoint, confirm it supports the named-function forced form**, not just
-tool calling in general.
+### glm-4.6 on api.z.ai
 
-### Known-broken: glm-4.6 on api.z.ai
-
-**glm-4.6**, served from `https://api.z.ai/api/paas/v4`, does **not** work with RunLore. Given a
-forced `tool_choice`, it emits a single `reasoning_content` delta and then **stalls indefinitely** —
-no tool call, no `finish_reason`, no `[DONE]`. Ordinary (unforced) tool calls work fine on the same
-endpoint; only the forced form hangs. Tracked as
-[issue #391](https://github.com/Smana/runlore/issues/391).
-
-**glm-4.5-air**, same endpoint, same request shape, is **verified working** — the forced call
-returns in ~5s. If you're on z.ai, use glm-4.5-air, not glm-4.6.
-
-Do not take "it answered my first test message" as confirmation an endpoint works — test the forced
-path (verify pass, reranker, or `kb import --model`) specifically before relying on it.
+**glm-4.6**, served from `https://api.z.ai/api/paas/v4`, stalls when it is given a forced
+`tool_choice` ([issue #391](https://github.com/Smana/runlore/issues/391)). RunLore no longer forces
+one. **glm-4.5-air** on the same endpoint is verified working.
 
 ## Minimal config
 
 ```yaml
 model:
   base_url: https://api.z.ai/api/paas/v4    # any OpenAI-compatible endpoint
-  model: glm-4.5-air                        # verified: supports forced tool_choice
+  model: glm-4.5-air                        # verified on this endpoint
   api_key_env: ZAI_API_KEY
 ```
 
@@ -74,16 +60,15 @@ kubectl -n runlore logs deploy/runlore | grep -E 'msg=findings|msg=incident'
 - `model.effort` (`minimal`/`low`/`medium`/`high`, sent as `reasoning_effort`) is supported on this
   provider; a model that doesn't understand the knob returns a 400 (classified permanent, not
   retried).
-- A **different, milder** failure mode: some OpenAI-compatible local servers (vLLM/Ollama) accept a
-  forced `tool_choice` but still answer in prose. The main investigation loop tolerates that — one
-  nudge, then a synthetic inconclusive result rather than hanging — but this fallback only covers the
-  loop's own final-step submission. It does **not** apply to verify, rerank, judge, semantic
-  validation or `kb import`, and it does not help against a genuine stream stall like glm-4.6's
-  (`investigation.timeout`, default 10m, is what eventually ends that kind of hang).
+- When the host is `api.openai.com` (or a regional one, such as `eu.api.openai.com`), the output cap is sent as `max_completion_tokens` (OpenAI
+  deprecates `max_tokens`, and its reasoning models reject it). Every other server gets `max_tokens`.
+- An error reported inside the stream fails the request and shows the server's message.
+- Some servers answer in prose instead of calling `submit_findings`. The investigation asks again,
+  then delivers an inconclusive result rather than hanging.
 
 ## Reference
 
 - [Configuration → `model`]({{< relref "/docs/configuration/configuration.md#model--the-llm-provider" >}})
   for the full key reference.
-- [Anthropic]({{< relref "anthropic.md" >}}) and [Gemini]({{< relref "gemini.md" >}}) for the other
-  two providers.
+- [Anthropic]({{< relref "anthropic.md" >}}), [Gemini]({{< relref "gemini.md" >}}) and
+  [Mistral]({{< relref "mistral.md" >}}) for the other providers.
