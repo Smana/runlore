@@ -60,10 +60,25 @@ type ResourceSpec struct {
 	APIVersion string
 	Spec       string // .spec as YAML ("" when the kind has no spec, e.g. ConfigMap)
 	Status     string // .status as YAML ("" when absent)
+	State      ObjectState
 	// Detail carries the server's own message for a non-found outcome, so a denial
 	// reads as a denial rather than being flattened into "not found".
 	Detail string
 }
+
+// ObjectState is what says whether an object is being acted on at all. It is read
+// apart from Spec and Status because the pause annotation and the managers live in
+// metadata, and a capped spec could lose the rest.
+type ObjectState struct {
+	Paused   string // the crossplane.io/paused annotation; "" when unset
+	Suspend  *bool  // spec.suspend; nil when unset
+	Replicas *int64 // spec.replicas; nil when unset
+	Managers []ObjectRef
+}
+
+// ObjectRef names the object that manages another: its controller owner, or the Flux
+// object that applied it.
+type ObjectRef struct{ Group, Kind, Namespace, Name string }
 
 // ResourceSpecReader reads one object's spec/status by kind, name and namespace.
 //
@@ -205,9 +220,11 @@ type PodLogQuery struct {
 type PodStatus struct {
 	Name    string
 	Phase   string
-	Ready   string   // "1/2"
-	Healthy bool     // Running/Succeeded with all containers ready and no waiting reasons
-	Reasons []string // e.g. "registry: CreateContainerConfigError: couldn't find key username in Secret …"
+	Ready   string // "1/2"
+	Healthy bool   // Running/Succeeded with all containers ready and no waiting reasons
+	// Terminating reports a pod being deleted: what it says is about a replica on its way out.
+	Terminating bool
+	Reasons     []string // e.g. "registry: CreateContainerConfigError: couldn't find key username in Secret …"
 	// PodIP/NodeName/HostIP bridge a network_drops IP back to a pod: a VPC/Hubble
 	// drop names an IP, and only pod_status can tie that IP to a workload. All three
 	// are already on the corev1.Pod object, so surfacing them costs no extra API call

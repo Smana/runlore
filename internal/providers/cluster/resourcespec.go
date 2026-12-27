@@ -26,6 +26,9 @@ import (
 // from consuming that whole budget and evicting the rest of the evidence.
 const maxSpecBytes = 8 << 10
 
+// pausedAnnotation stops Crossplane reconciling an object when its value is "true".
+const pausedAnnotation = "crossplane.io/paused"
+
 // refusedKind is a kind this tool never reads, refused by policy rather than left to
 // redaction.
 type refusedKind struct{ kind, why string }
@@ -265,6 +268,7 @@ func (r *SpecReader) ResourceSpec(ctx context.Context, q providers.ResourceSpecQ
 	// Report the version the read actually used. A kind can be served at several
 	// versions, so "which one answered" is part of reading the spec honestly.
 	out.APIVersion = match.gvr.GroupVersion().String()
+	out.State = objectState(obj)
 	// Mask the {name, value} credential shape STRUCTURALLY, before anything is
 	// marshalled. redact.Secrets is key-name oriented — it masks `password: <value>` —
 	// while a container's env inverts that: the sensitive word is the value of `name`
@@ -275,6 +279,34 @@ func (r *SpecReader) ResourceSpec(ctx context.Context, q providers.ResourceSpecQ
 	out.Spec = renderSection(obj, "spec")
 	out.Status = renderSection(obj, "status")
 	return out, nil
+}
+
+// objectState extracts whether obj is paused, suspended or scaled, and what manages it.
+func objectState(obj *unstructured.Unstructured) providers.ObjectState {
+	st := providers.ObjectState{Paused: obj.GetAnnotations()[pausedAnnotation]}
+	if v, ok, _ := unstructured.NestedBool(obj.Object, "spec", "suspend"); ok {
+		st.Suspend = &v
+	}
+	if v, ok, _ := unstructured.NestedInt64(obj.Object, "spec", "replicas"); ok {
+		st.Replicas = &v
+	}
+	if o := metav1.GetControllerOf(obj); o != nil {
+		if gv, err := schema.ParseGroupVersion(o.APIVersion); err == nil {
+			// An owner lives in its dependent's namespace, or is cluster-scoped.
+			st.Managers = append(st.Managers, providers.ObjectRef{
+				Group: gv.Group, Kind: o.Kind, Namespace: obj.GetNamespace(), Name: o.Name})
+		}
+	}
+	labels := obj.GetLabels()
+	if n := labels[fluxKustomizeNameLabel]; n != "" {
+		st.Managers = append(st.Managers, providers.ObjectRef{Group: "kustomize.toolkit.fluxcd.io",
+			Kind: "Kustomization", Namespace: labels[fluxKustomizeNSLabel], Name: n})
+	}
+	if n := labels[fluxHelmNameLabel]; n != "" {
+		st.Managers = append(st.Managers, providers.ObjectRef{Group: "helm.toolkit.fluxcd.io",
+			Kind: "HelmRelease", Namespace: labels[fluxHelmNSLabel], Name: n})
+	}
+	return st
 }
 
 // objectLevelNotFound reports whether a 404 was about an OBJECT rather than about the

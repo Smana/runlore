@@ -88,6 +88,24 @@ kubectl -n runlore logs deploy/runlore | grep 'clientset unavailable'
   outright — before and after kind resolution — but the ClusterRole is the real boundary, so
   **never** widen the list to `resources: ["*"]`: that includes `secrets`. A kind you have not
   granted comes back as a *denial*, never as a missing object.
+- **A recalled answer reads the paused state** with `resource_spec` before it is reviewed:
+  `spec.suspend`, `crossplane.io/paused` and `spec.replicas` of the workload, of what manages it,
+  and of the resources the knowledge-base entry names. The chart already grants `get` on
+  Deployments, StatefulSets, Flux `Kustomization`s and `HelmRelease`s. **Crossplane objects need a
+  rule of your own** (`get` and `list` on your composite kinds, appended to a *copy* of
+  `rbac.resourceSpecRules`), for example:
+
+  <!-- docsguard:ignore Helm values, one entry of rbac.resourceSpecRules -->
+  ```yaml
+  - apiGroups: ["cloud.example.com"]   # your composite's API group
+    resources: ["apps"]
+    verbs: ["get", "list"]
+  ```
+
+  Without it the object is reported as not checked. A composite is found as the owner of the
+  workload. An entry can also name any object with its kind, as in
+  `resource: accesskey.iam.aws.upbound.io://my-key` or `app.cloud.example.com://apps/web`. A plain
+  `namespace/name` is looked up as a Deployment, StatefulSet, `Kustomization` or `HelmRelease`.
 - **A container's env values are masked structurally** on the way out (`name: POSTGRES_PASSWORD` /
   `value: …`), because the secret-shaped-key ruleset cannot see a shape that puts the sensitive word
   in the *value* of `name:`. `valueFrom` references are kept — the model still needs to see which
