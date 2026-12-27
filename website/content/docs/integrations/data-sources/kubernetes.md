@@ -6,7 +6,8 @@ integration: {kind: kubernetes, id: kubernetes}
 
 **What it gives you** — `pod_status`, `kube_events`, `controller_logs`, `pod_logs` and
 `resource_spec`: the baseline cluster-introspection tools every investigation can reach for, via
-client-go.
+client-go. The same clientset backs `workload_ownership` and the Kubernetes events of
+`incident_timeline`.
 
 ## How it's enabled
 
@@ -36,6 +37,33 @@ kubectl -n runlore logs deploy/runlore | grep 'clientset unavailable'
 
 ## Notes
 
+- **What could not be read is said, and listed under the finding's "Data gaps"**: a refused or
+  failed read, a namespace `pod_logs` is not permitted to read, a list cut at its limit. A container
+  that has not started, or has no previous run, simply has no log: that is not a gap.
+- **`kube_events` groups events** by reason, type and kind of object: one line with the event count,
+  the number of objects, the newest time and one example. Failures of pods, nodes, volumes and
+  scheduling come first, then other warnings, then policy reports, then `Normal` events, so a noisy
+  policy controller cannot push a crash off the list. Leaving out only healthy pods, policy reports or
+  `Normal` events is not a gap. With `object` set, that object's events are
+  listed one by one, newest first. At most 2,000 events are read per call; past that the output says
+  that newer events may be missing.
+- **`pod_status` says why a pod was evicted or cannot be scheduled.** A completed pod is not a
+  failure.
+- **`workload_ownership`'s drift line is one of four answers**:
+
+  | Answer | Means |
+  |---|---|
+  | `DRIFTED` | Argo CD reports `OutOfSync`, or the live spec differs from the `kubectl` last-applied configuration |
+  | `no drift found` | the owner reports `Ready` (Flux) or `Synced` (Argo CD); the text says whether a last-applied baseline was also compared |
+  | `owner not Ready: <reason>` | a failed build or health check compared nothing with the live state |
+  | `not assessed` | with why: no owner resolved, its status could not be read, or it is suspended |
+
+  The `argocd.argoproj.io/tracking-id` annotation names the owner before any label.
+  `app.kubernetes.io/instance` alone names an Argo CD Application only when that Application exists.
+- **`pod_logs` and `controller_logs` keep the newest 50 distinct messages** and say how many older ones
+  are left out.
+- **`incident_timeline` keeps the newest 60 rows** and says how many older ones are left out. Rows
+  carry the date when the window is longer than a day.
 - **`pod_status` / `kube_events` are cluster-wide** — an investigation's incident namespace is
   arbitrary (e.g. `apps/payments`), so pod status and event reads need cluster scope. RunLore's
   ClusterRole grants `get`/`list` on `pods` and `get`/`list`/`watch` on `events` for exactly this,
@@ -66,7 +94,8 @@ kubectl -n runlore logs deploy/runlore | grep 'clientset unavailable'
   Secret a workload consumes.
 - Every pod's log fetch is bounded: up to 5 matching pods, 300 tail lines each, and every container is
   read explicitly (a pod with 2+ containers — an istio/linkerd/cloudsql sidecar, say — rejects a log
-  request with no container named, so RunLore always names one).
+  request with no container named, so RunLore always names one). Init containers are read too, first
+  while the pod is not initialised. A line over 8 KiB is cut and the lines after it are still read.
 - `pod_logs` can also read a **previously-terminated** container's logs (the crash output of a
   `CrashLoopBackOff`) instead of the running one.
 - The ServiceAccount's RBAC grants **no write verbs** by default — see [Security model → Least-privilege

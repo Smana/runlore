@@ -4,6 +4,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -232,10 +233,16 @@ type KubeEvent struct {
 	Type     string // Normal | Warning
 	Reason   string
 	Object   string // Kind/Name
+	Source   string // the component that reported it; empty when the API omitted it
 	Message  string
 	Count    int32
 	LastSeen time.Time // when the event last fired; zero when the API omitted it
 }
+
+// ErrEventsCapped is returned together with the events that were read when a
+// namespace holds more than the reader accepts. Events are not listed by time, so
+// newer ones may be among those left unread.
+var ErrEventsCapped = errors.New("not all events were read: the page limit was reached")
 
 // KubeReader reads read-only pod status and Kubernetes Events for incident triage,
 // backing the pod_status / kube_events tools. Implemented with client-go CoreV1.
@@ -297,6 +304,15 @@ type OwnerChain struct {
 	// authoritative GitOps-engine verdict (Argo OutOfSync / Flux not-Ready) is layered
 	// on separately by the caller via GitOpsInspector — this is the cheap fallback.
 	Drift *DriftVerdict
+	// DriftAssessed is false when no last-applied baseline exists, so the live spec
+	// was compared with nothing. It tells the two nil Drift cases apart.
+	DriftAssessed bool
+	// OwnerUnconfirmed marks an owner named only by the shared
+	// app.kubernetes.io/instance label: the caller must read that Application
+	// before naming it.
+	OwnerUnconfirmed bool
+	// WalkStopped says why the walk could not reach the top controller; "" when it did.
+	WalkStopped string
 }
 
 // DriftVerdict states whether a live object drifted from what GitOps applied, and by

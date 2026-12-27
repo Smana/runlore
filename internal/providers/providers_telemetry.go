@@ -575,6 +575,9 @@ type LogLine struct {
 	Time    time.Time
 	Message string
 	Fields  map[string]string
+	// Gap says why this line stands for something that could not be read in full
+	// (an unread container, a cut line); "" for an ordinary line.
+	Gap string
 }
 
 // changeNoteKind marks a Change that is not an event but a note about the result —

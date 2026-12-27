@@ -4,6 +4,8 @@ package investigate
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -155,7 +157,7 @@ func TestTimelineToolCapsRows(t *testing.T) {
 	if lines > maxTimelineRows+3 { // rows + a truncation note + trailing newline slack
 		t.Fatalf("row cap not enforced: %d lines\n%s", lines, out)
 	}
-	if !strings.Contains(out, "more") {
+	if !strings.Contains(out, "30 older") {
 		t.Fatalf("expected a truncation note, got:\n%s", out)
 	}
 }
@@ -238,5 +240,74 @@ func TestTimelineToolSlowGitKeepsTheOtherSources(t *testing.T) {
 	}
 	if strings.Contains(out, "error") {
 		t.Errorf("a source was lost to the deadline:\n%s", out)
+	}
+}
+
+func TestTimelineKeepsNewest(t *testing.T) {
+	now := time.Now()
+	var events []providers.KubeEvent
+	for i := range 80 {
+		events = append(events, providers.KubeEvent{Reason: "Unhealthy", Object: "Pod/web",
+			Message: "probe failed", LastSeen: now.Add(-time.Hour - time.Duration(i)*time.Second)})
+	}
+	events = append(events, providers.KubeEvent{Reason: "OOMKilling", Object: "Pod/web", Message: "killed",
+		LastSeen: now.Add(-time.Minute)})
+
+	ctx := WithGaps(t.Context())
+	out, err := IncidentTimelineTool{Kube: fakeKube{events: events}}.Call(ctx, `{"namespace":"apps"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "OOMKilling") || !strings.Contains(out, "21 older") {
+		t.Fatalf("the newest rows must be kept:\n%s", out)
+	}
+	if len(gapsFrom(ctx)) != 1 {
+		t.Fatalf("gaps = %+v, want one", gapsFrom(ctx))
+	}
+}
+
+func TestTimelineByteCapKeepsNewest(t *testing.T) {
+	now := time.Now()
+	var events []providers.KubeEvent
+	for i := range 55 {
+		events = append(events, providers.KubeEvent{Reason: fmt.Sprintf("R%02d", i), Object: "Pod/web",
+			Message: strings.Repeat("x", 200), LastSeen: now.Add(-time.Duration(55-i) * time.Second)})
+	}
+	out, err := IncidentTimelineTool{Kube: fakeKube{events: events}}.Call(t.Context(), `{"namespace":"apps"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) > maxTimelineBytes || !strings.Contains(out, "R54") || strings.Contains(out, "R00 ") ||
+		!strings.Contains(out, "older") {
+		t.Fatalf("the byte limit must drop the oldest rows (%d bytes):\n%s", len(out), out)
+	}
+}
+
+func TestTimelineDates(t *testing.T) {
+	at := time.Now().Add(-30 * time.Hour)
+	kube := fakeKube{events: []providers.KubeEvent{{Reason: "BackOff", Object: "Pod/web", LastSeen: at}}}
+	out, err := IncidentTimelineTool{Kube: kube}.Call(t.Context(), `{"namespace":"apps","since_minutes":4320}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, at.UTC().Format("2006-01-02 15:04:05")+" [event]") {
+		t.Fatalf("a window over a day must date its rows:\n%s", out)
+	}
+}
+
+type failingKube struct{ fakeKube }
+
+func (failingKube) Events(context.Context, string, string, bool) ([]providers.KubeEvent, error) {
+	return nil, errors.New("events is forbidden")
+}
+
+func TestTimelineUnreadSourceIsAGap(t *testing.T) {
+	ctx := WithGaps(t.Context())
+	out, err := IncidentTimelineTool{Kube: failingKube{}}.Call(ctx, `{"namespace":"apps"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "no Warning events") || len(gapsFrom(ctx)) != 1 {
+		t.Fatalf("an unread source is not an empty one: %+v\n%s", gapsFrom(ctx), out)
 	}
 }

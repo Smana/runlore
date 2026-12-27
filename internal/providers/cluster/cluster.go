@@ -7,13 +7,17 @@ package cluster
 
 import (
 	"bufio"
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
@@ -23,6 +27,9 @@ import (
 const (
 	maxPods   = 5   // bound the fan-out across matching pods
 	tailLines = 300 // per-pod tail cap (bounded fetch)
+	// maxLogLineBytes keeps one line from filling the tool output and pushing the
+	// lines after it out.
+	maxLogLineBytes = 8 << 10
 )
 
 // Reader reads pod logs via a client-go clientset (read-only).
@@ -41,8 +48,10 @@ const defaultContainerAnnotation = "kubectl.kubernetes.io/default-container"
 // PodLogs returns recent log lines from up to maxPods pods selected by q, bounded to
 // the last q.SinceMinutes. When q.Previous is true it reads each pod's last-terminated
 // container (the crash output of a CrashLoopBackOff) instead of the running one. Each
-// line is prefixed with "<pod>/<container>". Best-effort: a pod whose log stream fails
-// still emits a marker line so a tool error reads as missing data, not silence.
+// line is prefixed with "<pod>/<container>". Best-effort: a container whose log stream
+// fails still emits a marker line, and every line that stands for something unread
+// carries why in Gap. A refused read is returned as an error: pods/log is granted per
+// namespace, so no container of it can be read.
 //
 // B6 (CORE-706): every container of a pod is read explicitly. The old code set no
 // Container in PodLogOptions, and the Kubernetes API REJECTS a log request on a pod
@@ -67,6 +76,7 @@ func (r *Reader) PodLogs(ctx context.Context, q providers.PodLogQuery) (provider
 			// fully covered. Emit a sentinel naming the shortfall so it narrows instead.
 			out = append(out, providers.LogLine{
 				Message: fmt.Sprintf("… %d more pods not shown (fan-out capped at %d) — narrow the selector to see the rest", len(pods.Items)-maxPods, maxPods),
+				Gap:     fmt.Sprintf("only %d of %d pods read", maxPods, len(pods.Items)),
 			})
 			break
 		}
@@ -88,28 +98,74 @@ func (r *Reader) PodLogs(ctx context.Context, q providers.PodLogQuery) (provider
 			stream, err := r.client.CoreV1().Pods(q.Namespace).
 				GetLogs(pod.Name, &corev1.PodLogOptions{Container: c, SinceSeconds: since, TailLines: &tail, Previous: q.Previous, Timestamps: true}).
 				Stream(ctx)
+			if apierrors.IsForbidden(err) {
+				return nil, fmt.Errorf("read logs (%s/%s): %w", q.Namespace, pod.Name, err)
+			}
 			if err != nil {
 				// A tool error is missing data, not silence: surface it as a marker
 				// line so the model knows this container's logs were unavailable.
-				out = append(out, providers.LogLine{Message: fmt.Sprintf("%s/%s: log stream failed: %v", pod.Name, c, err)})
+				line := providers.LogLine{Message: fmt.Sprintf("%s/%s: log stream failed: %v", pod.Name, c, err)}
+				if !noLogToRead(err) {
+					line.Gap = fmt.Sprintf("log of %s/%s unread: %v", pod.Name, c, err)
+				}
+				out = append(out, line)
 				continue
 			}
-			sc := bufio.NewScanner(stream)
-			sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-			for sc.Scan() {
-				ts, msg := splitLogTimestamp(sc.Text())
-				out = append(out, providers.LogLine{Time: ts, Message: pod.Name + "/" + c + ": " + msg})
-			}
+			out = append(out, readLogLines(stream, pod.Name+"/"+c)...)
 			_ = stream.Close()
 		}
 	}
 	return out, nil
 }
 
+// noLogToRead reports the refusals that mean there is no log yet, or none from a
+// previous run: nothing was left unread.
+func noLogToRead(err error) bool {
+	msg := err.Error()
+	return apierrors.IsBadRequest(err) && (strings.Contains(msg, "is waiting to start") ||
+		strings.Contains(msg, "previous terminated container"))
+}
+
+// readLogLines reads a container's log to its end. A line over maxLogLineBytes is
+// cut and the lines after it are still read.
+func readLogLines(r io.Reader, source string) providers.LogResult {
+	var out providers.LogResult
+	br := bufio.NewReader(r)
+	var line []byte
+	cut := false
+	for {
+		part, more, err := br.ReadLine()
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				out = append(out, providers.LogLine{
+					Message: fmt.Sprintf("%s: log stream broke: %v", source, err),
+					Gap:     fmt.Sprintf("log of %s read in part: %v", source, err),
+				})
+			}
+			return out
+		}
+		keep := min(len(part), maxLogLineBytes-len(line))
+		cut = cut || keep < len(part)
+		line = append(line, part[:keep]...)
+		if more {
+			continue
+		}
+		ts, msg := splitLogTimestamp(strings.ToValidUTF8(string(line), ""))
+		l := providers.LogLine{Time: ts, Message: source + ": " + msg}
+		if cut {
+			l.Message += " … [line cut]"
+			l.Gap = fmt.Sprintf("a line of %s cut at %d bytes", source, maxLogLineBytes)
+		}
+		out = append(out, l)
+		line, cut = line[:0], false
+	}
+}
+
 // containerOrder returns the container names to read for a pod. When q.Container is
-// set it scopes to that one; otherwise it returns all spec containers with the
+// set it scopes to that one; otherwise it returns the app containers, with the
 // default-container (the app, per the kubectl annotation) moved first so its logs
-// lead. A pod's own container ordering is otherwise preserved.
+// lead, and the init containers — ahead of them while the pod is not initialised,
+// since the app has not run yet. A pod's own container ordering is otherwise preserved.
 func containerOrder(pod *corev1.Pod, only string) []string {
 	if only != "" {
 		return []string{only}
@@ -126,7 +182,16 @@ func containerOrder(pod *corev1.Pod, only string) []string {
 			}
 		}
 	}
-	return names
+	inits := make([]string, 0, len(pod.Spec.InitContainers))
+	for _, c := range pod.Spec.InitContainers {
+		inits = append(inits, c.Name)
+	}
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodInitialized && c.Status == corev1.ConditionFalse {
+			return append(inits, names...)
+		}
+	}
+	return append(names, inits...)
 }
 
 // splitLogTimestamp splits the RFC3339Nano prefix that PodLogOptions.Timestamps
@@ -225,10 +290,21 @@ func podStatus(p *corev1.Pod) providers.PodStatus {
 			}
 		}
 	}
+	// Why the pod as a whole was evicted or cannot be placed: no container says it.
+	if p.Status.Reason != "" {
+		ps.Reasons = append(ps.Reasons, fmt.Sprintf("pod: %s: %s", p.Status.Reason, p.Status.Message))
+	}
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse {
+			ps.Reasons = append(ps.Reasons, fmt.Sprintf("pod: %s: %s", c.Reason, c.Message))
+		}
+	}
 	collect(p.Status.InitContainerStatuses)
 	collect(p.Status.ContainerStatuses)
 	ps.Ready = fmt.Sprintf("%d/%d", ready, total)
-	ps.Healthy = len(ps.Reasons) == 0 && (p.Status.Phase == corev1.PodRunning || p.Status.Phase == corev1.PodSucceeded) && ready == total
+	// A completed pod's containers are no longer ready, and that is not a failure.
+	ps.Healthy = len(ps.Reasons) == 0 &&
+		(p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodRunning && ready == total)
 	return ps
 }
 
@@ -278,6 +354,7 @@ func (r *Reader) EventsSince(ctx context.Context, namespace, objectName string, 
 		selectors = append(selectors, "type="+corev1.EventTypeWarning)
 	}
 	opts := metav1.ListOptions{Limit: eventPageLimit, FieldSelector: strings.Join(selectors, ",")}
+	read, capped := 0, false
 	for page := 0; page < eventMaxPages; page++ {
 		list, err := r.client.CoreV1().Events(namespace).List(ctx, opts)
 		if err != nil {
@@ -301,6 +378,7 @@ func (r *Reader) EventsSince(ctx context.Context, namespace, objectName string, 
 					Type:     e.Type,
 					Reason:   e.Reason,
 					Object:   e.InvolvedObject.Kind + "/" + e.InvolvedObject.Name,
+					Source:   cmp.Or(e.Source.Component, e.ReportingController),
 					Message:  e.Message,
 					Count:    count,
 					LastSeen: at,
@@ -308,7 +386,9 @@ func (r *Reader) EventsSince(ctx context.Context, namespace, objectName string, 
 				at: at,
 			})
 		}
-		if list.Continue == "" {
+		read += len(list.Items)
+		capped = list.Continue != ""
+		if !capped {
 			break // last page
 		}
 		opts.Continue = list.Continue
@@ -318,6 +398,9 @@ func (r *Reader) EventsSince(ctx context.Context, namespace, objectName string, 
 	out := make([]providers.KubeEvent, len(kept))
 	for i := range kept {
 		out[i] = kept[i].ev
+	}
+	if capped {
+		return out, fmt.Errorf("%w (%d read)", providers.ErrEventsCapped, read)
 	}
 	return out, nil
 }

@@ -253,3 +253,32 @@ func TestWorkloadOwnershipPodToJobToCronJob(t *testing.T) {
 		t.Errorf("the top controller still carries a run stamp: %q", oc.Top.Name)
 	}
 }
+
+// DriftAssessed tells "compared, no difference" from "nothing to compare with".
+func TestWorkloadOwnershipDriftAssessed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		annotation string
+		want       bool
+	}{
+		"no baseline":    {},
+		"unparseable":    {annotation: "{"},
+		"metadata only":  {annotation: `{"metadata":{}}`},
+		"matching apply": {annotation: `{"spec":{"replicas":2}}`, want: true},
+	} {
+		replicas := int32(2)
+		dep := &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "apps",
+				Annotations: map[string]string{lastAppliedAnnotation: tc.annotation}},
+			Spec: appsv1.DeploymentSpec{Replicas: &replicas},
+		}
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web-1", Namespace: "apps",
+			OwnerReferences: []metav1.OwnerReference{ownerRef("Deployment", "web")}}}
+		oc, err := New(fake.NewSimpleClientset(pod, dep)).WorkloadOwnership(t.Context(), "apps", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if oc.DriftAssessed != tc.want || oc.Drift != nil {
+			t.Errorf("%s: assessed = %v, drift = %+v, want assessed %v and no drift", name, oc.DriftAssessed, oc.Drift, tc.want)
+		}
+	}
+}

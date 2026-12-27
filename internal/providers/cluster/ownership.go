@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -14,7 +15,7 @@ import (
 	"github.com/Smana/runlore/internal/providers"
 )
 
-// GitOps tracking-label keys read off the TOP controller to name the owning GitOps
+// GitOps tracking keys read off the TOP controller to name the owning GitOps
 // object. Flux stamps kustomize.toolkit.fluxcd.io/{name,namespace}; ArgoCD stamps
 // argocd.argoproj.io/instance (its default tracking label) or the shared
 // app.kubernetes.io/instance. These are the authoritative, cheap ownership links —
@@ -25,6 +26,7 @@ const (
 	fluxHelmNameLabel      = "helm.toolkit.fluxcd.io/name"
 	fluxHelmNSLabel        = "helm.toolkit.fluxcd.io/namespace"
 	argoInstanceLabel      = "argocd.argoproj.io/instance"
+	argoTrackingAnnotation = "argocd.argoproj.io/tracking-id"
 	appInstanceLabel       = "app.kubernetes.io/instance"
 
 	// lastAppliedAnnotation is the classic `kubectl apply` snapshot: the generic
@@ -102,7 +104,11 @@ func (r *Reader) WorkloadOwnership(ctx context.Context, namespace, labelSelector
 		om, err := r.fetchOwner(ctx, next.Kind, namespace, next.Name)
 		if err != nil {
 			// A broken link (RBAC, GC race) stops the walk — we keep the chain we have
-			// rather than failing the whole tool; the last hop is treated as the top.
+			// rather than failing the whole tool, and say so. A Node owns static pods,
+			// which no GitOps engine manages: nothing is missing there.
+			if next.Kind != "Node" {
+				oc.WalkStopped = fmt.Sprintf("%s could not be read: %v", key, err)
+			}
 			break
 		}
 		oc.Chain = append(oc.Chain, providers.OwnerLink{Kind: om.kind, Name: om.name, Namespace: om.namespace})
@@ -112,8 +118,14 @@ func (r *Reader) WorkloadOwnership(ctx context.Context, namespace, labelSelector
 	// The last hop past the Pod is the top controller (zero-valued for a bare pod).
 	if len(oc.Chain) > 1 {
 		oc.Top = oc.Chain[len(oc.Chain)-1]
-		oc.Engine, oc.ManagedByKind, oc.ManagedByNamespace, oc.ManagedByName = trackingOwner(cur.labels, oc.Top.Namespace)
-		oc.Drift = lastAppliedDrift(cur)
+		oc.Drift, oc.DriftAssessed = lastAppliedDrift(cur)
+		if app, ns, ok := trackingIDOwner(cur); ok {
+			oc.Engine, oc.ManagedByKind, oc.ManagedByNamespace, oc.ManagedByName = providers.EngineArgoCD, "Application", ns, app
+		} else {
+			oc.Engine, oc.ManagedByKind, oc.ManagedByNamespace, oc.ManagedByName = trackingOwner(cur.labels, oc.Top.Namespace)
+			// Alone, the shared instance label names a Helm release as readily as an Application.
+			oc.OwnerUnconfirmed = oc.Engine == providers.EngineArgoCD && cur.labels[argoInstanceLabel] == ""
+		}
 	}
 	return oc, nil
 }
@@ -184,6 +196,23 @@ func (r *Reader) fetchOwner(ctx context.Context, kind, namespace, name string) (
 	}
 }
 
+// trackingIDOwner reads Argo CD's tracking-id annotation,
+// "<app>:<group>/<kind>:<namespace>/<name>", where an application outside the Argo CD
+// namespace is "<namespace>_<app>". As in Argo CD, an id that names another object
+// was copied onto this one and is ignored.
+func trackingIDOwner(om ownerMeta) (app, appNamespace string, ok bool) {
+	parts := strings.Split(om.annotations[argoTrackingAnnotation], ":")
+	if len(parts) != 3 || parts[0] == "" ||
+		!strings.HasSuffix(parts[1], "/"+om.kind) || !strings.HasSuffix(parts[2], "/"+om.name) {
+		return "", "", false
+	}
+	if ns, name, found := strings.Cut(parts[0], "_"); found {
+		return name, ns, true
+	}
+	// The annotation does not say where Argo CD runs: the controller's namespace is a hint.
+	return parts[0], om.namespace, true
+}
+
 // trackingOwner reads the GitOps engine's tracking labels off a top controller and
 // returns the engine-agnostic owning-object identity. Flux's kustomize/helm tracking
 // labels win first (they carry an explicit namespace); ArgoCD's instance label names
@@ -212,44 +241,44 @@ func trackingOwner(labels map[string]string, defaultNS string) (providers.Engine
 // lastAppliedDrift compares a top controller's LIVE spec against the spec captured in
 // its kubectl.kubernetes.io/last-applied-configuration annotation — the generic
 // fallback that catches a manual `kubectl edit`/`kubectl scale` when no GitOps-engine
-// verdict is available. Returns nil when the annotation is absent (nothing to compare)
-// or the specs match; a non-nil Drifted verdict otherwise. It compares the SPEC
+// verdict is available. assessed is false when there is nothing to compare (no usable
+// annotation); the verdict is non-nil only when the specs differ. It compares the SPEC
 // subtree only (status/metadata churn is not drift) and never emits a full diff.
-func lastAppliedDrift(om ownerMeta) *providers.DriftVerdict {
+func lastAppliedDrift(om ownerMeta) (verdict *providers.DriftVerdict, assessed bool) {
 	raw := om.annotations[lastAppliedAnnotation]
 	if raw == "" || om.spec == nil {
-		return nil
+		return nil, false
 	}
 	var applied map[string]any
 	if err := json.Unmarshal([]byte(raw), &applied); err != nil {
-		return nil // unparseable annotation — no reliable signal
+		return nil, false // unparseable annotation — no reliable signal
 	}
 	appliedSpec, ok := applied["spec"]
 	if !ok {
-		return nil // last-applied carried no spec (e.g. metadata-only apply)
+		return nil, false // last-applied carried no spec (e.g. metadata-only apply)
 	}
 	// Normalize the live typed spec through JSON so it compares like-for-like against
 	// the annotation's decoded JSON (numbers become float64, keys become strings).
 	liveJSON, err := json.Marshal(om.spec)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	var liveSpec any
 	if err := json.Unmarshal(liveJSON, &liveSpec); err != nil {
-		return nil
+		return nil, false
 	}
 	// last-applied is a SUBSET of the live spec (it records only fields the user set;
 	// defaults are filled in server-side). Drift = a field the user applied whose live
 	// value now differs — so we check the applied spec is still a subset of live.
 	if specSubsetMatches(appliedSpec, liveSpec) {
-		return nil
+		return nil, true
 	}
 	return &providers.DriftVerdict{
 		Drifted: true,
 		Signal:  "last-applied-configuration",
 		Detail: fmt.Sprintf("%s/%s live spec no longer matches its last kubectl-applied configuration "+
-			"(a manual out-of-band edit); a GitOps reconcile has not reverted it", om.kind, om.name),
-	}
+			"(a manual out-of-band edit)", om.kind, om.name),
+	}, true
 }
 
 // specSubsetMatches reports whether every field present in the last-applied spec
