@@ -77,6 +77,24 @@ func curateFailureReason(inv providers.Investigation) string {
 	return truncate(thread.SafeErrorText(inv.CurateError), curateErrorRunes)
 }
 
+// maxUncheckedShown caps the "not checked:" lines a finding shows: a run against a
+// broken backend can collect one per query, and the model's own gaps follow them.
+const maxUncheckedShown = 5
+
+// dataGapLines is the "Data gaps" list of a finding: what RunLore could not check,
+// capped, then the gaps the model wrote. Lines are raw; each surface escapes them.
+func dataGapLines(inv providers.Investigation) []string {
+	var lines []string
+	for i, u := range inv.Unchecked {
+		if i == maxUncheckedShown {
+			lines = append(lines, fmt.Sprintf("and %d more", len(inv.Unchecked)-i))
+			break
+		}
+		lines = append(lines, "not checked: "+u)
+	}
+	return append(lines, inv.DataGaps...)
+}
+
 // inconclusiveAccountHeader labels the account an `inconclusive` verdict owes its
 // reader when the card has no Why to be the answer instead: what stopped the
 // investigation. It reuses the verdict's own ❓ deliberately — the reader is being
@@ -141,8 +159,10 @@ func inconclusiveAccount(inv providers.Investigation) (lead string, bullets []st
 	}
 	// slices.Concat rather than append(inv.Unresolved, inv.DataGaps...): the latter
 	// would stomp the caller's backing array when Unresolved has spare capacity.
-	bullets = slices.Concat(inv.Unresolved, inv.DataGaps)
-	if len(bullets) == 0 {
+	bullets = slices.Concat(inv.Unresolved, dataGapLines(inv))
+	// Sources not checked are RunLore's bookkeeping, not the model's account: a
+	// refutation still explains the verdict better than they do.
+	if len(inv.Unresolved) == 0 && len(inv.DataGaps) == 0 && (len(inv.RuledOut) > 0 || len(bullets) == 0) {
 		// The RuledOut fallback. The verify pass is the reason this is not simply the
 		// notice: applyVerdicts (internal/investigate/verify.go) moves every REJECTED
 		// hypothesis into RuledOut with its disproving reason, empties RootCauses and
@@ -174,7 +194,7 @@ func inconclusiveAccount(inv providers.Investigation) (lead string, bullets []st
 // directly because that message has no fold and prints the honest-limit lists in
 // full below, so it needs the notice decision without the rendering.
 func unaccountedForReader(inv providers.Investigation) bool {
-	return inv.UnaccountedInconclusive() && len(inv.RuledOut) == 0
+	return inv.UnaccountedInconclusive() && len(inv.RuledOut) == 0 && len(inv.Unchecked) == 0
 }
 
 // noRemedyNotice is what a delivered notification says when its verdict tells the
@@ -392,9 +412,9 @@ func Format(inv providers.Investigation) string {
 			fmt.Fprintf(&b, "   • %s\n", r)
 		}
 	}
-	if len(inv.DataGaps) > 0 {
+	if gaps := dataGapLines(inv); len(gaps) > 0 {
 		b.WriteString("*Data gaps:*\n")
-		for _, d := range inv.DataGaps {
+		for _, d := range gaps {
 			fmt.Fprintf(&b, "   • %s\n", d)
 		}
 	}

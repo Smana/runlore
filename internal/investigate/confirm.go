@@ -70,14 +70,19 @@ func (li *LoopInvestigator) confirmRecall(ctx context.Context, req Request, inv 
 		if !ok {
 			continue
 		}
-		out, err := t.Call(ctx, args)
+		cctx, gc := startGapCall(ctx, providers.ToolCall{Name: name, Args: args})
+		out, err := t.Call(cctx, args)
 		if err != nil {
+			if ctx.Err() == nil {
+				recordGap(cctx, name, gc.what(), err.Error())
+			}
 			if li.Log != nil {
 				li.Log.Debug("recall confirm tool failed", "tool", name, "err", err)
 			}
 			continue
 		}
 		if out = strings.TrimSpace(out); out == "" {
+			gc.done()
 			continue
 		}
 		// The same LLM-vendor egress boundary dispatchTools applies to every tool
@@ -86,7 +91,11 @@ func (li *LoopInvestigator) confirmRecall(ctx context.Context, req Request, inv 
 		// forms below reach the verify model, and redactInvestigation does not run
 		// until deliver(), long after verify. Redact before truncating so a secret
 		// near the cap is still masked.
-		out, _ = truncateOutput(redact.Secrets(out), li.MaxToolOutputBytes)
+		out, trimmed := truncateOutput(redact.Secrets(out), li.MaxToolOutputBytes)
+		if trimmed > 0 {
+			recordGap(cctx, name, gc.what(), "output cut")
+		}
+		gc.done()
 		inv.RootCauses[0].Evidence = append(inv.RootCauses[0].Evidence,
 			fmt.Sprintf("current state — %s:\n%s", name, out))
 		id := "recall-confirm-" + name

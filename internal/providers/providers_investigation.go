@@ -81,6 +81,10 @@ type Investigation struct {
 	Verdict    Verdict  // model-classified actionability; "" when the model omitted it (rendered nowhere)
 	RuledOut   []string // hypotheses considered and rejected, one line each with the disproving evidence
 	DataGaps   []string // signals that could not be obtained (tool errors, missing metrics, truncation) — a data limitation, not a question for a human
+	// Unchecked lists what the investigation tried to read and could not, each as
+	// "<what> (<why>)". Set by RunLore from its tool calls, never by the model;
+	// notifiers render each as "not checked: …" ahead of DataGaps.
+	Unchecked  []string
 	Confidence float64
 	Grounding  *EvidenceGrounding `json:"grounding,omitempty"` // server-computed rollup across surviving RootCauses; nil when unmeasured
 	// Resolutions are the fixes RunLore verified after merge. Set by RunLore at

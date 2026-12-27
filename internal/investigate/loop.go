@@ -384,6 +384,8 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 	// consults the set to guard executable targets (see guardUnobservedTargets).
 	ctx = WithObservedResources(ctx, req.Workload)
 	ctx = WithObservedChanges(ctx)
+	// What the tools could not read, named on whatever finding this run delivers.
+	ctx = WithGaps(ctx)
 	// Charge this investigation for the embeddings it causes. The hybrid-recall path
 	// embeds the query against a PAID endpoint — once for the recall lookup, again for
 	// the near-miss lookup that follows a non-fire — from inside a run that has spend
@@ -431,6 +433,8 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 		// chokepoint — every exit (happy path, recall short-circuit, timeout, refusal, budget
 		// kill, max-steps) routes through it, so no delivered investigation can miss it.
 		inv.InvestigationStartedAt = start
+		// Every exit names what it could not check, synthetic results included.
+		inv.Unchecked = renderGaps(gapsFrom(ctx))
 		// Stamp what the cluster itself says about the delivered resource's kind, here
 		// for the same reason as the line above: finish is the single terminal-delivery
 		// chokepoint, so the recall short-circuit and every synthetic result carry the
@@ -1295,7 +1299,12 @@ func (li *LoopInvestigator) dispatchTools(ctx context.Context, byName map[string
 			// later quotes into the KB PR + chat is protected too. Strict order:
 			// redact -> truncate -> wrap so a secret near the cap is still masked and
 			// truncation never slices off the closing </untrusted_data> tag.
-			out, trimmed := truncateOutput(redact.Secrets(li.runTool(ctx, byName, tc)), li.MaxToolOutputBytes)
+			cctx, gc := startGapCall(ctx, tc)
+			out, trimmed := truncateOutput(redact.Secrets(li.runTool(cctx, byName, tc)), li.MaxToolOutputBytes)
+			if trimmed > 0 {
+				recordGap(cctx, tc.Name, gc.what(), "output cut")
+			}
+			gc.done()
 			results[i] = toolResult{content: untrusted.Wrap("tool:"+tc.Name, out), trimmed: trimmed}
 		}(i, tc)
 	}
@@ -1306,6 +1315,7 @@ func (li *LoopInvestigator) dispatchTools(ctx context.Context, byName map[string
 func (li *LoopInvestigator) runTool(ctx context.Context, byName map[string]Tool, tc providers.ToolCall) string {
 	tool, ok := byName[tc.Name]
 	if !ok {
+		gapCallFrom(ctx).skip()
 		return "unknown tool: " + tc.Name
 	}
 	// Per-tool timeout: bound this single call so one hung/slow provider (a stuck git
@@ -1349,7 +1359,15 @@ func (li *LoopInvestigator) runTool(ctx context.Context, byName map[string]Tool,
 		if isPerToolTimeout {
 			li.Log.Warn("tool call hit per-tool timeout",
 				"tool", tc.Name, "tool_timeout", li.ToolTimeout)
+			recordGap(ctx, tc.Name, gapCallFrom(ctx).what(), timeoutReason(li.ToolTimeout))
 			return fmt.Sprintf("tool %q timed out after %s", tc.Name, li.ToolTimeout)
+		}
+		// The investigation's own deadline, or a cancel, says nothing about the
+		// source; nor does a call the model got wrong.
+		if ctx.Err() != nil || badArguments(tc.Args, err) {
+			gapCallFrom(ctx).skip()
+		} else {
+			recordGap(ctx, tc.Name, gapCallFrom(ctx).what(), err.Error())
 		}
 		return "error: " + err.Error()
 	}

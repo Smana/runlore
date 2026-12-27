@@ -1018,7 +1018,8 @@ func detailBlocks(inv providers.Investigation) []map[string]any {
 			break
 		}
 	}
-	if len(inv.Unresolved) == 0 && len(inv.DataGaps) == 0 && len(inv.RuledOut) == 0 &&
+	gaps := dataGapLines(inv)
+	if len(inv.Unresolved) == 0 && len(gaps) == 0 && len(inv.RuledOut) == 0 &&
 		len(inv.RootCauses) <= 1 && topEvidence <= 3 && !hasProvenance {
 		return nil
 	}
@@ -1059,7 +1060,7 @@ func detailBlocks(inv providers.Investigation) []map[string]any {
 		blocks = append(blocks, map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": truncate(s.String(), 2900)}})
 	}
 	blocks = appendListSection(blocks, "*❓ Open questions* _(needs a human)_", inv.Unresolved)
-	blocks = appendListSection(blocks, "*⚠️ Data gaps:*", inv.DataGaps)
+	blocks = appendListSection(blocks, "*⚠️ Data gaps:*", gaps)
 	blocks = appendListSection(blocks, "*❌ Ruled out:*", inv.RuledOut)
 	return blocks
 }

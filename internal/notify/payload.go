@@ -56,6 +56,7 @@ type Payload struct {
 	PrevCuratedURL   string          `json:"prev_curated_url,omitempty"`
 	RuledOut         []string        `json:"ruled_out,omitempty"`
 	DataGaps         []string        `json:"data_gaps,omitempty"`
+	Unchecked        []string        `json:"unchecked,omitempty"`
 	Prior            *PriorPayload   `json:"prior,omitempty"`
 	MatchedKnowledge *MatchedPayload `json:"matched_knowledge,omitempty"`
 }
@@ -104,7 +105,7 @@ func NewPayload(inv providers.Investigation) Payload {
 		Severity: inv.Severity, Cluster: inv.Cluster, Environment: inv.Environment,
 		Tenant: inv.Tenant, AlertName: inv.AlertName, StartedAt: startedAt,
 		Occurrences: inv.Occurrences, PrevCuratedURL: inv.PrevCuratedURL,
-		RuledOut: inv.RuledOut, DataGaps: inv.DataGaps,
+		RuledOut: inv.RuledOut, DataGaps: inv.DataGaps, Unchecked: inv.Unchecked,
 		Prior: prior, MatchedKnowledge: matched,
 	}
 }
