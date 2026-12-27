@@ -317,8 +317,8 @@ time (`internal/server/server.go`):
   but unlisted user must not cancel a pending remediation either). An empty allowlist permits no
   one. Approval ids are `crypto/rand` (unguessable), as defense-in-depth behind the auth gates.
 
-Every action attempt — approved, auto, denied, dry-run — lands in the hash-chained, fail-closed
-audit log; see [Security model → Tamper-evident audit log]({{< relref "security-model.md#tamper-evident-audit-log" >}}).
+Every action attempt — approved, auto, denied, dry-run — lands in the hash-chained audit log, and an
+action whose attempt cannot be recorded does not run; see [Security model → Tamper-evident audit log]({{< relref "security-model.md#tamper-evident-audit-log" >}}).
 
 ---
 
@@ -357,5 +357,6 @@ Honesty is part of the design (see [Security model → Honest limitations]({{< r
   story does not extend to this decider.
 - **Configured endpoints are trusted** (§4). The network guards defend against redirects and
   response content, not against a hostile operator-supplied hostname.
-- **The audit chain can't detect tail-truncation** without an external anchor — see
+- **The audit chain can't detect a rewrite or a truncation** by someone who can write the file,
+  without a copy kept outside the volume — see
   [Security model → Tamper-evident audit log]({{< relref "security-model.md#tamper-evident-audit-log" >}}).

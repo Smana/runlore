@@ -131,6 +131,10 @@ type Metrics struct {
 	// normal and must never page).
 	AlertRuleDegraded metric.Int64Counter
 
+	// AuditWriteFailures counts action-log records that could not be written: an action
+	// refused, or a result lost after it ran (label-free).
+	AuditWriteFailures metric.Int64Counter
+
 	// DecisionConfidence is the calibrated confidence a decision model returned, by
 	// consumer. It is the distribution a threshold is read OFF: shadow mode exists to
 	// fill this histogram so the live bar is chosen from data rather than invented. The
@@ -216,6 +220,7 @@ func NewMetrics() *Metrics {
 			"so recall can never match the entry; \"merge_gate\": the draft fails `lore validate-kb`, so its PR cannot merge)"),
 		CatalogInvalidEntries: ctr("catalog_invalid_entries_total", "structurally-invalid entries surfaced at catalog load"),
 		CatalogEmbedDegraded:  ctr("catalog_embed_degraded_total", "catalog reloads that left hybrid recall without vectors (embed failure)"),
+		AuditWriteFailures:    ctr("audit_write_failures_total", "action-log records that could not be written"),
 		AlertRuleDegraded:     ctr("alert_rule_degraded_total", "alert_rule tool calls that answered with an \"unavailable\" note instead of the firing rule's expression (label: reason=no_capability|backend_error|no_rules|unmatched_alert, class=systemic|routine)"),
 
 		DecisionConfidence: histF("decision_model_confidence", "calibrated confidence returned by the decision model (labels: consumer; choice=none|candidate on the rerank and same_cause consumers)"),
@@ -244,6 +249,28 @@ func RegisterRuntimeGauges(version string, isLeader func() bool) error {
 		metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {
 			var v int64
 			if isLeader != nil && isLeader() {
+				v = 1
+			}
+			o.Observe(v)
+			return nil
+		}),
+	)
+	return err
+}
+
+// RegisterAuditHealthGauge registers runlore_audit_healthy, 1 while the action log can
+// be written and 0 while it cannot. health reports observed=false on a replica that does
+// not hold the log, which then exports nothing.
+func RegisterAuditHealthGauge(health func() (healthy, observed bool)) error {
+	_, err := otel.Meter(scope).Int64ObservableGauge("runlore_audit_healthy",
+		metric.WithDescription("1 while the action log can be written, else 0 (leader only)"),
+		metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {
+			healthy, observed := health()
+			if !observed {
+				return nil
+			}
+			var v int64
+			if healthy {
 				v = 1
 			}
 			o.Observe(v)

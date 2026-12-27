@@ -114,12 +114,14 @@ func (a *Approvals) Approve(ctx context.Context, id, actor string) (providers.Ac
 		act.Revert = &cp
 	}
 	if reason := a.policy.violation(act); reason != "" {
-		recordAttempt(a.audit, actor, act, audit.DecisionDenied, reason)
+		if err := recordAttempt(a.audit, actor, act, audit.DecisionDenied, reason); err != nil {
+			a.log.Error("audit record not written", "id", id, "actor", actor, "decision", audit.DecisionDenied, "err", err)
+		}
 		return providers.Action{}, fmt.Errorf("action no longer within policy: %s", reason)
 	}
 	a.log.Info("executing approved action", "id", id, "actor", actor, "op", act.Op, "target", target(act))
-	// executed/failed are audited at the executor seam (NewAuditedExecutor); the
-	// actor is carried in the context so the record attributes the right approver.
+	// attempting/executed/failed are audited at the executor seam (NewAuditedExecutor);
+	// the actor is carried in the context so the record attributes the right approver.
 	if err := a.exec.Execute(ContextWithActor(ctx, actor), act); err != nil {
 		a.log.Error("approved action failed", "id", id, "err", err)
 		return providers.Action{}, err

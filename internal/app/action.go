@@ -21,6 +21,9 @@ import (
 // no-op. Validate already requires AuditLogPath for both executing modes
 // (approve and auto), so the Nop fallback below only ever applies to off/suggest.
 //
+// It serves the one-shot commands (`lore curate`, `lore kb resolve`); serve opens the
+// log when it becomes leader (actionLog).
+//
 // The existing hash chain is verified on open (OpenVerified). If it is broken
 // (insertion, edit, or mid-chain deletion) the response is mode-gated, because
 // this is where cfg is available:
@@ -30,8 +33,7 @@ import (
 //   - off/suggest (nothing is executed) → log a WARNING and proceed: the auditor
 //     still opens and keeps appending, so a non-executing deployment isn't blocked.
 //
-// An empty or absent chain is valid (not broken). Tail-truncation (dropping the
-// most-recent records) leaves a valid prefix and is NOT detectable here — see
+// An empty or absent chain is valid (not broken). What the chain cannot detect is in
 // docs/security-model.md.
 func BuildAuditor(cfg *config.Config, log *slog.Logger) (audit.Auditor, func(), error) {
 	if cfg.Actions.AuditLogPath == "" {

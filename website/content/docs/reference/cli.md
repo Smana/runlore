@@ -24,7 +24,8 @@ Every subcommand `lore` wires; `lore help` prints each one's flags.
 | `lore eval` | replay recorded cases and score root-cause identification; `--live`, `--compare`, `--confidence-report` (the model's confidence against the computed one, `-n` defaults to 5), `scorecard` |
 | `lore curate` | groom the knowledge-base backlog; `queue-issue`, `refresh-entries` |
 | `lore mcp` | serve what-changed and knowledge-base search over MCP (stdio) |
-| `lore audit verify` | re-walk the action audit log, report the first broken link |
+| `lore audit verify` | re-walk the action audit log, report the first broken link and attempts with no result; safe beside a running server |
+| `lore audit archive` | put a damaged action log aside and start a new one that names it; `--path <file>` or `--config <file>` |
 | `lore validate-kb` | validate every OKF entry in a catalog directory (the knowledge-base merge gate) |
 | `lore version` | print the version |
 

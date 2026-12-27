@@ -4,9 +4,13 @@ package action
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
 
 	"github.com/Smana/runlore/internal/audit"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/telemetry"
 )
 
 // actorKey types the context value carrying the actor responsible for an action.
@@ -25,30 +29,69 @@ func actorFromContext(ctx context.Context) string {
 	return "unknown"
 }
 
+// ErrNotRecorded refuses an action whose attempt cannot be written to the action log.
+var ErrNotRecorded = errors.New("action refused: it cannot be recorded")
+
 // auditedExecutor wraps an Executor so every execution attempt is audited at the
-// one seam both rungs converge on — the executed/failed records are guaranteed by
-// construction, regardless of caller. Gate decisions (skipped/denied/dry-run)
-// never reach Execute and stay with the caller.
+// one seam both rungs converge on — the attempting/executed/failed records are
+// guaranteed by construction, regardless of caller. Gate decisions
+// (skipped/denied/dry-run) never reach Execute and stay with the caller.
 type auditedExecutor struct {
-	inner Executor
-	aud   audit.Auditor
+	inner   Executor
+	aud     audit.Auditor
+	log     *slog.Logger
+	metrics *telemetry.Metrics // nil-safe
 }
 
-// NewAuditedExecutor wraps inner so executed/failed attempts are recorded to aud,
-// attributed to the actor carried in the context (see ContextWithActor).
-func NewAuditedExecutor(inner Executor, aud audit.Auditor) Executor {
+// ExecutorOption configures the audited executor.
+type ExecutorOption func(*auditedExecutor)
+
+// WithExecutorLogger sets where refused actions and lost results are logged.
+func WithExecutorLogger(log *slog.Logger) ExecutorOption {
+	return func(e *auditedExecutor) { e.log = log }
+}
+
+// WithExecutorMetrics counts the records that could not be written.
+func WithExecutorMetrics(m *telemetry.Metrics) ExecutorOption {
+	return func(e *auditedExecutor) { e.metrics = m }
+}
+
+// NewAuditedExecutor wraps inner so an action runs only once its attempt is recorded
+// to aud, followed by its result, attributed to the actor carried in the context (see
+// ContextWithActor).
+func NewAuditedExecutor(inner Executor, aud audit.Auditor, opts ...ExecutorOption) Executor {
 	if aud == nil {
 		aud = audit.Nop{}
 	}
-	return &auditedExecutor{inner: inner, aud: aud}
+	e := &auditedExecutor{inner: inner, aud: aud, log: slog.Default()}
+	for _, o := range opts {
+		o(e)
+	}
+	return e
 }
 
 func (e *auditedExecutor) Execute(ctx context.Context, a providers.Action) error {
 	actor := actorFromContext(ctx)
-	if err := e.inner.Execute(ctx, a); err != nil {
-		recordAttempt(e.aud, actor, a, audit.DecisionFailed, err.Error())
-		return err
+	if err := recordAttempt(e.aud, actor, a, audit.DecisionAttempting, ""); err != nil {
+		e.countFailure(ctx)
+		e.log.Error("action refused: it cannot be recorded", "actor", actor, "op", a.Op, "target", target(a), "err", err)
+		return fmt.Errorf("%w: %w", ErrNotRecorded, err)
 	}
-	recordAttempt(e.aud, actor, a, audit.DecisionExecuted, "")
-	return nil
+	err := e.inner.Execute(ctx, a)
+	decision, reason := audit.DecisionExecuted, ""
+	if err != nil {
+		decision, reason = audit.DecisionFailed, err.Error()
+	}
+	// The action has run: a lost result is reported, and the attempt stays unanswered.
+	if rerr := recordAttempt(e.aud, actor, a, decision, reason); rerr != nil {
+		e.countFailure(ctx)
+		e.log.Error("action result not recorded", "actor", actor, "op", a.Op, "target", target(a), "result", decision, "err", rerr)
+	}
+	return err
+}
+
+func (e *auditedExecutor) countFailure(ctx context.Context) {
+	if e.metrics != nil {
+		e.metrics.AuditWriteFailures.Add(context.WithoutCancel(ctx), 1)
+	}
 }
