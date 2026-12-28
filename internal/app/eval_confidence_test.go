@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -23,9 +24,9 @@ func TestInterruptedConfidenceReportIsPrinted(t *testing.T) {
 	signal.Notify(guard, os.Interrupt)
 	t.Cleanup(func() { signal.Stop(guard) })
 
-	requests := 0
+	var requests atomic.Int32 // the server counts in its own goroutine
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		requests++
+		requests.Add(1)
 		_, _ = io.Copy(io.Discard, r.Body)
 		_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
 		select {
@@ -63,7 +64,7 @@ func TestInterruptedConfidenceReportIsPrinted(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	if requests != 1 {
-		t.Errorf("%d model requests, want none after the signal", requests)
+	if n := requests.Load(); n != 1 {
+		t.Errorf("%d model requests, want none after the signal", n)
 	}
 }
