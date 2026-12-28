@@ -324,3 +324,29 @@ func TestFindingsAnswerIsCounted(t *testing.T) {
 		})
 	}
 }
+
+// A small local model called submit_findings with another tool's arguments. That is an
+// error it can read and correct, not a finished investigation with nothing in it.
+func TestSubmissionWithoutFindingsGoesOn(t *testing.T) {
+	submit := func(args string) providers.CompletionResponse {
+		return providers.CompletionResponse{ToolCalls: []providers.ToolCall{{ID: "f", Name: submitFindingsName, Args: args}}}
+	}
+	for _, args := range []string{`{"namespace":"flux-system","pod_name":"source-controller-0"}`, `{}`, `null`} {
+		m := &repeatModel{responses: []providers.CompletionResponse{submit(args), submit(askFindings)}}
+		got := investigateWith(t, &LoopInvestigator{Model: m, MaxSteps: 5})
+		if len(m.reqs) != 2 || len(got.RootCauses) != 1 {
+			t.Fatalf("%s: %d requests and %d causes, want 2 and 1", args, len(m.reqs), len(got.RootCauses))
+		}
+		if last := lastMessage(m.reqs[1]); last.Role != "tool" || !strings.Contains(last.Content, "root_causes") {
+			t.Errorf("%s: the reply must say what is missing: %+v", args, last)
+		}
+	}
+	// A thin answer is still an answer.
+	for _, args := range []string{`{"verdict":"no_action"}`, `{"data_gaps":["no logs"]}`, `{"unresolved":["who?"]}`, `{"root_causes":[]}`} {
+		m := &repeatModel{responses: []providers.CompletionResponse{submit(args)}}
+		investigateWith(t, &LoopInvestigator{Model: m, MaxSteps: 5})
+		if len(m.reqs) != 1 {
+			t.Errorf("%s: %d requests, want it delivered at once", args, len(m.reqs))
+		}
+	}
+}
