@@ -3,6 +3,7 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"time"
@@ -16,13 +17,15 @@ import (
 // are rejected (KnownFields) so a typo in a safety-critical field — e.g. an
 // autonomy gate — fails loudly instead of being silently ignored.
 func Load(path string) (*Config, error) {
-	f, err := os.Open(path) //nolint:gosec // G304: path is the operator-supplied config file
+	text, err := os.ReadFile(path) //nolint:gosec // G304: path is the operator-supplied config file
 	if err != nil {
 		return nil, fmt.Errorf("open config: %w", err)
 	}
-	defer func() { _ = f.Close() }()
+	if err := checkRemoved(text); err != nil {
+		return nil, fmt.Errorf("invalid config: %w", err)
+	}
 	var c Config
-	dec := yaml.NewDecoder(f)
+	dec := yaml.NewDecoder(bytes.NewReader(text))
 	dec.KnownFields(true)
 	if err := dec.Decode(&c); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)

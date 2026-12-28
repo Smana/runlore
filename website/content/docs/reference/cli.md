@@ -20,6 +20,7 @@ Every subcommand `lore` wires; `lore help` prints each one's flags.
 | `lore demo investigate` | a full investigation on fake providers, recorded (`--offline`) or live |
 | `lore serve` | the in-cluster agent, reacting to incidents |
 | `lore catalog sync` | clone or pull the knowledge catalog and index it |
+| `lore config check --config <file>` | say whether `serve` would start with a config: every error and start-up warning. Exit `0` yes, `1` no, `2` wrong usage. A variable that is not set is a note. See [Wrong values are refused]({{< relref "/docs/configuration/configuration.md#wrong-values-are-refused" >}}) |
 | `lore kb` | `search`, `show`, `serve`, `import` and `resolve` knowledge-base entries; `index` rebuilds `index.md` and `log.md` |
 | `lore eval` | replay recorded cases and score root-cause identification; `--live`, `--compare`, `--confidence-report` (the model's confidence against the computed one, `-n` defaults to 5), `scorecard` |
 | `lore curate` | groom the knowledge-base backlog; `queue-issue`, `refresh-entries` |

@@ -20,7 +20,6 @@ const (
 type ActionPolicy struct {
 	Mode             ActionMode     `yaml:"mode"`               // off | suggest | approve | auto (experimental, frozen)
 	Allow            ActionAllow    `yaml:"allow"`              // envelope, enforced even in approve/auto
-	RequireApproval  bool           `yaml:"require_approval"`   // force a human click for gated actions
 	ApprovalTokenEnv string         `yaml:"approval_token_env"` // env var with a shared secret for the approval endpoints
 	AuditLogPath     string         `yaml:"audit_log_path"`     // append-only, hash-chained action audit log (required for auto)
 	Auto             AutoPolicy     `yaml:"auto"`               // rung-3 unattended-execution safety controls

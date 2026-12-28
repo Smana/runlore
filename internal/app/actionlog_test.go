@@ -146,7 +146,6 @@ notify:
 server: {webhook_token_env: TEST_TOKEN}
 actions:
   mode: %s
-  require_approval: true
   approval_token_env: TEST_TOKEN
   audit_log_path: %q
   allow: {namespaces: [apps], kinds: [Kustomization], reversible_only: true}

@@ -293,7 +293,7 @@ func TestValidateThinking(t *testing.T) {
 	}{
 		{"empty thinking is fine", Model{Provider: "anthropic"}, ""},
 		{"anthropic adaptive", Model{Provider: "anthropic", Thinking: "adaptive"}, ""},
-		{"anthropic rejects enabled", Model{Provider: "anthropic", Thinking: "enabled"}, "not a valid thinking mode"},
+		{"anthropic rejects enabled", Model{Provider: "anthropic", Thinking: "enabled"}, "model.thinking"},
 		{"anthropic rejects on", Model{Provider: "anthropic", Thinking: "on"}, "model.thinking"},
 		{"openai rejects thinking", Model{Provider: "openai", Thinking: "adaptive"}, "only supported for provider anthropic"},
 		{"empty provider rejects thinking", Model{Thinking: "adaptive"}, "only supported for provider anthropic"},
@@ -347,7 +347,7 @@ func TestValidateEffort(t *testing.T) {
 		{"openai high", Model{Provider: "openai", Effort: "high"}, ""},
 		{"openai rejects max", Model{Provider: "openai", Effort: "max"}, "model.effort"},
 		{"empty provider defaults to openai vocabulary", Model{Effort: "minimal"}, ""},
-		{"unknown provider uses the openai vocabulary", Model{Provider: "vllm", Effort: "low"}, ""},
+		{"an unknown provider is refused", Model{Provider: "vllm", Effort: "low"}, "model.provider"},
 		{"gemini minimal", Model{Provider: "gemini", Effort: "minimal"}, ""},
 		{"gemini low", Model{Provider: "gemini", Effort: "low"}, ""},
 		{"gemini medium", Model{Provider: "gemini", Effort: "medium"}, ""},

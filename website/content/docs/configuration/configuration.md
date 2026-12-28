@@ -25,9 +25,42 @@ A navigable map of RunLore's configuration, organized by subsystem.
    instead caught at startup by the source builder, which errors with
    `unknown source(s) … under \`sources:\``.
 3. **Secrets by indirection.** Config never holds a secret value — it names the **environment
-   variable** (or Secret key) that holds it: `api_key_env`, `webhook_url_env`, `private_key_ref`, etc.
+   variable** (or Secret key) that holds it: `api_key_env`, `webhook_url_env`, `private_key_env`, etc.
    Wire those env vars from a Kubernetes `Secret` (`envFrom`/`env` in the chart). A stray dump of the
    config therefore leaks nothing.
+
+---
+
+## Wrong values are refused
+
+A setting with fixed values or a range is checked, not only its name: `model.provider: antropic`,
+`gitops.engine: argo`, `forge.min_confidence: 80` or a negative duration are errors. RunLore reports
+every such value at once. Where `-1` or `0` has a meaning, this page says so.
+
+- **Helm refuses it first.** The chart's `values.schema.json` holds the same names and rules for
+  everything under `config`, so `helm upgrade` stops before the running version is replaced.
+- **`lore config check --config <file>`** says whether `serve` would start with a file, without
+  starting anything: every error and every start-up warning. It exits `0` when it would start, `1`
+  when it would not and `2` on wrong usage. An environment variable that is not set is a note, not an
+  error, so it runs in CI with no secret. Its checks need no network: a key that cannot be read, or a
+  backend that does not answer, only shows at start.
+- **What a schema cannot express** is an error at start only: two settings that contradict each
+  other, or a missing secret.
+- **A switched-off block is not checked**: `decision_model`, `curate.retirement`,
+  `curate.revalidation`, `investigation.progress_updates`, `actions.revert_pr.forge.provider` and the recall gates of
+  `catalog.instant_recall`.
+
+To check a chart's values, render the config and check it:
+
+```bash
+helm template runlore deploy/helm/runlore -f values.yaml --show-only templates/configmap.yaml \
+  | yq '.data["runlore.yaml"]' > runlore.yaml
+lore config check --config runlore.yaml
+```
+
+Three settings are removed, because they did nothing: `actions.require_approval`
+(`actions.mode: approve` is what asks for approval), `github_app.private_key_ref` (use
+`private_key_env`) and `telemetry.otlp_endpoint` (scrape `/metrics`).
 
 ---
 
@@ -486,11 +519,11 @@ A ledger that cannot be read does not stop RunLore. It is renamed to
   include `Application`. `argocd` is deliberately **not** a built-in protected namespace (unlike
   `flux-system`): it is where the reversible pause lever lives; the empty-by-default namespace
   allowlist is what bounds it.
-- `require_approval` + `approval_token_env`, `audit_log_path`, and `auto.*` (`dry_run`,
+- `approval_token_env`, `audit_log_path`, and `auto.*` (`dry_run`,
   `min_confidence`, `max_per_window`, `window`).
 - `revert_pr` (approve only): `enabled`, `allowed_repos`, `protected_paths`, and either `forge`
   (`provider`, `github_api_url`, `github_app` or `gitlab`) or `reuse_forge_credentials: true`. A
-  GitHub App needs `private_key_env`; `private_key_ref` is refused here. `serve` does not start when
+  GitHub App needs `private_key_env`. `serve` does not start when
   the key or token is missing or bad. See
   [Security architecture]({{< relref "/docs/security/security-architecture.md" >}}).
 - **Fail-closed validation:** `approve`/`auto` both require `approval_token_env` **and**
@@ -502,12 +535,14 @@ A ledger that cannot be read does not stop RunLore. It is renamed to
 
 ### `model` — the LLM provider
 `provider` — `openai` (default; any OpenAI-compatible endpoint incl. vLLM/Ollama/OpenRouter) ·
-`anthropic` · `gemini`. `base_url`, `model`, `api_key_env`. Optional `verify` (a separate model for the
+`anthropic` · `gemini` · `mistral`. No other name is accepted: for another server, write `openai` and
+its `base_url`. `base_url`, `model`, `api_key_env`. Optional `verify` (a separate model for the
 adversarial verify pass) and `embeddings` (for hybrid recall). Optional `effort` opts into deeper
-reasoning per request — `anthropic`: `low`·`medium`·`high`·`max` (sent as `output_config.effort`);
+reasoning per request — `anthropic`: `low`·`medium`·`high`·`xhigh`·`max` (sent as `output_config.effort`);
 `openai`: `minimal`·`low`·`medium`·`high` (sent as `reasoning_effort`); `gemini`:
 `minimal`·`low`·`medium`·`high`·`xhigh` (sent uppercase as
-`generationConfig.thinkingConfig.thinkingLevel`); empty = omitted (default). Models that don't
+`generationConfig.thinkingConfig.thinkingLevel`); `mistral`: none, it is refused; empty = omitted
+(default). Models that don't
 support a level return a 400, which is classified permanent (dropped, not retried). `verify.effort`
 overrides the parent's value, inheriting it when empty like the other verify fields.
 
@@ -568,8 +603,8 @@ project path, e.g. `group/project`, nested groups allowed), `base_branch` (defau
 `github_api_url` (default `https://api.github.com`), `git_host` (default **derived**, see below),
 `dup_score` (default **5.0**, read by the `bm25` dedup gate only), `min_confidence`
 (default **0.75**, the quality bar below which a finding is chat-only), `skip_verdicts` (default
-**empty** — draft every verdict). `github_app` — `app_id`, `installation_id`, and `private_key_ref`
-**or** `private_key_env`. `gitlab` — `base_url` (self-managed instance root; omit for gitlab.com) and
+**empty** — draft every verdict). `github_app` — `app_id`, `installation_id` and `private_key_env`.
+`gitlab` — `base_url` (self-managed instance root; omit for gitlab.com) and
 `token_env` (a project/group access token, scope `api`); see
 [Integrations → GitLab]({{< relref "/docs/integrations/forge/gitlab.md" >}}). `provider: gitlab` with no
 `gitlab.token_env`, or a `kb_repo` that isn't a valid GitLab project path, fails config load closed.
@@ -1479,8 +1514,8 @@ source_repos:
 `token_env` (env var name for a bearer token — `Authorization: Bearer <token>` on every request),
 optional `headers` (static request headers, e.g. `X-Scope-OrgID: <tenant>` for multi-tenant
 backends; **not secret-safe over plain HTTP** — use `https` for public hosts),
-`telemetry` (`metrics_enabled`, `otlp_endpoint`),
-`logging` (`format: text|json`, `level`), `leader_election` (`enabled`, `name`).
+`telemetry` (`metrics_enabled`),
+`logging` (`format: text|json`, `level: debug|info|warn|error`, in any letter case), `leader_election` (`enabled`, `name`).
 
 `model.max_tokens` — caps the model's output (generated) tokens per request; **`0` = use the 8192
 default**. Streaming providers send it (`Anthropic max_tokens`, `OpenAI max_tokens`, Gemini

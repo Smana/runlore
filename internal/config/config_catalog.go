@@ -268,7 +268,7 @@ type Curate struct {
 	// Sweeps configures the in-server scheduled grooming loop (leader-only, run by
 	// the serve pod). Default mode is dry-run: candidates are logged and audited but
 	// no forge write happens until the operator sets mode: apply. mode: off disables
-	// the loop entirely (the opt-in CronJob remains the out-of-server alternative).
+	// the loop entirely (`lore curate` runs the same passes outside the server).
 	Sweeps Sweeps `yaml:"sweeps"`
 	// QueueIssue rewrites the Knowledge queue issue on a schedule: the entries waiting for a
 	// human decision, the audit sample and the measures. Empty schedule is off; `lore curate
@@ -438,6 +438,5 @@ type GitLab struct {
 type GitHubApp struct {
 	AppID          int64  `yaml:"app_id"`
 	InstallationID int64  `yaml:"installation_id"`
-	PrivateKeyRef  string `yaml:"private_key_ref"` // Secret name/key (e.g. via External Secrets)
-	PrivateKeyEnv  string `yaml:"private_key_env"` // v1: env var holding the PEM private key
+	PrivateKeyEnv  string `yaml:"private_key_env"` // env var holding the PEM private key
 }

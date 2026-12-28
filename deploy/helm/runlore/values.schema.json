@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "title": "RunLore Helm chart values",
-  "description": "Permissive schema for the runlore chart. It types the well-known top-level keys to catch gross mistakes (e.g. a string where an object is expected) but deliberately keeps additionalProperties:true at the top level and inside freeform sub-objects (notably `config`, which is rendered verbatim into the app config). It is NOT a closed schema and must never reject otherwise-valid values.",
+  "description": "Schema for the runlore chart. `config` is generated from the rules RunLore checks at start (go test ./internal/config -run TestSchemaIsUpToDate -update) and refuses what they refuse, unknown names included. Everything else is permissive: it types the well-known keys to catch gross mistakes and keeps additionalProperties:true.",
   "type": "object",
   "additionalProperties": true,
   "properties": {
@@ -38,9 +38,3229 @@
     "nameOverride": { "type": "string" },
     "fullnameOverride": { "type": "string" },
     "config": {
-      "description": "Rendered verbatim into the ConfigMap mounted at /etc/runlore/runlore.yaml. Accepts arbitrary keys.",
-      "type": "object",
-      "additionalProperties": true
+      "additionalProperties": false,
+      "description": "Rendered into the ConfigMap mounted at /etc/runlore/runlore.yaml. Generated from internal/config; rewrite with: go test ./internal/config -run TestSchemaIsUpToDate -update",
+      "properties": {
+        "actions": {
+          "additionalProperties": false,
+          "properties": {
+            "allow": {
+              "additionalProperties": false,
+              "properties": {
+                "kinds": {
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "max_blast_radius": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "namespaces": {
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "protected_namespaces": {
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "reversible_only": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "approval_token_env": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "audit_log_path": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "auto": {
+              "additionalProperties": false,
+              "properties": {
+                "dry_run": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "max_per_window": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "min_confidence": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "window": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "mode": {
+              "enum": [
+                "",
+                "off",
+                "suggest",
+                "approve",
+                "auto",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "revert_pr": {
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "enabled": {
+                        "enum": [
+                          true,
+                          "y",
+                          "Y",
+                          "yes",
+                          "Yes",
+                          "YES",
+                          "on",
+                          "On",
+                          "ON"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "forge": {
+                        "properties": {
+                          "provider": {
+                            "enum": [
+                              "",
+                              "github",
+                              "gitlab",
+                              null
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "allowed_repos": {
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "enabled": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "forge": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "github_api_url": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "github_app": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "app_id": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "installation_id": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "private_key_env": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean",
+                            "null"
+                          ]
+                        }
+                      },
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "gitlab": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "base_url": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        "token_env": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean",
+                            "null"
+                          ]
+                        }
+                      },
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "protected_paths": {
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "reuse_forge_credentials": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "catalog": {
+          "additionalProperties": false,
+          "properties": {
+            "commons": {
+              "additionalProperties": false,
+              "properties": {
+                "branch": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "dir": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "interval": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                },
+                "ref": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "token_env": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "url": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dir": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "git": {
+              "additionalProperties": false,
+              "properties": {
+                "branch": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "interval": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                },
+                "token_env": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "url": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "instant_recall": {
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "enabled": {
+                        "enum": [
+                          true,
+                          "y",
+                          "Y",
+                          "yes",
+                          "Yes",
+                          "YES",
+                          "on",
+                          "On",
+                          "ON"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "hybrid_margin_gap": {
+                        "maximum": 1
+                      },
+                      "hybrid_min_score": {
+                        "maximum": 1,
+                        "minimum": -1
+                      },
+                      "outcome_floor": {
+                        "maximum": 1,
+                        "minimum": 0
+                      },
+                      "outcome_prior": {
+                        "minimum": 0
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "enabled": {
+                        "enum": [
+                          true,
+                          "y",
+                          "Y",
+                          "yes",
+                          "Yes",
+                          "YES",
+                          "on",
+                          "On",
+                          "ON"
+                        ]
+                      },
+                      "rerank": {
+                        "not": {
+                          "enum": [
+                            false,
+                            "n",
+                            "N",
+                            "no",
+                            "No",
+                            "NO",
+                            "off",
+                            "Off",
+                            "OFF"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "rerank_k": {
+                        "minimum": 0
+                      },
+                      "rerank_min_score": {
+                        "minimum": 0
+                      },
+                      "rerank_threshold": {
+                        "maximum": 1,
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "enabled": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "hybrid": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "hybrid_margin_gap": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "hybrid_min_score": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "margin_gap": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "min_score": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "outcome_floor": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "outcome_prior": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "require_workload_match": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "rerank": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "rerank_backend": {
+                  "enum": [
+                    "",
+                    "llm",
+                    "jev",
+                    "shadow",
+                    null
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "rerank_k": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "rerank_min_score": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "rerank_threshold": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "rerank_threshold_jev": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "solo_floor": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "stale_after": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                },
+                "vector_cache": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "dir": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "enabled": {
+                      "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                      "type": [
+                        "boolean",
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "cloud": {
+          "additionalProperties": false,
+          "properties": {
+            "cluster_name": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "gcp": {
+              "additionalProperties": false,
+              "properties": {
+                "cluster_name": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "location": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "project": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "provider": {
+              "enum": [
+                "",
+                "aws",
+                "gcp",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "region": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "curate": {
+          "additionalProperties": false,
+          "properties": {
+            "queue_issue": {
+              "additionalProperties": false,
+              "properties": {
+                "schedule": {
+                  "pattern": "^((Sun|Mon|Tue|Wed|Thu|Fri|Sat) ([01][0-9]|2[0-3]):[0-5][0-9])?$",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "slack": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "recurrence_threshold": {
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "rejection_window": {
+              "maximum": 0,
+              "minimum": 0,
+              "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            },
+            "retirement": {
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "enabled": {
+                        "enum": [
+                          true,
+                          "y",
+                          "Y",
+                          "yes",
+                          "Yes",
+                          "YES",
+                          "on",
+                          "On",
+                          "ON"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "floor": {
+                        "maximum": 1,
+                        "minimum": 0
+                      },
+                      "min_observations": {
+                        "minimum": 0
+                      },
+                      "prior": {
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "enabled": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "floor": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "min_observations": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "prior": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "revalidation": {
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "enabled": {
+                        "enum": [
+                          true,
+                          "y",
+                          "Y",
+                          "yes",
+                          "Yes",
+                          "YES",
+                          "on",
+                          "On",
+                          "ON"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "floor": {
+                        "maximum": 1,
+                        "minimum": 0
+                      },
+                      "max_open": {
+                        "minimum": 0
+                      },
+                      "prior": {
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "enabled": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "floor": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "max_open": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "min_interval": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                },
+                "prior": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "stale_after": {
+              "maximum": 0,
+              "minimum": 0,
+              "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            },
+            "sweeps": {
+              "additionalProperties": false,
+              "properties": {
+                "interval": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                },
+                "mode": {
+                  "enum": [
+                    "",
+                    "off",
+                    "dry-run",
+                    "apply",
+                    null
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "decision_model": {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "enum": [
+                      true,
+                      "y",
+                      "Y",
+                      "yes",
+                      "Yes",
+                      "YES",
+                      "on",
+                      "On",
+                      "ON"
+                    ]
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "provider": {
+                    "enum": [
+                      "",
+                      "typesafe",
+                      null
+                    ]
+                  }
+                }
+              }
+            }
+          ],
+          "properties": {
+            "api_key_env": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "base_url": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "enabled": {
+              "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+              "type": [
+                "boolean",
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "provider": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "factory": {
+          "additionalProperties": false,
+          "properties": {
+            "ca_file": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "client_id_env": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "client_secret_env": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "curation": {
+              "additionalProperties": false,
+              "properties": {
+                "defer": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "window": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "max_cost_usd": {
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "oauth_audience": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "oauth_scope": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "project_id_env": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "repository": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "soak": {
+              "maximum": 0,
+              "minimum": 0,
+              "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            },
+            "token_env": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "token_url": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "url": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "verify": {
+              "additionalProperties": false,
+              "properties": {
+                "alertmanager_url": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "max_steps": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "webhook": {
+              "additionalProperties": false,
+              "properties": {
+                "secret_env": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "forge": {
+          "additionalProperties": false,
+          "properties": {
+            "base_branch": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "dedup_annotate_above": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "dedup_backend": {
+              "enum": [
+                "",
+                "bm25",
+                "jev",
+                "model",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "dedup_skip_above": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "dup_score": {
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "git_host": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "github_api_url": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "github_app": {
+              "additionalProperties": false,
+              "properties": {
+                "app_id": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "installation_id": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "private_key_env": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "gitlab": {
+              "additionalProperties": false,
+              "properties": {
+                "base_url": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "token_env": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "kb_repo": {
+              "pattern": "^([^/\\s]+(/[^/\\s]+)+)?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "min_confidence": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "provider": {
+              "enum": [
+                "",
+                "github",
+                "gitlab",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "skip_verdicts": {
+              "items": {
+                "enum": [
+                  "",
+                  "no_action",
+                  "action_suggested",
+                  "action_required",
+                  "inconclusive",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "gitops": {
+          "additionalProperties": false,
+          "properties": {
+            "engine": {
+              "enum": [
+                "",
+                "flux",
+                "argocd",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mirror": {
+              "additionalProperties": false,
+              "properties": {
+                "dir": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "enabled": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "max": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "investigation": {
+          "additionalProperties": false,
+          "properties": {
+            "coalesce": {
+              "additionalProperties": false,
+              "properties": {
+                "cooldown": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                },
+                "correlation_labels": {
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "debounce": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                },
+                "enabled": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "max_batch": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "max_wait": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "compaction": {
+              "enum": [
+                "",
+                "elide",
+                "summarize",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "confidence": {
+              "enum": [
+                "",
+                "model",
+                "rules",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "log_namespaces": {
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "max_cost_per_investigation": {
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "max_steps": {
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "max_tokens_per_investigation": {
+              "minimum": -1,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "max_tool_output_bytes": {
+              "minimum": -1,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "pod_log_namespaces": {
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "progress_updates": {
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "enabled": {
+                        "enum": [
+                          true,
+                          "y",
+                          "Y",
+                          "yes",
+                          "Yes",
+                          "YES",
+                          "on",
+                          "On",
+                          "ON"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "every_steps": {
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "enabled": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "every_steps": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "rate_limit": {
+              "additionalProperties": false,
+              "properties": {
+                "max_per_window": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "max_requeues": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "max_wait": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                },
+                "window": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "recurrence_cooldown": {
+              "maximum": 0,
+              "minimum": 0,
+              "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            },
+            "recurrence_cooldown_max": {
+              "maximum": 0,
+              "minimum": 0,
+              "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            },
+            "timeout": {
+              "maximum": 0,
+              "minimum": 0,
+              "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            },
+            "tool_timeout": {
+              "maximum": 0,
+              "minimum": 0,
+              "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "leader_election": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+              "type": [
+                "boolean",
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "logging": {
+          "additionalProperties": false,
+          "properties": {
+            "format": {
+              "pattern": "^(\\s*([Tt][Ee][Xx][Tt]|[Jj][Ss][Oo][Nn])?\\s*)?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "level": {
+              "pattern": "^(\\s*([Dd][Ee][Bb][Uu][Gg]|[Ii][Nn][Ff][Oo]|[Ww][Aa][Rr][Nn]|[Ww][Aa][Rr][Nn][Ii][Nn][Gg]|[Ee][Rr][Rr][Oo][Rr])?\\s*)?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "logs": {
+          "additionalProperties": false,
+          "properties": {
+            "fields": {
+              "additionalProperties": false,
+              "properties": {
+                "container_field": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "level_field": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "message_field": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "namespace_field": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "pod_field": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "timestamp_field": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "unpack_pipe": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "headers": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "index": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "provider": {
+              "enum": [
+                "",
+                "victorialogs",
+                "loki",
+                "elasticsearch",
+                "opensearch",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "token_env": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "url": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "mcp": {
+          "additionalProperties": false,
+          "properties": {
+            "require_allowlist": {
+              "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+              "type": [
+                "boolean",
+                "string",
+                "null"
+              ]
+            },
+            "servers": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "headers": {
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "token_env": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "tools": {
+                    "items": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "metrics": {
+          "additionalProperties": false,
+          "properties": {
+            "flavor": {
+              "enum": [
+                "",
+                "prometheus",
+                "victoriametrics",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "headers": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "token_env": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "url": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "model": {
+          "additionalProperties": false,
+          "properties": {
+            "api_key_env": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "base_url": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "chat": {
+              "additionalProperties": false,
+              "properties": {
+                "api_key_env": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "base_url": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "effort": {
+                  "enum": [
+                    "",
+                    "minimal",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max",
+                    null
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "max_tokens": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "model": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "pricing": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cached_input_usd_per_mtok": {
+                      "minimum": 0,
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "input_usd_per_mtok": {
+                      "minimum": 0,
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "output_usd_per_mtok": {
+                      "minimum": 0,
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "provider": {
+                  "enum": [
+                    "",
+                    "openai",
+                    "anthropic",
+                    "gemini",
+                    "mistral",
+                    null
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "thinking": {
+                  "enum": [
+                    "",
+                    "adaptive",
+                    null
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "effort": {
+              "enum": [
+                "",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "embeddings": {
+              "additionalProperties": false,
+              "properties": {
+                "api_key_env": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "base_url": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "model": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "max_tokens": {
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "pricing": {
+              "additionalProperties": false,
+              "properties": {
+                "cached_input_usd_per_mtok": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "input_usd_per_mtok": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "output_usd_per_mtok": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "provider": {
+              "enum": [
+                "",
+                "openai",
+                "anthropic",
+                "gemini",
+                "mistral",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "thinking": {
+              "enum": [
+                "",
+                "adaptive",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "verify": {
+              "additionalProperties": false,
+              "properties": {
+                "api_key_env": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "base_url": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "effort": {
+                  "enum": [
+                    "",
+                    "minimal",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max",
+                    null
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "max_tokens": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "model": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "pricing": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cached_input_usd_per_mtok": {
+                      "minimum": 0,
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "input_usd_per_mtok": {
+                      "minimum": 0,
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "output_usd_per_mtok": {
+                      "minimum": 0,
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "provider": {
+                  "enum": [
+                    "",
+                    "openai",
+                    "anthropic",
+                    "gemini",
+                    "mistral",
+                    null
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "thinking": {
+                  "enum": [
+                    "",
+                    "adaptive",
+                    null
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "network": {
+          "additionalProperties": false,
+          "properties": {
+            "aws": {
+              "additionalProperties": false,
+              "properties": {
+                "flow_fields": {
+                  "additionalProperties": {
+                    "minimum": 0,
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "flow_format": {
+                  "enum": [
+                    "",
+                    "v2",
+                    "custom",
+                    null
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "log_group": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "region": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "gcp": {
+              "additionalProperties": false,
+              "properties": {
+                "project": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "hubble": {
+              "additionalProperties": false,
+              "properties": {
+                "tls": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "url": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "provider": {
+              "enum": [
+                "",
+                "hubble",
+                "aws-vpc-flow-logs",
+                "gcp-firewall-logs",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "notify": {
+          "additionalProperties": true,
+          "properties": {
+            "matrix": {
+              "additionalProperties": false,
+              "properties": {
+                "access_token_env": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "feedback_reactions": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "homeserver": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "room_id": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "silence_reactions": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "thread_capture": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "retry_for": {
+              "maximum": 0,
+              "minimum": 0,
+              "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            },
+            "silence": {
+              "additionalProperties": false,
+              "properties": {
+                "max_window": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                },
+                "windows": {
+                  "items": {
+                    "maximum": 0,
+                    "minimum": 0,
+                    "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                    "type": [
+                      "string",
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "slack": {
+              "additionalProperties": false,
+              "properties": {
+                "approver_ids": {
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "bot_token_env": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "channel": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "feedback_buttons": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "signing_secret_env": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "silence_button": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "thread_capture": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "webhook_url_env": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "thread": {
+              "additionalProperties": false,
+              "properties": {
+                "announce_kb_updates": {
+                  "pattern": "^(off|channel|thread|both|y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)?$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "chat_calls_per_hour": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "chat_tokens_per_hour": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "forge_writes_per_hour": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "max_note_bytes": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "max_notes_per_thread": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "registry_max": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "registry_ttl": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "outcome": {
+          "additionalProperties": false,
+          "properties": {
+            "forget_after": {
+              "maximum": 0,
+              "minimum": 0,
+              "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            },
+            "ledger_path": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "max_events": {
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "server": {
+          "additionalProperties": false,
+          "properties": {
+            "kb_ui": {
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "token_env": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "mcp": {
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "token_env": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "webhook_token_env": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "source_repos": {
+          "additionalProperties": false,
+          "properties": {
+            "allow": {
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "sources": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "telemetry": {
+          "additionalProperties": false,
+          "properties": {
+            "metrics_enabled": {
+              "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+              "type": [
+                "boolean",
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "triggers": {
+          "additionalProperties": false,
+          "properties": {
+            "gitops_failures": {
+              "additionalProperties": false,
+              "properties": {
+                "debounce": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "incidents": {
+              "additionalProperties": false,
+              "properties": {
+                "cancel_queued_on_resolve": {
+                  "pattern": "^(y|Y|yes|Yes|YES|on|On|ON|n|N|no|No|NO|off|Off|OFF)$",
+                  "type": [
+                    "boolean",
+                    "string",
+                    "null"
+                  ]
+                },
+                "debounce": {
+                  "maximum": 0,
+                  "minimum": 0,
+                  "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                },
+                "dedup": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "window": {
+                      "maximum": 0,
+                      "minimum": 0,
+                      "pattern": "^(\\+?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|-(0|((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)|[0-9]+d((([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?)$",
+                      "type": [
+                        "string",
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "ignore": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "alertnames": {
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "environment": {
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "labels": {
+                      "additionalProperties": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "namespaces": {
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "severity": {
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "match": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "alertnames": {
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "environment": {
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "labels": {
+                      "additionalProperties": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "namespaces": {
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "severity": {
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
     },
     "envFrom": {
       "type": "array",

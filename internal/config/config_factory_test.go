@@ -50,7 +50,7 @@ func TestFactoryConfig(t *testing.T) {
 		"an unknown key":    {"max_cost_usd: 2", "max_cost_usd: 2\n  maxCost: 2", "field maxCost not found"},
 		"a short soak":      {"max_cost_usd: 2", "max_cost_usd: 2\n  soak: 2m", "factory.soak must be at least 5m"},
 		"a plain-ftp am":    {"max_cost_usd: 2", "max_cost_usd: 2\n  verify: {alertmanager_url: \"ftp://x\"}", "factory.verify.alertmanager_url must be http(s)"},
-		"negative steps":    {"max_cost_usd: 2", "max_cost_usd: 2\n  verify: {max_steps: -1}", "factory.verify.max_steps must be above 0"},
+		"negative steps":    {"max_cost_usd: 2", "max_cost_usd: 2\n  verify: {max_steps: -1}", "factory.verify.max_steps"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := loadString(t, strings.Replace(factoryBlock, tc.from, tc.to, 1)); err == nil || !strings.Contains(err.Error(), tc.want) {

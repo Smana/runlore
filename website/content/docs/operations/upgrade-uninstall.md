@@ -11,12 +11,16 @@ How to upgrade RunLore in place, what survives a restart, and how to remove it c
 a record.** **Settings are checked early, and the chart works as written.** Check these before you
 upgrade:
 
-- **`actions.revert_pr`** with a GitHub App needs `private_key_env`. `private_key_ref` alone is now
-  refused when the config loads: nothing ever read it.
 - **`revert_pr` enabled and its forge cannot be built** (an empty or bad key or token) now stops the
   start. Until now RunLore started, and every approval failed.
 - **Wrong values are refused**, first by Helm, then when RunLore starts. Until now many of them
-  loaded without a message.
+  loaded without a message. Check a config before you upgrade with `lore config check`, see
+  [Wrong values are refused]({{< relref "/docs/configuration/configuration.md#wrong-values-are-refused" >}}).
+  Refused now, among others: a negative duration or count (only `max_tool_output_bytes` and
+  `max_tokens_per_investigation` take `-1`), a `metrics.flavor` other than `prometheus` or
+  `victoriametrics`, a `forge.kb_repo` that is not `owner/name` on GitHub, and an unknown name under
+  `config.network`, which used to be ignored.
+- **A new start-up warning** says when Slack buttons are on and the signing secret is empty.
 - **`model.provider`** must be `openai`, `anthropic`, `gemini` or `mistral`. For any other
   OpenAI-compatible server, write `openai` and keep its `base_url`.
 - **Three settings are removed** and are now errors: `actions.require_approval` (`actions.mode:
@@ -31,6 +35,14 @@ upgrade:
 
 - **`provider: mistral` is built in.** It is reported as `mistral` in metrics (it was `openai`), so
   check dashboards that filter on the provider. `effort` with it is refused at start.
+- **RunLore asks for a tool and never forces it**, so current Claude models and GLM 4.6 work. A model
+  that does not answer is asked once more: a thread reply can cost two calls, and an investigation can
+  pass its spending limit by one request. The new metric `runlore_model_answers_total` shows how your
+  model answers.
+- **`model.thinking` now also applies to reviews and to matching known answers.** Both use output
+  tokens for it, so check `model.verify.max_tokens`. Thread replies think only if
+  `model.chat.thinking` is set.
+- **A model confidence above 1 is ignored.** It used to be read as 100%.
 - **On OpenAI's own API** the output limit is sent as `max_completion_tokens`.
 
 **Paused Crossplane objects**

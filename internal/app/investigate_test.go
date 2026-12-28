@@ -367,27 +367,6 @@ func TestGitOpsToolsFollowTheWiredProvider(t *testing.T) {
 	}
 }
 
-// TestUnknownGitopsEngineWarns pins the startup warning for the same misconfiguration.
-// The fallback is deliberate and stays, but it must not be silent: a deployment scoped to
-// the wrong engine looks identical to a correctly configured one in every log line.
-func TestUnknownGitopsEngineWarns(t *testing.T) {
-	for _, quiet := range []string{"", "flux", "argocd"} {
-		if msg := UnknownGitopsEngineWarning(quiet); msg != "" {
-			t.Errorf("gitops.engine=%q is valid but warned: %s", quiet, msg)
-		}
-	}
-	for _, typo := range []string{"argo", "ArgoCD", "argo-cd", "fluxcd"} {
-		msg := UnknownGitopsEngineWarning(typo)
-		if msg == "" {
-			t.Errorf("gitops.engine=%q silently resolves to flux with no warning", typo)
-			continue
-		}
-		if !strings.Contains(msg, typo) {
-			t.Errorf("the warning for %q does not name the offending value: %s", typo, msg)
-		}
-	}
-}
-
 // schemaKindEnum extracts properties.kind.enum from a tool's argument schema.
 func schemaKindEnum(t *testing.T, tool, schema string) []string {
 	t.Helper()

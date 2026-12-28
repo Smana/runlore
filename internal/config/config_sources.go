@@ -4,7 +4,9 @@ package config
 
 import (
 	"cmp"
+	"fmt"
 	"path"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -345,6 +347,10 @@ type GCPFlowCfg struct {
 // UnmarshalYAML decodes the Network block and applies the legacy back-compat mapping:
 // a bare `network: {url: ...}` (the old Hubble-only shape) becomes provider=hubble.
 func (n *Network) UnmarshalYAML(value *yaml.Node) error {
+	// Decoding a node does not inherit KnownFields, so a typo in here would load.
+	if err := knownKeys(value, reflect.TypeFor[Network]()); err != nil {
+		return err
+	}
 	type raw Network // avoid recursing into this method
 	var r raw
 	if err := value.Decode(&r); err != nil {
@@ -355,6 +361,31 @@ func (n *Network) UnmarshalYAML(value *yaml.Node) error {
 		n.Provider = NetworkHubble
 		if n.Hubble.URL == "" {
 			n.Hubble.URL = n.URL
+		}
+	}
+	return nil
+}
+
+// knownKeys refuses a key of n that the struct t has no setting for.
+func knownKeys(n *yaml.Node, t reflect.Type) error {
+	if n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	if n.Kind != yaml.MappingNode || t.Kind() != reflect.Struct {
+		return nil
+	}
+	fields := yamlFields(t)
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		key, value := n.Content[i], n.Content[i+1]
+		if key.Value == "<<" {
+			continue
+		}
+		at := slices.IndexFunc(fields, func(f yamlField) bool { return f.name == key.Value })
+		if at < 0 {
+			return fmt.Errorf("line %d: field %s not found in type config.%s", key.Line, key.Value, t.Name())
+		}
+		if err := knownKeys(value, fields[at].field.Type); err != nil {
+			return err
 		}
 	}
 	return nil

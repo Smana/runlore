@@ -13,7 +13,7 @@ import (
 const DefaultSweepInterval = 6 * time.Hour
 
 // Sweeper runs the grooming Agent on a fixed interval until ctx is done — the
-// in-server counterpart of the `lore curate` CronJob. The first sweep happens one
+// in-server counterpart of the `lore curate` command. The first sweep happens one
 // FULL interval after start, never immediately: it is launched on every leadership
 // (re-)acquisition, and a flapping leader must not stampede the forge with
 // back-to-back listing storms. All passes are idempotent, so an occasional

@@ -4,6 +4,7 @@ package config
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -367,19 +368,6 @@ func (c *Config) validateOverrideEndpoint(name string, o *ModelOverride) error {
 		cmp.Or(o.BaseURL, c.Model.BaseURL), cmp.Or(o.APIKeyEnv, c.Model.APIKeyEnv))
 }
 
-// validatePricing rejects a negative token rate (which would produce a negative
-// cost). A nil *Pricing (unconfigured) is valid.
-func validatePricing(field string, p *Pricing) error {
-	if p == nil {
-		return nil
-	}
-	if p.InputUSDPerMTok < 0 || p.OutputUSDPerMTok < 0 || p.CachedInputUSDPerMTok < 0 {
-		return fmt.Errorf("%s: rates must be >= 0 (input=%g output=%g cached_input=%g)",
-			field, p.InputUSDPerMTok, p.OutputUSDPerMTok, p.CachedInputUSDPerMTok)
-	}
-	return nil
-}
-
 // ChatWithoutCaptureWarning reports whether model.chat is configured but neither
 // notify.slack.thread_capture nor notify.matrix.thread_capture is enabled,
 // returning "" when no warning is warranted. Thread capture is what makes
@@ -423,10 +411,29 @@ var (
 	DedupBackends  = []string{"bm25", "jev", "model"}
 )
 
-// Validate enforces cross-field invariants after loading — fail-closed defaults
-// for the autonomy ladder: enabling execution requires the controls that bound
-// it. Returns an error that should abort startup.
+// Validate checks every value against Rules, then the invariants that no table can
+// say — fail-closed defaults for the autonomy ladder: enabling execution requires the
+// controls that bound it. It reports every value the table refuses and the first
+// mistake of each part, and an error should abort startup.
 func (c *Config) Validate() error {
+	errs, refused := checkRules(c)
+	for _, check := range []func() error{
+		c.validateIntegrations, c.validateModel, c.validateNotify, c.validateForge,
+		c.validateInvestigation, c.validateNotifyControls, c.validateCatalog, c.validateCurate,
+		c.validateLogs, c.validateActions,
+	} {
+		// A value the table already refused is not reported twice.
+		if err := check(); err != nil && !slices.ContainsFunc(refused, func(path string) bool {
+			return strings.Contains(err.Error(), path)
+		}) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// validateIntegrations checks the factory, MCP, cloud and catch-up blocks.
+func (c *Config) validateIntegrations() error {
 	if err := validateFactory(c.Factory); err != nil {
 		return err
 	}
@@ -442,6 +449,11 @@ func (c *Config) Validate() error {
 	if _, err := c.AlertmanagerSource(); err != nil {
 		return err
 	}
+	return nil
+}
+
+// validateModel checks what the models are asked for.
+func (c *Config) validateModel() error {
 	// Reject a nonsensical output-token cap before it reaches a provider request. 0
 	// means "use the default"; a negative value is always a misconfiguration.
 	if c.Model.MaxTokens < 0 {
@@ -487,6 +499,11 @@ func (c *Config) Validate() error {
 	if err := c.validateOverrideEffort("model.chat", c.Model.Chat); err != nil {
 		return err
 	}
+	return nil
+}
+
+// validateNotify checks the values of the delivery settings.
+func (c *Config) validateNotify() error {
 	// Interim progress updates: a non-positive cadence while enabled is a
 	// misconfiguration (ApplyDefaults fills an unset 0 with 5, so only an explicit
 	// negative reaches here). Validate fail-loud rather than silently never pinging.
@@ -550,32 +567,16 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("unknown notify.thread.announce_kb_updates %q (want a boolean or %s; false = off, true = channel, empty = off)",
 			string(c.Notify.Thread.AnnounceKBUpdates), announceModeList)
 	}
+	return nil
+}
+
+// validateForge checks the source allowlist, endpoints, MCP servers and the forge.
+func (c *Config) validateForge() error {
 	// source_repos.allow is compiled at startup; a bad pattern must fail config
 	// load, not silently disable the tool at wiring time.
 	if len(c.SourceRepos.Allow) > 0 {
 		if _, err := sourcerepo.New(c.SourceRepos.Allow); err != nil {
 			return fmt.Errorf("source_repos.allow: %w", err)
-		}
-	}
-	// Pricing rates must be non-negative (a negative rate would report a negative
-	// cost). Cover the main model and both overrides, each of which carries its own.
-	if err := validatePricing("model.pricing", c.Model.Pricing); err != nil {
-		return err
-	}
-	if v := c.Model.Verify; v != nil {
-		if err := validatePricing("model.verify.pricing", v.Pricing); err != nil {
-			return err
-		}
-	}
-	// model.chat.pricing is checked for the same reason, though NOTHING reads it
-	// yet: the chat path has no cost reporting at all (investigate.go costs the
-	// main and verify passes only), so this rate cannot produce a wrong number
-	// today. It is decoded and documented exactly like its siblings, which is
-	// what makes accepting an invalid one at startup the wrong answer — a rate
-	// that silently validates reads as a rate that is in use.
-	if ch := c.Model.Chat; ch != nil {
-		if err := validatePricing("model.chat.pricing", ch.Pricing); err != nil {
-			return err
 		}
 	}
 	// Reject a negative cost ceiling. The sibling max_tokens_per_investigation teaches
@@ -682,8 +683,11 @@ func (c *Config) Validate() error {
 	// rather than letting `serve` come up with curation quietly turned off.
 	switch c.Forge.Provider {
 	case "", "github":
-		// no additional required fields today — an absent github_app simply
-		// disables curation (existing, backward-compatible behaviour).
+		// An absent github_app simply disables curation (existing,
+		// backward-compatible behaviour).
+		if strings.Count(c.Forge.KBRepo, "/") > 1 {
+			return fmt.Errorf("forge.kb_repo %q is not a GitHub repository: want \"owner/name\"", c.Forge.KBRepo)
+		}
 	case "gitlab":
 		if c.Forge.GitLab.TokenEnv == "" {
 			return fmt.Errorf("forge.provider is \"gitlab\" but forge.gitlab.token_env is empty — set it to the env var holding a project/group access token (scope: api), or curation would silently never activate")
@@ -700,6 +704,11 @@ func (c *Config) Validate() error {
 	if err := validateForgeGitHost(c.Forge); err != nil {
 		return err
 	}
+	return nil
+}
+
+// validateInvestigation checks what the recurrence gate needs.
+func (c *Config) validateInvestigation() error {
 	// The recurrence cooldown reads the outcome ledger's trigger index; without a
 	// ledger it would silently never suppress — fail loud instead. A negative
 	// duration is always a misconfiguration (mirrors tool_timeout).
@@ -714,6 +723,11 @@ func (c *Config) Validate() error {
 	} else if d := c.Investigation.RecurrenceCooldown.Std(); m > 0 && m < d {
 		return fmt.Errorf("investigation.recurrence_cooldown_max (%v) must not be below recurrence_cooldown (%v)", m, d)
 	}
+	return nil
+}
+
+// validateNotifyControls checks what a click or a mention needs.
+func (c *Config) validateNotifyControls() error {
 	// Feedback buttons are click-driven: enabling them without the pieces a click
 	// needs would either accept unsigned requests (never) or render buttons whose
 	// clicks silently vanish (a lie to the on-call). Fail loud at startup instead.
@@ -862,6 +876,11 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("notify.matrix.thread_capture requires outcome.ledger_path: the thread registry lives beside the ledger and must survive a restart and a leader failover, so without a ledger path there is nowhere durable to record which thread belongs to which investigation")
 		}
 	}
+	return nil
+}
+
+// validateCatalog checks the catalog and recall settings.
+func (c *Config) validateCatalog() error {
 	if g := c.Catalog.Git; g.URL != "" {
 		if err := rejectPinnedBranch("catalog.git.branch", g.Branch, catalogGitBranchRemedy); err != nil {
 			return err
@@ -965,6 +984,11 @@ func (c *Config) Validate() error {
 				c.Forge.DedupSkipAbove, c.Forge.DedupAnnotateAbove)
 		}
 	}
+	return nil
+}
+
+// validateCurate checks the grooming passes.
+func (c *Config) validateCurate() error {
 	if w := c.Curate.RejectionWindow.Std(); w < 0 {
 		return fmt.Errorf("curate.rejection_window must not be negative, got %v", w)
 	}
@@ -1037,6 +1061,11 @@ func (c *Config) Validate() error {
 			return err
 		}
 	}
+	return nil
+}
+
+// validateLogs checks the logs backend settings.
+func (c *Config) validateLogs() error {
 	// logs.provider is a small enum; reject typos at startup rather than silently
 	// falling back to the wrong client against a live backend.
 	switch c.Logs.Provider {
@@ -1078,6 +1107,11 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("logs.index %q must be lowercase (Elasticsearch/OpenSearch index names are), got mixed case", idx)
 		}
 	}
+	return nil
+}
+
+// validateActions checks the autonomy ladder.
+func (c *Config) validateActions() error {
 	if err := c.validateRevertPR(); err != nil {
 		return err
 	}
@@ -1155,7 +1189,7 @@ func (c *Config) validateRevertPR() error {
 		case "", "github":
 			ga := rp.Forge.GitHubApp
 			if ga.AppID == 0 || ga.InstallationID == 0 || ga.PrivateKeyEnv == "" {
-				return fmt.Errorf("actions.revert_pr.forge (github) requires app_id, installation_id, and private_key_env (revert_pr does not read private_key_ref)")
+				return fmt.Errorf("actions.revert_pr.forge (github) requires app_id, installation_id, and private_key_env")
 			}
 		case "gitlab":
 			if rp.Forge.GitLab.TokenEnv == "" {
@@ -1180,7 +1214,7 @@ func (c *Config) validateRevertPR() error {
 	default:
 		ga := c.Forge.GitHubApp
 		if ga.AppID == 0 || ga.InstallationID == 0 || ga.PrivateKeyEnv == "" {
-			return fmt.Errorf("actions.revert_pr.reuse_forge_credentials is true but top-level forge.github_app credentials are incomplete (app_id, installation_id and private_key_env; revert_pr does not read private_key_ref)")
+			return fmt.Errorf("actions.revert_pr.reuse_forge_credentials is true but top-level forge.github_app credentials are incomplete (app_id, installation_id and private_key_env)")
 		}
 	}
 	return nil

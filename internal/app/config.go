@@ -220,9 +220,9 @@ func OutcomeKind(recalled bool) string {
 	return "fresh"
 }
 
-// GitopsEngine returns the configured GitOps engine, defaulting to flux. Anything it
-// does not recognise resolves to flux SILENTLY, which is why nothing may state a fact
-// about the cluster from it — see UnknownGitopsEngineWarning and WiredGitopsEngine.
+// GitopsEngine returns the configured GitOps engine, defaulting to flux. A config built
+// without Load may hold anything, so nothing may state a fact about the cluster from it —
+// see WiredGitopsEngine.
 func GitopsEngine(cfg *config.Config) string {
 	if cfg.GitOps.Engine == "argocd" {
 		return "argocd"
@@ -246,23 +246,28 @@ func WiredGitopsEngine(gp providers.GitOpsProvider, cfg *config.Config) string {
 	return GitopsEngine(cfg)
 }
 
-// UnknownGitopsEngineWarning decides the startup warning for a gitops.engine value
-// nothing recognises, returning "" when the value is valid or absent.
-//
-// GitopsEngine folds every unrecognised value into flux without a word, so a deployment
-// that wrote "argo", "ArgoCD" or "argo-cd" runs the whole Flux path: the Flux provider,
-// controller_logs registered, and the GitOps tools advertising Kustomization/HelmRelease
-// on a cluster that has no Flux CRDs. That is runlore#503's exact setup, reached by a
-// typo, and it is silent in every log. Config validation does not reject it (the field is
-// free-form and the default is meaningful), so the operator gets told instead.
-func UnknownGitopsEngineWarning(engine string) string {
-	if engine == "" || engine == "flux" || engine == "argocd" {
+// SlackSigningSecretWarning decides the startup warning for Slack buttons that cannot
+// work: Slack signs each click, and without the secret every one is refused. secret is
+// the value of notify.slack.signing_secret_env. Returns "" when no button is shown.
+func SlackSigningSecretWarning(cfg *config.Config, secret string) string {
+	sl := cfg.Notify.Slack
+	delivers := sl.WebhookURLEnv != "" || sl.BotTokenEnv != "" && sl.Channel != ""
+	var buttons []string
+	if cfg.Actions.Mode == config.ActionApprove && delivers {
+		buttons = append(buttons, "approvals (actions.mode: approve)")
+	}
+	if sl.FeedbackButtons {
+		buttons = append(buttons, "notify.slack.feedback_buttons")
+	}
+	if sl.SilenceButton {
+		buttons = append(buttons, "notify.slack.silence_button")
+	}
+	if secret != "" || len(buttons) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("gitops.engine=%q is not a recognised engine (want %q or %q) — falling back to "+
-		"flux. If this cluster runs Argo CD, every GitOps tool is now scoped to Flux kinds it can "+
-		"never find, and controller_logs is registered against controllers that do not exist.",
-		engine, "flux", "argocd")
+	return "Slack buttons are on (" + strings.Join(buttons, ", ") + ") but the value of " +
+		"notify.slack.signing_secret_env is empty: the buttons cannot work, because RunLore cannot " +
+		"verify a click. Set that variable to your Slack app's Signing Secret"
 }
 
 // CostCeilingWithoutPricingWarning decides the startup warning for a cost ceiling

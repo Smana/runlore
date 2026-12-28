@@ -102,7 +102,8 @@ func TestRecallDecayWarningIsEmittedOnceAtStartup(t *testing.T) {
 	callerCalls := 0
 
 	for _, path := range files {
-		if strings.HasSuffix(path, "_test.go") {
+		// config_check.go raises it for `lore config check`, which starts nothing.
+		if strings.HasSuffix(path, "_test.go") || path == "config_check.go" {
 			continue
 		}
 		src, err := os.ReadFile(path) //nolint:gosec // test-owned path in this package

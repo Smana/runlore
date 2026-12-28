@@ -323,8 +323,8 @@ func BuildCurateAgent(cfg *config.Config, forge curate.GuardedForge, ledger *out
 // like to this `lore curate` process — turning the previously-silent no-op into
 // a visible warning. The Queue + Recurrence passes read the ledger, but
 // outcome.New succeeds even when the file is absent, so a misconfigured mount
-// (the ledger lives on a volume the CronJob doesn't see — e.g. persistence not
-// enabled, the path not under catalog.mountPath, or a fresh per-Job emptyDir)
+// (the ledger lives on a volume this run doesn't see — e.g. persistence not
+// enabled, the path not under catalog.mountPath, or a fresh emptyDir)
 // would silently produce zero work. We still run the passes; we just make the
 // likely misconfiguration loud.
 func LogLedgerStartup(log *slog.Logger, s outcome.Status) {
@@ -334,12 +334,12 @@ func LogLedgerStartup(log *slog.Logger, s outcome.Status) {
 	case !s.Present:
 		log.Warn("curate: outcome ledger configured but its file is absent here — "+
 			"Queue + Recurrence will find nothing to do (check the ledger is on a volume "+
-			"this CronJob mounts: enable persistence and point outcome.ledger_path under catalog.mountPath)",
+			"this process mounts: enable persistence and point outcome.ledger_path under catalog.mountPath)",
 			"ledger", s.Path)
 	case s.Events == 0:
 		log.Warn("curate: outcome ledger is present but empty — Queue + Recurrence have no episodes "+
-			"to act on (if the serve pod is recording outcomes, verify both pods share the same "+
-			"persistent volume rather than separate emptyDirs)",
+			"to act on (if the serve pod is recording outcomes, verify this process reads the same "+
+			"persistent volume and not an emptyDir of its own)",
 			"ledger", s.Path)
 	default:
 		log.Info("curate: Queue + Recurrence enabled", "ledger", s.Path, "events", s.Events)
