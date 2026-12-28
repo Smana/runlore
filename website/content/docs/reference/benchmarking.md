@@ -155,6 +155,47 @@ completion. It also covers only model completions: a `--live` campaign's
 setup/teardown shell steps mutate a real cluster and spend no tokens at all, so
 nothing here bounds them.
 
+## The confidence report
+
+```bash
+lore eval --confidence-report --cases examples/eval -n 5 --max-total-tokens 20000000
+```
+
+It replays every case `-n` times (5 by default) with your configured model, reviews each
+finding, and scores it twice: with the model's own confidence and with the one computed
+from the facts (`investigation.confidence: rules`). It also reports how the model answered.
+RunLore offers one tool and never forces it, so an answer is one of:
+
+| column | meaning |
+|---|---|
+| `tool` | the model called the tool |
+| `json` | the model wrote the same JSON object as text |
+| `second_ask` | the model answered only after being asked again |
+| `none` | the model gave no answer |
+
+The calls are `findings` (the end of an investigation), `review` and `rerank`. Only the
+calls the replay made are listed.
+
+| measure | to pass |
+|---|---|
+| Findings submitted | at least 98% of the runs. An error, a refusal or a spent budget submits none |
+| Reviews answered | at least 95%. A review that failed counts as not answered |
+| Second requests | at most 20% of all answers: the `second_ask` column |
+| Confidence rules | no wrong finding reaches 0.75, at least as many right findings do, and the spread per incident is smaller |
+
+A measure with no data reads `not measured`, never `PASS`. The last sentence says what
+follows:
+
+- answers fail: forcing the tool comes back only for models where it is known to work;
+- answers pass, rules fail: `investigation.confidence` stays `model`;
+- both pass: `rules` can become the default.
+
+It decides nothing below 17 cases with 5 runs each, or when runs are missing.
+
+The report is printed, and saved as `<stamp>-confidence.md` and `.json` in `--report-dir`
+(`eval/reports`). When the campaign stops early, on `--max-total-tokens` or Ctrl-C, it
+covers the runs that were made and says how many are missing. Ctrl-C then exits non-zero.
+
 ## Publishing results honestly
 
 RunLore's positioning is honesty about model performance. When you publish a

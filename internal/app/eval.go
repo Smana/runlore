@@ -293,12 +293,9 @@ func RunEval(args []string) error {
 		}
 	}
 	if *confReport {
-		runs := runner.ConfidenceRuns(ctx, cases, max(*n, 1), cfg.Forge.MinConfidence)
-		reportCampaignHalt(budget, len(runs)/max(*n, 1), len(cases))
-		fmt.Printf("model: %s/%s\n\n%s", cfg.Model.Provider, cfg.Model.Model,
-			eval.NewConfidenceReport(runs, cfg.Forge.MinConfidence))
+		err := runConfidenceReport(ctx, cfg, runner, budget, cases, max(*n, 1), *reportDir, *stamp)
 		fmt.Fprintln(os.Stderr, ModelSpendLine(cfg, "eval", counting.Total()))
-		return nil
+		return err
 	}
 	camp := runner.RunN(ctx, cases, *n)
 	reportCampaignHalt(budget, len(camp.Aggregates), len(cases))
@@ -356,6 +353,46 @@ func RunEval(args []string) error {
 	}
 
 	return eval.GateError(camp, *failUnder)
+}
+
+// runConfidenceReport prints the confidence report and keeps a copy in reportDir.
+// Every run is paid for, so Ctrl-C stops the campaign and still reports it.
+func runConfidenceReport(campaign context.Context, cfg *config.Config, runner *eval.Runner,
+	budget *eval.CampaignBudget, cases []eval.Case, n int, reportDir, stamp string) error {
+	ctx, stop := untilInterrupted(campaign)
+	defer stop()
+	runner.Answers = eval.NewAnswerCounter()
+	rep := runner.ConfidenceCampaign(ctx, cases, n, cfg.Forge.MinConfidence)
+	interrupted := ctx.Err() != nil && campaign.Err() == nil && rep.Missing > 0
+	reportCampaignHalt(budget, (len(cases)*n-rep.Missing)/n, len(cases))
+	md := fmt.Sprintf("model: %s/%s\n\n%s", cfg.Model.Provider, cfg.Model.Model, rep)
+	fmt.Print(md)
+	if reportDir != "" {
+		if stamp == "" {
+			stamp = time.Now().UTC().Format(time.RFC3339)
+		}
+		base := filepath.Join(reportDir, strings.ReplaceAll(stamp, ":", "-")+"-confidence")
+		if err := writeConfidenceReport(base, md, rep); err != nil {
+			fmt.Fprintf(os.Stderr, "eval: report not written: %v\n", err)
+		} else {
+			fmt.Fprintf(os.Stderr, "eval: report: %s.md / .json\n", base)
+		}
+	}
+	if interrupted {
+		return fmt.Errorf("interrupted: the report is missing %d runs", rep.Missing)
+	}
+	return nil
+}
+
+func writeConfidenceReport(base, md string, rep eval.ConfidenceReport) error {
+	data, err := rep.JSON()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(base), 0o750); err != nil {
+		return err
+	}
+	return errors.Join(os.WriteFile(base+".md", []byte(md), 0o600), os.WriteFile(base+".json", data, 0o600))
 }
 
 // shellStepRunner executes a scenario step as a shell command (kubectl/flux/test).
