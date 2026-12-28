@@ -557,6 +557,7 @@ func nearMissAgrees(reqW providers.Workload, entryResource string, requireWorklo
 	if s := resourceAgrees(reqW, entryResource, requireWorkload); s != matchNone {
 		return s
 	}
+	entryResource = plainRef(entryResource)
 	if requireWorkload {
 		return matchNone
 	}
@@ -669,6 +670,7 @@ func entryAgreement(reqW providers.Workload, e catalog.Entry, requireWorkload bo
 // stored resource. requireWorkload demands an exact namespace+name match — which
 // also disables the scopeless tier (a scopeless pair can never provide one).
 func resourceAgrees(reqW providers.Workload, entryResource string, requireWorkload bool) matchStrength {
+	entryResource = plainRef(entryResource)
 	// Scopeless tier: a request with NO workload at all may agree ONLY with entries
 	// that are themselves resource-less. This never loosens scoped matching — a
 	// request carrying ANY scope hint (namespace, or even a bare name) falls through
@@ -697,6 +699,16 @@ func resourceAgrees(reqW providers.Workload, entryResource string, requireWorklo
 		return matchNamespace
 	}
 	return matchNone
+}
+
+// plainRef drops the kind of an entry's typed resource, "kind.group://namespace/name":
+// an alert has no such kind to compare it with. An object without a namespace keeps
+// its kind, because its name alone would read as a namespace.
+func plainRef(ref string) string {
+	if _, path, typed := strings.Cut(ref, "://"); typed && strings.Contains(path, "/") {
+		return path
+	}
+	return ref
 }
 
 // refsAgree reports whether two rendered "namespace/name" resource refs name the

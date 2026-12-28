@@ -149,6 +149,9 @@ new cases; the report covers the cases that actually ran, and the halt says so:
 eval: STOPPED after 12/30 cases — campaign token ceiling exceeded (--max-total-tokens=2000000, spent 2001430).
 ```
 
+The exit code stays `0`, because the ceiling did what you asked. In CI, look for the `STOPPED` line, or
+gate on the result with `--fail-under`.
+
 It cannot be a strict cap — a completion's size is unknowable before it is made, so
 the crossing call itself always completes and the overshoot is bounded by one
 completion. It also covers only model completions: a `--live` campaign's

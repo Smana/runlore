@@ -177,6 +177,32 @@ func TestAffectedResourceMatching(t *testing.T) {
 	}
 }
 
+// The documented form with a kind matches like the same name without one.
+func TestTypedResourceMatching(t *testing.T) {
+	for _, c := range []struct {
+		resource string
+		req      Request
+		match    bool
+	}{
+		{"app.cloud.example.com://apps/web", alertOn("apps", "web"), true},
+		{"app.cloud.example.com://apps/web", alertOn("apps", "web-59598dbd57-ltkzw"), true},
+		{"app.cloud.example.com://apps/web", alertOn("apps", "api"), false},
+		{"app.cloud.example.com://apps/web", alertOn("shop", "web"), false},
+		// Without a namespace, the name must not be taken for one.
+		{"accesskey.iam.aws.upbound.io://apps", alertOn("apps", "web"), false},
+	} {
+		e := catalog.Entry{Path: "web.md", Title: "web paused", Resource: c.resource}
+		r := &Recall{MinScore: 1, Catalog: fakeScored{hits: []catalog.ScoredEntry{{Entry: e, Score: 5}}}}
+		if got, _ := r.lookup(context.Background(), c.req); (got != nil) != c.match {
+			t.Errorf("%s for %s: matched = %v, want %v", c.resource, c.req.Workload.Ref(), got != nil, c.match)
+		}
+	}
+	r := &Recall{Catalog: fakeScored{hits: []catalog.ScoredEntry{{Entry: catalog.Entry{Path: "web.md", Resource: "app.cloud.example.com://apps/web"}, Score: 5}}}}
+	if r.nearMiss(context.Background(), alertOn("apps", "api")) == nil {
+		t.Error("another workload of the namespace must still get the entry as a lead")
+	}
+}
+
 // An alert the entry's cause only affects still gets it as a lead from the same
 // namespace, as any other near miss.
 func TestAffectedResourceNearMiss(t *testing.T) {
@@ -319,6 +345,8 @@ func TestKubeCulpritSigns(t *testing.T) {
 		{"recently failed pod", ref, []providers.PodStatus{sick("source-controller-59598dbd57-ltkzw", "Failed", time.Minute)}, nil, true},
 		{"bare namespace", "flux-system", []providers.PodStatus{sick("flux-system", "Running", time.Minute)}, nil, false},
 		{"empty ref", "", nil, []providers.KubeEvent{warning("Pod/x", time.Minute)}, false},
+		{"typed ref", "gitrepository.source.toolkit.fluxcd.io://" + ref, []providers.PodStatus{sick("source-controller-59598dbd57-ltkzw", "Running", time.Minute)}, nil, true},
+		{"typed ref without a namespace", "accesskey.iam.aws.upbound.io://my-key", []providers.PodStatus{sick("my-key", "Running", time.Minute)}, nil, false},
 		{"ARN", "observability/arn:aws:rds:us-east-1:1:db:x", nil, []providers.KubeEvent{warning("Pod/x", time.Minute)}, false},
 	}
 	for _, c := range cases {

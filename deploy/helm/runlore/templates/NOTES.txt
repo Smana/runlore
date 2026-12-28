@@ -12,7 +12,7 @@ Point Alertmanager at the webhook:
         - url: http://{{ include "runlore.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}/webhook/alertmanager
 
 Quick check:
-  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "runlore.fullname" . }} -f
+  kubectl -n {{ .Release.Namespace }} logs {{ if eq .Values.workloadKind "StatefulSet" }}statefulset{{ else }}deploy{{ end }}/{{ include "runlore.fullname" . }} -f
 
 {{- if not .Values.config.model }}
 
