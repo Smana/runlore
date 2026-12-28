@@ -14,6 +14,44 @@ Read the ⚠ BREAKING CHANGES section of every release you cross; the migration 
 are spelled out under
 [Upgrade & Uninstall](https://runlore.io/docs/operations/upgrade-uninstall/).
 
+## [0.24.0](https://github.com/Smana/runlore/compare/v0.23.0...v0.24.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** wrong values that used to load are refused, model.provider takes only openai, anthropic, gemini or mistral, unknown names under network are errors, and actions.require_approval, github_app.private_key_ref and telemetry.otlp_endpoint are removed.
+* **model:** ask for structured answers instead of forcing them ([#702](https://github.com/Smana/runlore/issues/702))
+* **chart:** curate.cronjob is removed, more egress ports are open by default, and podSecurityContext.fsGroup defaults to 65532.
+
+### Features
+
+* **config:** refuse wrong values, in the chart and at start ([#703](https://github.com/Smana/runlore/issues/703)) ([3f21b0c](https://github.com/Smana/runlore/commit/3f21b0c9720f5e7a76439aebe455be8726f283dd))
+* **eval:** report how a model answers ([#704](https://github.com/Smana/runlore/issues/704)) ([318df0a](https://github.com/Smana/runlore/commit/318df0a7b7b7259fc29b76022454f529358123ea))
+* **logs:** enforce the namespace limit in the log clients ([#691](https://github.com/Smana/runlore/issues/691)) ([567edf9](https://github.com/Smana/runlore/commit/567edf938ed29b68c96084dee90a97d77d8c0402))
+
+
+### Bug Fixes
+
+* **action:** show and run exactly what was approved ([#695](https://github.com/Smana/runlore/issues/695)) ([9ab237a](https://github.com/Smana/runlore/commit/9ab237a49e2631e45260d8d6270157857c6ad7a9))
+* **audit:** run no action that cannot be recorded ([#694](https://github.com/Smana/runlore/issues/694)) ([fdb3c46](https://github.com/Smana/runlore/commit/fdb3c46d4f5e0cd3dee73fb3e08abcc825ade5d3))
+* **chart:** open the configured ports, keep the volume, drop the CronJob ([#701](https://github.com/Smana/runlore/issues/701)) ([68b6925](https://github.com/Smana/runlore/commit/68b69255a3384c0f28d5fd31ca7b2442602ba9b0))
+* **eval:** score every tool, hide the answer, always clean up ([#698](https://github.com/Smana/runlore/issues/698)) ([115d685](https://github.com/Smana/runlore/commit/115d685bb21e03a5fdcfa76fcd1bd3a1b7960547))
+* **forge:** keep email addresses out of Git ([#692](https://github.com/Smana/runlore/issues/692)) ([6a71c8b](https://github.com/Smana/runlore/commit/6a71c8b6c29ecc2baa80874282c9b63071e3fab9))
+* **investigate:** refuse a submission that holds no findings ([#705](https://github.com/Smana/runlore/issues/705)) ([8b007f0](https://github.com/Smana/runlore/commit/8b007f0c20f024195dc6eead6c0401334bdd25be))
+* **model:** ask for structured answers instead of forcing them ([#702](https://github.com/Smana/runlore/issues/702)) ([d32506e](https://github.com/Smana/runlore/commit/d32506e48e470dcde8a8ee7636afa0418c255217))
+* **model:** survive empty turns, stream errors and a shortened history ([#700](https://github.com/Smana/runlore/issues/700)) ([b3741ed](https://github.com/Smana/runlore/commit/b3741edd3640f7abf0d66cdb7266cccb9da4348d))
+* **recall:** match an entry whose resource names its kind ([#706](https://github.com/Smana/runlore/issues/706)) ([e6b38d0](https://github.com/Smana/runlore/commit/e6b38d0354cd5716b43e88f4d354437ddee83341))
+* **recall:** read the paused state before rejecting a known answer ([#699](https://github.com/Smana/runlore/issues/699)) ([a801e5e](https://github.com/Smana/runlore/commit/a801e5e6d170d9178f9afaef9b7a4349e12a58e8)), closes [#643](https://github.com/Smana/runlore/issues/643)
+* **redact:** decide what is a Secret from the whole file ([#693](https://github.com/Smana/runlore/issues/693)) ([ab5ada3](https://github.com/Smana/runlore/commit/ab5ada396796fa3a37f3f343d495af0196f5057c))
+* **revert_pr:** revert exactly one commit, on the right branch ([#696](https://github.com/Smana/runlore/issues/696)) ([1358a47](https://github.com/Smana/runlore/commit/1358a4795c88d707d1d5ed61598fa3087305a395))
+* **server:** count a failed login against the client that sent it ([#690](https://github.com/Smana/runlore/issues/690)) ([0322a2a](https://github.com/Smana/runlore/commit/0322a2a0892ebcea6593cf281d92ad3df8032866))
+
+
+### Documentation
+
+* **superpowers:** spec and plan for configuration and models that fail early ([#697](https://github.com/Smana/runlore/issues/697)) ([5169bf1](https://github.com/Smana/runlore/commit/5169bf12dbc89bb9f32ba747ea44c738be2d7462))
+* **superpowers:** spec and plan for safety boundaries that hold ([#688](https://github.com/Smana/runlore/issues/688)) ([5fbfe7d](https://github.com/Smana/runlore/commit/5fbfe7dbacdd3685089f47cb48e68f98ddd6ef53))
+
 ## [0.23.0](https://github.com/Smana/runlore/compare/v0.22.0...v0.23.0) (2026-12-27)
 
 
