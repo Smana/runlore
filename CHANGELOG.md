@@ -14,6 +14,25 @@ Read the ⚠ BREAKING CHANGES section of every release you cross; the migration 
 are spelled out under
 [Upgrade & Uninstall](https://runlore.io/docs/operations/upgrade-uninstall/).
 
+## [0.25.0](https://github.com/Smana/runlore/compare/v0.24.0...v0.25.0) (2026-12-29)
+
+
+### Bug Fixes
+
+* **catalog:** refuse a revision that tracks RunLore's own files ([#711](https://github.com/Smana/runlore/issues/711)) ([3f2ab76](https://github.com/Smana/runlore/commit/3f2ab7653258d6196175bb2a9a1fcf875541573f))
+* **eval:** accept a correct answer whatever its wording, and keep every answer ([#710](https://github.com/Smana/runlore/issues/710)) ([db68833](https://github.com/Smana/runlore/commit/db68833db26bd0c2b40a3e1dc018177d901b78c3))
+* **forge:** ask GitHub for a narrow token for each use ([#712](https://github.com/Smana/runlore/issues/712)) ([fcf469f](https://github.com/Smana/runlore/commit/fcf469f15146eec545ac8b70f7576f69036ccd47))
+* **git:** limit what a clone can download and where it can redirect to ([#716](https://github.com/Smana/runlore/issues/716)) ([a5280c1](https://github.com/Smana/runlore/commit/a5280c1b18664849056f68657883650dabeb26f5))
+* **okf,forge,notify:** keep quoted text inert wherever it is rendered ([#715](https://github.com/Smana/runlore/issues/715)) ([b98709f](https://github.com/Smana/runlore/commit/b98709fc7169b7a837c152a2b7dff5687f454bcd))
+* **recall:** judge the cause that applies, and say why a score was lowered ([#708](https://github.com/Smana/runlore/issues/708)) ([1c84a33](https://github.com/Smana/runlore/commit/1c84a33b4d289da893091788e3143d180cf81641))
+* **redact:** bound the work, and mask a private key seen in part ([#714](https://github.com/Smana/runlore/issues/714)) ([62ac023](https://github.com/Smana/runlore/commit/62ac0236341d0b73dcfab6f49799e30b88850f95))
+* **revert:** check an open pull request like any other revert branch ([#713](https://github.com/Smana/runlore/issues/713)) ([68571ab](https://github.com/Smana/runlore/commit/68571ab6bad45358cc6e4523037272ea6a620881))
+
+
+### Documentation
+
+* upgrade notes for 0.25.0 ([#717](https://github.com/Smana/runlore/issues/717)) ([19b0e23](https://github.com/Smana/runlore/commit/19b0e23ae481de7fdd8e38b3d399bd4be68816ab))
+
 ## [0.24.0](https://github.com/Smana/runlore/compare/v0.23.0...v0.24.0) (2026-12-28)
 
 
