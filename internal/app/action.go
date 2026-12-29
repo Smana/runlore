@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -170,8 +171,12 @@ func buildRevertForgeFrom(provider, ghAPIURL string, ga config.GitHubApp, gl con
 		if err != nil {
 			return nil, fmt.Errorf("the key in %s is not a private key: %w", ga.PrivateKeyEnv, err)
 		}
-		tok := github.NewAppTokenSource(ghAPIURL, ga.AppID, ga.InstallationID, key).Token
-		return github.New(ghAPIURL, "", "", "", tok), nil
+		src := github.NewAppTokenSource(ghAPIURL, ga.AppID, ga.InstallationID, key, github.RevertWrite, log)
+		client := github.New(ghAPIURL, "", "", "", func(context.Context) (string, error) {
+			return "", errors.New("this client has no repository of its own")
+		})
+		client.Elsewhere = src.RepoToken // each revert gets a token for its repository only
+		return client, nil
 	default:
 		return nil, fmt.Errorf("unknown forge provider %q", provider)
 	}

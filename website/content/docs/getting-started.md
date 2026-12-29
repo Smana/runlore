@@ -362,7 +362,7 @@ installation tokens minted on demand from the App's private key (no long-lived c
 
 1. **Settings → Developer settings → GitHub Apps → New GitHub App.**
 2. Homepage URL: anything (e.g. your repo). Disable Webhooks (RunLore doesn't receive GitHub webhooks).
-3. **Repository permissions** (least privilege — grant only these):
+3. **Repository permissions** — grant only these:
 
    | Permission | Access | Why |
    |---|---|---|
@@ -370,8 +370,10 @@ installation tokens minted on demand from the App's private key (no long-lived c
    | Pull requests | **Read & write** | open the curation PR |
    | Issues | **Read & write** | open knowledge-gap issues for recurring unresolved patterns (Phase-2 grooming) |
 
-   If your Flux source repos are **private** and you want real Git diffs from them, also grant
-   **Contents: Read-only** and install the App on those repos. Public source repos need nothing.
+   If your Flux source repos are **private** and you want real Git diffs from them, also install the
+   App on those repos. Public source repos need nothing. GitHub gives an App the same permissions on
+   every repository it is installed on. RunLore asks for less:
+   [what each token may do]({{< relref "/docs/integrations/forge/github.md#what-each-token-may-do" >}}).
 4. **Create**, then **Generate a private key** — download the `.pem` (you only see it once).
 5. Note the **App ID** (on the App's page).
 6. **Install App** → install it on **only the specific repos** it needs (the KB repo, plus any private
@@ -382,7 +384,7 @@ installation tokens minted on demand from the App's private key (no long-lived c
 
 - **Never commit the private key** or put it in `values.yaml`. Store it in a `Secret`
   ([step 3](#step-3--credentials)) — ideally synced from a vault via External Secrets.
-- **Scope the installation** to specific repos, and grant only the three write permissions above.
+- **Scope the installation** to specific repos, and grant only the three permissions above.
 - Installation tokens are already **short-lived (1h) and auto-refreshed** — there is no long-lived
   token to leak. **Rotate the App private key** periodically anyway.
 - Restrict who can administer the App in your org.
@@ -714,7 +716,8 @@ want a sharper answer. Only RunLore-originated issues (carrying the `runlore` la
   *reversible* ops, only above `min_confidence`, rate-limited, and **instantly haltable** via
   `POST /actions/pause` (`/resume`). Start with `dry_run: true`, scope which incidents it acts on via the
   trigger policy, and watch the audit log + delivered summary. Irreversible actions are never auto-run.
-- **Forge**: writes issues/PRs to the one KB repo you configure, via the scoped GitHub App.
+- **Forge**: writes issues/PRs to the one KB repo you configure, with a GitHub App token for that
+  repository only. `revert_pr`, off by default, opens draft pull requests on the repositories you allow.
 - **Secrets**: referenced by env-var name from a `Secret` you control; nothing is inlined.
 
 ## Next

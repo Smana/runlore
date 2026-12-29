@@ -211,9 +211,13 @@ MCP tools.
 - **Short-lived tokens, no PAT.** The GitHub App mints an RS256 **JWT (~9 min)**, exchanges it for a
   **~1-hour installation token**, and refreshes ~1 minute before expiry. There is no long-lived
   personal access token; revocation is central (uninstall the App).
-- **Scope the App to the KB repo** (Contents/PRs/Issues read-write), plus optional read-only on your
-  GitOps source repos for the what-changed diff. Disable the App's webhook. See
-  [Getting started → GitHub App]({{< relref "getting-started.md" >}}).
+- **Each token is narrow.** RunLore asks GitHub for a token that writes to the KB repository only, and
+  for others that only read, to clone and to read pull requests. A revert gets a token for its own
+  repository. See [what each token may do]({{< relref "/docs/integrations/forge/github.md#what-each-token-may-do" >}}).
+- **The App is not.** GitHub gives it the same permissions on every repository it is installed on, so on
+  a GitOps source repository installed for the what-changed diff its private key can write too. Install
+  it on as few repositories as you can, and require a review on their default branch. Disable the App's
+  webhook. See [Getting started → GitHub App]({{< relref "getting-started.md" >}}).
 - **The clone credential is confined to one host — on the paths that read a repo URL from the
   cluster.** RunLore attaches the forge token only to clones of `forge.git_host` (derived from
   `github_api_url` / `gitlab.base_url` unless you set it); any other host clones anonymously. This

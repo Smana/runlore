@@ -40,6 +40,10 @@ type Client struct {
 	// push, along with ready-to-merge. Set where accepted skips a screen of the text a human read;
 	// elsewhere accepted alone earns the label and is left alone.
 	RevokeAcceptedOnEdit bool
+
+	// Elsewhere returns the token for a call on another repository ("owner/name") than the
+	// client's own. Nil sends the client's token.
+	Elsewhere func(ctx context.Context, repo string) (string, error)
 }
 
 // DefaultBaseURL is the public GitHub REST API. Override for GitHub Enterprise
@@ -80,9 +84,18 @@ func isNotFound(err error) bool {
 	return errors.As(err, &se) && se.code == http.StatusNotFound
 }
 
+// tokenFor returns the token for a call to path: the client's own, or that of Elsewhere.
+func (c *Client) tokenFor(ctx context.Context, path string) (string, error) {
+	repo, ok := repoOf(path)
+	if c.Elsewhere == nil || !ok || strings.EqualFold(repo, c.owner+"/"+c.repo) {
+		return c.token(ctx)
+	}
+	return c.Elsewhere(ctx, repo)
+}
+
 // do performs an authenticated JSON request and decodes the response into out (if non-nil).
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
-	tok, err := c.token(ctx)
+	tok, err := c.tokenFor(ctx, path)
 	if err != nil {
 		return fmt.Errorf("token: %w", err)
 	}

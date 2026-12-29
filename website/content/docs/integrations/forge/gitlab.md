@@ -77,6 +77,8 @@ curl --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
   referenced by env-var indirection only (`token_env` names the variable; the config file never holds
   the token itself). **Never commit the token or put it in `values.yaml`.** Store it in a `Secret`,
   ideally synced from a vault via External Secrets, and rotate it periodically.
+- RunLore cannot narrow this token as it does [a GitHub App's]({{< relref "github.md#what-each-token-may-do" >}}):
+  every use has all the access you gave it.
 - `provider: gitlab` with no `forge.gitlab.token_env`, or a `kb_repo` that isn't a valid GitLab
   project path, both **fail config load closed** — `serve` refuses to start rather than coming up
   with curation silently disabled.

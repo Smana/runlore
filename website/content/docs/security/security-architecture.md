@@ -66,7 +66,8 @@ There is no `delete`, no `apply`, no `exec`, and no cluster-mutating MCP tool. A
 - **Nothing is deleted or overwritten:** a branch left by a failed attempt is reused only when it is
   one commit on the default branch's history holding exactly this revert.
 - **Credential separation:** requires dedicated `actions.revert_pr.forge` credentials unless the
-  operator explicitly opts in with `reuse_forge_credentials: true`.
+  operator explicitly opts in with `reuse_forge_credentials: true`. On GitHub, the token reaches the
+  repository of the revert only, and writes contents and pull requests.
 
 ### Server-derived safety metadata
 

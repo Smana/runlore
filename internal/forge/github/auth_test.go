@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,7 +31,7 @@ func TestTokenExchange(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ts := NewAppTokenSource(srv.URL, 123, 42, key)
+	ts := NewAppTokenSource(srv.URL, 123, 42, key, CloneRead, slog.New(slog.DiscardHandler))
 	tok, err := ts.Token(context.Background())
 	if err != nil {
 		t.Fatalf("Token: %v", err)
