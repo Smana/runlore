@@ -25,6 +25,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/plumbing/transport/http"
 
+	"github.com/Smana/runlore/internal/gittransport"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/redact"
 )
@@ -257,6 +258,8 @@ func (d *Differ) cloneToDisk(ctx context.Context, rawURL string) (*git.Repositor
 				return winner, noop, nil
 			}
 			return repo, release, nil
+		} else if errors.Is(merr, gittransport.ErrTooLarge) {
+			return nil, noop, merr // a plain clone would download as much again
 		}
 		// fall through: a broken mirror must never break what_changed
 	}
@@ -285,10 +288,10 @@ var urlUserinfoRE = regexp.MustCompile(`://[^/\s"']*@`)
 // ScrubURLs removes the userinfo, where a credential sits, from every URL in s.
 func ScrubURLs(s string) string { return urlUserinfoRE.ReplaceAllString(s, "://") }
 
-// scrubbedError is a Git error whose text quotes no URL credential.
+// scrubbedError is a Git error whose text is short and quotes no URL credential.
 type scrubbedError struct{ err error }
 
-func (e scrubbedError) Error() string { return ScrubURLs(e.err.Error()) }
+func (e scrubbedError) Error() string { return gittransport.Shorten(ScrubURLs(e.err.Error())) }
 func (e scrubbedError) Unwrap() error { return e.err }
 
 // effectiveCloneURL returns the URL cloneToDisk should actually clone.

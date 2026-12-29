@@ -16,6 +16,8 @@ import (
 
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/transport"
+
+	"github.com/Smana/runlore/internal/gittransport"
 )
 
 // MirrorCache keeps one persistent bare mirror per remote URL so repeated
@@ -121,6 +123,7 @@ func (m *MirrorCache) syncLocked(ctx context.Context, e *mirrorEntry, url string
 	// Mirror clones configure a +refs/*:refs/* refspec, so a plain fetch
 	// force-updates every ref (rewritten branches included).
 	if err := repo.FetchContext(ctx, &git.FetchOptions{Auth: auth}); err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
+		gittransport.RemovePartialPacks(e.path)
 		return nil, fmt.Errorf("mirror fetch %s: %w", url, err)
 	}
 	return repo, nil

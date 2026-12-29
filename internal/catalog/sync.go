@@ -20,6 +20,7 @@ import (
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 
 	"github.com/Smana/runlore/internal/gitrev"
+	"github.com/Smana/runlore/internal/gittransport"
 )
 
 // pinRefSpecs is what a pin fetch asks for: every branch. A pin may name any commit
@@ -314,6 +315,11 @@ func dropGit(dir string) error {
 // it. Sync then returns the error AND reports the revision in place, so that a process
 // that has just started still loads it.
 func (s *Syncer) Sync(ctx context.Context) (bool, *SyncDelta, error) {
+	changed, delta, err := s.sync(ctx)
+	return changed, delta, gittransport.ShortError(err)
+}
+
+func (s *Syncer) sync(ctx context.Context) (bool, *SyncDelta, error) {
 	auth, err := s.auth(ctx)
 	if err != nil {
 		return false, nil, fmt.Errorf("auth: %w", err)
@@ -367,6 +373,7 @@ func (s *Syncer) Sync(ctx context.Context) (bool, *SyncDelta, error) {
 	} else {
 		commit, err := wanted(repo)
 		if err != nil {
+			gittransport.RemovePartialPacks(filepath.Join(s.Dir, ".git"))
 			return false, nil, err
 		}
 		kept = s.checkout(repo, commit, false)
