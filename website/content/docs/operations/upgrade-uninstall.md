@@ -5,6 +5,44 @@ weight: 30
 
 How to upgrade RunLore in place, what survives a restart, and how to remove it cleanly.
 
+## Changes in 0.25.0
+
+**A security and reliability release: upgrade soon.** No setting is added or removed.
+
+**Check before you upgrade**
+
+- **Your knowledge base repository must not track a file RunLore writes**, such as the outcome ledger
+  or the audit log. RunLore now refuses to sync a revision that does, and
+  [says so]({{< relref "/docs/operations/troubleshooting.md#the-catalog-repository-is-refused" >}}).
+- **A GitHub App that lacks a permission** now gets a warning at first use. RunLore asks for a token
+  with only what each use needs, see
+  [what each token may do]({{< relref "/docs/integrations/forge/github.md#what-each-token-may-do" >}}).
+- **`git://` URLs are refused**, in `catalog.git.url` and in GitOps objects. Use `https://`.
+- **A Git download stops at 2 GiB.** Past that, RunLore reports a data gap, or keeps the last revision
+  of your knowledge base.
+
+**Investigations**
+
+- **A very long tool result is read at its start and its end only**, past four times
+  `investigation.max_tool_output_bytes`. One that names a Kubernetes Secret is read whole up to 1 MiB,
+  and withheld past that.
+- **Part of a private key is masked too**, such as the last lines of one in a log. So are two or more
+  consecutive lines of random-looking base64.
+- **Known answers are scored better.** The review judges the cause that applies now, not every cause
+  the entry lists. When it lowers a score, the message says why.
+
+**Messages and drafts**
+
+- **Slack shows no link preview** under RunLore's messages.
+- **Images and HTML quoted from alerts or logs stay plain text** in pull requests, issues and entries.
+
+**Git and reverts**
+
+- **`revert_pr` checks a pull request that is already open** like a new one. One that somebody has
+  amended, or that targets another branch, is refused and named.
+- **A file edited by hand in a pinned clone** of the knowledge base is now reported. It used to be
+  replaced.
+
 ## Changes in 0.24.0
 
 **Safety limits that hold: secrets and addresses stay where they belong, and no action runs without
