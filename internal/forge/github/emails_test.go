@@ -333,7 +333,7 @@ func TestRepeatCommentStillReadsBack(t *testing.T) {
 // internal/executor/revertpr covers them.
 var mailReads = []string{
 	"BranchHead", "CheckRevertFile", "CommitDetail", "CreateRevertBranch", "CreateRevertDraftPR",
-	"DefaultBranch", "EntryPRState", "FindOpenPRByHead", "IsAncestor", "IsPROpen",
+	"DefaultBranch", "EntryPRState", "FindOpenPRsByHead", "IsAncestor", "IsPROpen",
 	"ListClosedIssuesByLabel", "ListClosedUnmergedPRsByLabel", "ListDir", "ListIssueCommentBodies",
 	"ListIssuesByLabel", "ListMergedPRsByLabel", "ListPRsByLabel", "ListTree", "PREntry", "PREntryText",
 	"PullSummary", "WebHost",

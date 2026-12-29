@@ -43,6 +43,11 @@ type commit struct {
 	files   snapshot
 }
 
+type pull struct {
+	url, base string
+	fork      bool // from a branch of the same name in a fork
+}
+
 type node struct {
 	Name, Mode, Type, SHA string
 }
@@ -55,7 +60,7 @@ type repo struct {
 	branches map[string]string
 	trees    map[string][]node
 	blobs    map[string]string
-	open     map[string]bool // head branches with an open pull request
+	open     map[string][]pull // open pull requests, by head branch
 
 	requests []string // "METHOD path"
 	writes   []string // bodies of writing requests
@@ -70,7 +75,7 @@ type repo struct {
 func newRepo(t *testing.T) *repo {
 	return &repo{
 		t: t, commits: map[string]commit{}, branches: map[string]string{},
-		trees: map[string][]node{}, blobs: map[string]string{}, open: map[string]bool{},
+		trees: map[string][]node{}, blobs: map[string]string{}, open: map[string][]pull{},
 	}
 }
 
@@ -205,13 +210,14 @@ func (r *repo) serve(h func(w http.ResponseWriter, req *http.Request, path strin
 
 func str(body map[string]any, key string) string { s, _ := body[key].(string); return s }
 
-func (r *repo) openPR(w http.ResponseWriter, head, url string) {
+func (r *repo) openPR(w http.ResponseWriter, head, base string) {
 	if r.failPR > 0 {
 		r.failPR--
 		refuse(w, http.StatusBadGateway, "try later")
 		return
 	}
-	r.open[head] = true
+	const url = "https://forge/pr/1"
+	r.open[head] = append(r.open[head], pull{url: url, base: base})
 	reply(w, map[string]any{"html_url": url, "web_url": url, "number": 1, "iid": 1})
 }
 
@@ -294,8 +300,14 @@ func (r *repo) github() providers.RevertForge {
 		case get && rest == "/pulls":
 			head := strings.TrimPrefix(req.URL.Query().Get("head"), "org:")
 			prs := []map[string]any{}
-			if r.open[head] {
-				prs = append(prs, map[string]any{"html_url": "https://forge/pr/1", "number": 1})
+			for i, pr := range r.open[head] {
+				from := 1
+				if pr.fork {
+					from = 2
+				}
+				prs = append(prs, map[string]any{"html_url": pr.url, "number": i + 1,
+					"head": map[string]any{"ref": head, "repo": map[string]any{"id": from}},
+					"base": map[string]any{"ref": pr.base, "repo": map[string]any{"id": 1}}})
 			}
 			reply(w, prs)
 		case rest == "/git/trees":
@@ -335,7 +347,7 @@ func (r *repo) github() providers.RevertForge {
 			r.branches[name] = str(body, "sha")
 			reply(w, map[string]any{})
 		case rest == "/pulls":
-			r.openPR(w, str(body, "head"), "https://forge/pr/1")
+			r.openPR(w, str(body, "head"), str(body, "base"))
 		default:
 			refuse(w, http.StatusNotFound, "unexpected "+req.Method+" "+path)
 		}
@@ -407,14 +419,19 @@ func (r *repo) gitlab() providers.RevertForge {
 			_, _ = w.Write([]byte(data))
 		case get && rest == "/merge_requests":
 			mrs := []map[string]any{}
-			if r.open[q.Get("source_branch")] {
-				mrs = append(mrs, map[string]any{"web_url": "https://forge/pr/1", "iid": 1})
+			for i, mr := range r.open[q.Get("source_branch")] {
+				from := 1
+				if mr.fork {
+					from = 2
+				}
+				mrs = append(mrs, map[string]any{"web_url": mr.url, "iid": i + 1, "target_branch": mr.base,
+					"source_project_id": from, "target_project_id": 1})
 			}
 			reply(w, mrs)
 		case rest == "/repository/commits":
 			r.gitlabCommit(w, body)
 		case rest == "/merge_requests":
-			r.openPR(w, str(body, "source_branch"), "https://forge/pr/1")
+			r.openPR(w, str(body, "source_branch"), str(body, "target_branch"))
 		default:
 			refuse(w, http.StatusNotFound, "unexpected "+req.Method+" "+path)
 		}

@@ -168,7 +168,7 @@ type plan struct {
 	sha, short  string
 	message     string
 	changes     []change // what the reverted commit did
-	openURL     string   // a pull request is already open
+	openURL     string   // an open pull request that is exactly this revert
 	branchReady bool     // a branch already holds the exact revert
 }
 
@@ -208,15 +208,37 @@ func (e *Executor) check(ctx context.Context, a providers.Action) (plan, error) 
 	}
 	p.req.BaseBranch, p.req.BaseSHA = branch, head
 
-	url, _, found, err := e.forge.FindOpenPRByHead(ctx, repo, p.req.HeadBranch)
+	open, err := e.forge.FindOpenPRsByHead(ctx, repo, p.req.HeadBranch)
 	if err != nil {
 		return p, e.unreadable("look for an open pull request", err)
 	}
-	if found && url != "" {
-		p.openURL = url
+	p, err = e.checkCommit(ctx, p, sha)
+	if len(open) == 0 {
+		return p, err
+	}
+	// A pull request is already open from the branch: it is this revert, or it is refused by name.
+	i := max(0, slices.IndexFunc(open, func(pr providers.OpenPR) bool { return pr.BaseBranch == branch }))
+	var unread *forgeError
+	switch pr := open[i]; {
+	case errors.As(err, &unread):
+		return p, err
+	case err != nil:
+		return p, fmt.Errorf("%w; pull request %s is open from branch %s and is not used", err, pr.URL, p.req.HeadBranch)
+	case !p.branchReady:
+		return p, fmt.Errorf("revertpr: the open pull request %s is not used: its branch %s is missing", pr.URL, p.req.HeadBranch)
+	case pr.BaseBranch != branch:
+		return p, fmt.Errorf("revertpr: the open pull request %s is not used: it would merge into %s, not into the default branch %s; close it to try again",
+			pr.URL, pr.BaseBranch, branch)
+	default:
+		p.openURL = pr.URL
 		return p, nil
 	}
+}
 
+// checkCommit checks the commit to revert, plans the inverse, and checks the revert branch
+// when there is one.
+func (e *Executor) checkCommit(ctx context.Context, p plan, sha string) (plan, error) {
+	repo, branch, head := p.req.Repo, p.req.BaseBranch, p.req.BaseSHA
 	detail, err := e.forge.CommitDetail(ctx, repo, sha)
 	if err != nil {
 		return p, e.unreadable("read commit "+p.short, err)

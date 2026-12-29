@@ -354,8 +354,68 @@ func TestRevertForeignBranch(t *testing.T) {
 				plant(r, sha, branchOf(sha))
 				tip := r.branches[branchOf(sha)]
 				refused(t, r, executor(forge()), action(sha), "does not hold exactly this revert")
+				// A pull request open from that branch changes nothing, and is named.
+				r.open[branchOf(sha)] = []pull{{url: "https://forge/pr/7", base: "main"}}
+				refused(t, r, executor(forge()), action(sha), "does not hold exactly this revert")
+				refused(t, r, executor(forge()), action(sha), "https://forge/pr/7")
 				if r.branches[branchOf(sha)] != tip {
 					t.Fatal("the foreign branch was changed")
+				}
+			})
+		})
+	}
+}
+
+// An open pull request is the answer only when merging it is this revert, on the default
+// branch.
+func TestRevertOpenPullRequest(t *testing.T) {
+	const url = "https://forge/pr/7"
+	for name, tt := range map[string]struct {
+		change func(r *repo, sha, branch string)
+		want   string // the pull request used
+		refuse string // or why none is
+	}{
+		"this revert":             {func(*repo, string, string) {}, url, ""},
+		"this revert, main moved": {func(r *repo, _, _ string) { r.push("main", "unrelated", map[string]*file{"other": f("x")}) }, url, ""},
+		"to another branch": {func(r *repo, _, branch string) {
+			r.open[branch] = []pull{{url: url, base: "release"}}
+		}, "", "release"},
+		"to both": {func(r *repo, _, branch string) {
+			r.open[branch] = []pull{{url: "https://forge/pr/6", base: "release"}, {url: url, base: "main"}}
+		}, url, ""},
+		"a later edit on main": {func(r *repo, _, _ string) {
+			r.push("main", "fix", map[string]*file{"apps/payments/deploy.yaml": f("v3\n")})
+		}, "", "later edits"},
+		"its branch is gone": {func(r *repo, _, branch string) { delete(r.branches, branch) }, "", "branch"},
+		"from a fork": {func(r *repo, _, branch string) {
+			delete(r.branches, branch)
+			r.open[branch] = []pull{{url: url, base: "main", fork: true}}
+		}, "https://forge/pr/1", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachForge(t, func(t *testing.T, r *repo, forge func() providers.RevertForge) {
+				sha := bumped(r)
+				branch := branchOf(sha)
+				r.branches[branch] = sha
+				r.push(branch, "revert", map[string]*file{"apps/payments/deploy.yaml": f("v1\n")})
+				r.open[branch] = []pull{{url: url, base: "main"}}
+				tt.change(r, sha, branch)
+				e := executor(forge())
+				if tt.refuse != "" {
+					refused(t, r, e, action(sha), tt.refuse)
+					refused(t, r, e, action(sha), url)
+					return
+				}
+				if err := e.Preflight(context.Background(), action(sha)); err != nil {
+					t.Fatalf("Preflight: %v", err)
+				}
+				a := action(sha)
+				execute(t, e, a)
+				if a.Revert.ResultURL != tt.want {
+					t.Errorf("ResultURL = %q, want %q", a.Revert.ResultURL, tt.want)
+				}
+				if w := r.wrote(); tt.want == url && len(w) > 0 {
+					t.Errorf("a pull request that is reused needs no write, got %v", w)
 				}
 			})
 		})
