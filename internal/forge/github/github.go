@@ -473,9 +473,8 @@ func issueBody(inv providers.Investigation) string {
 	for _, u := range inv.Unresolved {
 		fmt.Fprintf(&b, "- unresolved: %s\n", u)
 	}
-	// Neutralize image markdown before GitHub renders the body: an attacker-
-	// influenced investigation could carry ![](url) which GitHub auto-fetches.
-	return okf.NeutralizeImages(b.String())
+	// The text is written by a model over untrusted evidence, and GitHub renders it.
+	return okf.DefuseMarkup(b.String())
 }
 
 // prBody is the GitHub PR description: a one-line why-keep summary so the PR list
@@ -490,7 +489,7 @@ func (c *Client) prBody(e providers.KBEntry) string {
 	// The description is model-authored: one line, so it cannot start a fake
 	// "**Evidence:**" line, and no comment delimiters, so it cannot carry a marker.
 	desc = stripCommentDelims(strings.Join(strings.Fields(desc), " "))
-	e = oneLineTitles(e)
+	e = oneLineRelated(e)
 	body := fmt.Sprintf("Drafted by RunLore — %s\n\nReview the decision card + OKF entry in the changed file.", desc)
 	if s := c.suspectedDuplicateSection(e); s != "" {
 		body += "\n\n" + stripCommentDelims(s)
@@ -501,21 +500,22 @@ func (c *Client) prBody(e providers.KBEntry) string {
 	if s := c.relatedSection(e); s != "" {
 		body += "\n\n" + stripCommentDelims(s)
 	}
+	// Everything above quotes untrusted text. RunLore's own markers come after.
+	body = okf.DefuseMarkup(body)
 	if e.Verdict != "" {
 		body += "\n\n" + providers.CardMarker(e.Verdict, e.Confidence)
 	}
-	if ev := cardEvidence(e.EvidenceLine); ev != "" {
+	if ev := okf.DefuseMarkup(cardEvidence(e.EvidenceLine)); ev != "" {
 		body += "\n\n**Evidence:** " + ev
 	}
 	if m := providers.FingerprintMarker(e.Fingerprint); m != "" {
 		body += "\n\n" + m
 	}
-	// Neutralize image markdown in the untrusted description (LLM-authored).
-	return withIdentity(okf.NeutralizeImages(body), e)
+	return withIdentity(body, e)
 }
 
 // withIdentity appends the hidden identity marker of an entry drafted to be compared by
-// cause. It goes after the image neutralization, which would rewrite the cause inside it.
+// cause.
 func withIdentity(body string, e providers.KBEntry) string {
 	if e.Cause == "" {
 		return body
@@ -598,10 +598,10 @@ func (c *Client) blobURL(path string) string {
 // renderEntry serializes a KBEntry as OKF markdown (frontmatter + body).
 // The timestamp is stamped at render time (RFC3339 UTC, matching the seed
 // entries); last_validated stays unset — that field claims human confirmation.
-// The body is neutralized here (LLM/alert-authored, GitHub auto-renders it);
+// The body is defused here (LLM/alert-authored, GitHub auto-renders it);
 // okf.Render itself writes bodies verbatim.
 func renderEntry(e providers.KBEntry) string {
-	e.Body = okf.NeutralizeImages(e.Body)
+	e.Body = okf.DefuseEntry(e.Body)
 	return okf.Render(e, okf.Meta{Timestamp: time.Now().UTC().Format(time.RFC3339)})
 }
 
@@ -632,7 +632,7 @@ func slugify(s string) string { return okf.Slugify(s) }
 
 // cardEvidence makes the model-authored evidence line safe for the PR body: one
 // line, secrets redacted, no HTML comment delimiters (a copied marker could
-// pre-empt a real one), images neutralized by prBody.
+// pre-empt a real one).
 func cardEvidence(s string) string {
 	return stripCommentDelims(strings.Join(strings.Fields(redact.Secrets(s)), " "))
 }
@@ -647,11 +647,12 @@ func stripCommentDelims(s string) string {
 	return s
 }
 
-// oneLineTitles returns e with the neighbour titles collapsed to one line each,
-// so a model-written title cannot begin a line of its own in the PR body.
-func oneLineTitles(e providers.KBEntry) providers.KBEntry {
+// oneLineRelated returns e with the titles and resources of its neighbours collapsed to
+// one line each, so a model-written one cannot begin a line of its own in the PR body.
+func oneLineRelated(e providers.KBEntry) providers.KBEntry {
 	flat := func(r providers.RelatedEntry) providers.RelatedEntry {
 		r.Title = strings.Join(strings.Fields(r.Title), " ")
+		r.Resource = strings.Join(strings.Fields(r.Resource), " ")
 		return r
 	}
 	if e.SuspectedDuplicate != nil {

@@ -36,6 +36,8 @@ kubectl -n runlore logs deploy/runlore | grep 'msg=findings'
 
 - Matrix delivers the same content as Slack's incoming-webhook path: a **single** message per
   finding (no threading).
+- **Link previews**: RunLore asks clients not to show them (`m.url_previews`). A client that does not
+  know this field may still do so. To be sure, turn URL previews off in the room's settings.
 - **`matrix.feedback_reactions` (opt-in, default `false`)** — react 👍/👎 to a RunLore message and the
   rating lands in the outcome ledger, with the same per-user dedup and trust weighting as Slack's
   feedback buttons.

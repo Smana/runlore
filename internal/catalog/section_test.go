@@ -95,3 +95,12 @@ func TestEntrySectionSkipsFencedCode(t *testing.T) {
 		t.Errorf("Section(Resolution) with fenced fake heading = %q, want %q", got, "real resolution")
 	}
 }
+
+// An excerpt is plain text for a chat or a prompt: the entities that keep the entry's file
+// inert are read back as the characters they stand for.
+func TestEntrySectionReadsEntities(t *testing.T) {
+	e := Entry{Body: "## Cause\n\nthe port is &lt;none>, see !&#91;a](b) &amp; c\n"}
+	if got, want := e.Section("Cause"), "the port is <none>, see ![a](b) &amp; c"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

@@ -699,13 +699,6 @@ func TestMRBodyRelatedKnowledge(t *testing.T) {
 	}
 }
 
-func TestNeutralizeImages(t *testing.T) {
-	got := neutralizeImages("before ![logo](https://cdn/logo.png) after")
-	if got != "before `[image: logo]` after" {
-		t.Fatalf("neutralizeImages = %q", got)
-	}
-}
-
 func TestEntryPathFingerprinted(t *testing.T) {
 	got := entryPath(providers.KBEntry{Type: "Incident", Title: "DB outage", Fingerprint: "deadbeefcafebabe"}, "db-outage", 123)
 	if got != "incidents/db-outage-deadbeef.md" {

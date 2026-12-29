@@ -152,6 +152,7 @@ func (s *Slack) DeliverLine(ctx context.Context, text string) error {
 // post marshals a Slack payload and POSTs it to the incoming webhook, surfacing
 // transport and non-2xx errors. Shared by Deliver and DeliverProgress.
 func (s *Slack) post(ctx context.Context, msg map[string]any) error {
+	noLinkPreviews(msg)
 	body, err := json.Marshal(msg)
 	if err != nil {
 		return err
@@ -175,6 +176,12 @@ func (s *Slack) post(ctx context.Context, msg map[string]any) error {
 		return TransientStatus(fmt.Errorf("slack status %d", resp.StatusCode), resp)
 	}
 	return nil
+}
+
+// noLinkPreviews tells Slack not to open the links of a message: they are quoted from
+// alerts, logs and a model.
+func noLinkPreviews(msg map[string]any) {
+	msg["unfurl_links"], msg["unfurl_media"] = false, false
 }
 
 // SlackBot delivers via the Slack Web API (chat.postMessage) using a bot token,
@@ -292,6 +299,7 @@ func (s *SlackBot) post(ctx context.Context, msg map[string]any) (string, error)
 	if _, ok := msg["channel"]; !ok {
 		msg["channel"] = s.channel
 	}
+	noLinkPreviews(msg)
 	body, err := json.Marshal(msg)
 	if err != nil {
 		return "", err

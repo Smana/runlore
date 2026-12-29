@@ -263,6 +263,17 @@ attacker-influenceable. Each output surface neutralizes it for *its own* interpr
 - **Matrix HTML** (`internal/notify/matrix.go`): escape-first — `html.EscapeString` runs *before*
   the markup transforms, which only ever emit a fixed tag set (`<strong>`, `<code>`, `<a>`), so
   user content can never inject live markup.
+- **GitHub and GitLab Markdown** (`internal/okf/images.go`): pull request and issue bodies, comments,
+  entry files and appended notes go through `okf.DefuseMarkup`. An image becomes the text
+  `[image: alt]`, and the `<` of an HTML tag or comment becomes `&lt;`, so the page loads and hides
+  nothing. In code, a placeholder such as `<pod-name>` or `<none>` stays as it is, while a real HTML
+  element is escaped there too. RunLore adds its own hidden markers after this step, so untrusted
+  text cannot copy one.
+- **Link previews**: every message asks the chat not to open the links it quotes. Slack applies it
+  (`unfurl_links` and `unfurl_media` are off). On Matrix it is a request to the reader's client
+  (`m.url_previews`, [MSC4095](https://github.com/matrix-org/matrix-spec-proposals/pull/4095)), and a
+  client that does not know the field may still show previews, which its homeserver fetches. To be
+  sure, turn URL previews off in the room's settings.
 - **Model-client error surfacing** (`internal/model/{anthropic,openai,gemini}`,
   [#193](https://github.com/Smana/runlore/pull/193) /
   [#195](https://github.com/Smana/runlore/pull/195)): a non-2xx body from a model endpoint —

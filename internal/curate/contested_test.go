@@ -229,3 +229,11 @@ func TestContestedBadKBRepoErrors(t *testing.T) {
 		t.Fatal("malformed KBRepo must error")
 	}
 }
+
+func TestContestedCommentQuotesTheTriggerInert(t *testing.T) {
+	marker := contestedMarker("k")
+	body := contestedComment(outcome.ContestedTrigger{TriggerKey: "k` <img src=x> ![a](b)", Downs: 1}, marker)
+	if strings.Contains(body, "<img") || strings.Contains(body, "![") || !strings.HasSuffix(body, marker) {
+		t.Errorf("got\n%s", body)
+	}
+}

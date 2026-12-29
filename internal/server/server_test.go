@@ -512,15 +512,15 @@ func TestUpdateSlackSSRFGuard(t *testing.T) {
 // NOT (replace_original would wipe the investigation message) — it answers with
 // an ephemeral note to the clicker only.
 func TestSlackResponseBodyReplaceFlag(t *testing.T) {
-	if b := slackResponseBody("done", true); !bytes.Contains(b, []byte(`"replace_original":true`)) {
-		t.Fatalf("approve/reject body must replace_original, got %s", b)
+	if b := slackResponseBody("done", true); b["replace_original"] != true {
+		t.Fatalf("approve/reject body must replace_original, got %v", b)
 	}
 	fb := slackResponseBody("thanks", false)
-	if !bytes.Contains(fb, []byte(`"replace_original":false`)) {
-		t.Fatalf("feedback body must NOT replace the investigation message, got %s", fb)
+	if fb["replace_original"] != false {
+		t.Fatalf("feedback body must NOT replace the investigation message, got %v", fb)
 	}
-	if !bytes.Contains(fb, []byte(`"response_type":"ephemeral"`)) {
-		t.Fatalf("feedback ack must be ephemeral (clicker-only), got %s", fb)
+	if fb["response_type"] != "ephemeral" {
+		t.Fatalf("feedback ack must be ephemeral (clicker-only), got %v", fb)
 	}
 }
 

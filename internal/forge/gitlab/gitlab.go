@@ -25,7 +25,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -469,9 +468,11 @@ func (c *Client) mrBody(e providers.KBEntry) string {
 	if desc == "" {
 		desc = e.Title
 	}
-	// No comment delimiters in untrusted text, so it can neither forge a RunLore marker
-	// nor close one early (the fingerprint is read from its first occurrence).
-	body := fmt.Sprintf("Drafted by RunLore — %s\n\nReview the decision card + OKF entry in the changed file.", stripCommentDelims(desc))
+	// The description is model-authored: one line, so it cannot start a quick action, and no
+	// comment delimiters, so it can neither forge a RunLore marker nor close one early (the
+	// fingerprint is read from its first occurrence).
+	desc = stripCommentDelims(oneLine(desc))
+	body := fmt.Sprintf("Drafted by RunLore — %s\n\nReview the decision card + OKF entry in the changed file.", desc)
 	if s := c.suspectedDuplicateSection(e); s != "" {
 		body += "\n\n" + stripCommentDelims(s)
 	}
@@ -481,11 +482,11 @@ func (c *Client) mrBody(e providers.KBEntry) string {
 	if s := c.relatedSection(e); s != "" {
 		body += "\n\n" + stripCommentDelims(s)
 	}
+	// Everything above quotes untrusted text. RunLore's own markers come after.
+	body = okf.DefuseMarkup(body)
 	if m := providers.FingerprintMarker(e.Fingerprint); m != "" {
 		body += "\n\n" + m
 	}
-	body = neutralizeImages(body)
-	// After the neutralization, which would rewrite the cause inside the marker.
 	if e.Cause != "" {
 		body += "\n\n" + providers.IdentityMarker(providers.Identity{
 			Resource: e.Resource, AlertResource: e.AlertResource, Cause: e.Cause,
@@ -493,6 +494,8 @@ func (c *Client) mrBody(e providers.KBEntry) string {
 	}
 	return body
 }
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // stripCommentDelims removes HTML comment delimiters until none remain, as
 // github.Client's helper of the same name does.
@@ -512,7 +515,7 @@ func (c *Client) suspectedDuplicateSection(e providers.KBEntry) string {
 		return ""
 	}
 	r := *e.SuspectedDuplicate
-	r.Title = strings.Join(strings.Fields(r.Title), " ") // an open PR's title is free text
+	r.Title = oneLine(r.Title) // an open PR's title is free text
 	var b strings.Builder
 	b.WriteString(providers.PossibleDuplicateHeading + "\n\n")
 	ref := fmt.Sprintf("[%s](%s)", r.Title, c.blobURL(r.Path))
@@ -521,7 +524,7 @@ func (c *Client) suspectedDuplicateSection(e providers.KBEntry) string {
 	}
 	fmt.Fprintf(&b, "RunLore could not tell whether this is the same cause as %s", ref)
 	if r.Resource != "" {
-		fmt.Fprintf(&b, " · resource %s", r.Resource)
+		fmt.Fprintf(&b, " · resource %s", oneLine(r.Resource))
 	}
 	b.WriteString(". Please check before merging.")
 	return b.String()
@@ -537,9 +540,9 @@ func (c *Client) relatedSection(e providers.KBEntry) string {
 	var b strings.Builder
 	b.WriteString("## Related knowledge\n")
 	for _, r := range e.Related {
-		fmt.Fprintf(&b, "\n- [%s](%s) — score %.2f", r.Title, c.blobURL(r.Path), r.Score)
+		fmt.Fprintf(&b, "\n- [%s](%s) — score %.2f", oneLine(r.Title), c.blobURL(r.Path), r.Score)
 		if r.Resource != "" {
-			fmt.Fprintf(&b, " · resource %s", r.Resource)
+			fmt.Fprintf(&b, " · resource %s", oneLine(r.Resource))
 		}
 	}
 	if e.Occurrences > 1 {
@@ -565,36 +568,13 @@ func (c *Client) blobURL(path string) string {
 	return fmt.Sprintf("%s/%s/-/blob/%s/%s", host, c.projectPath, branch, path)
 }
 
-// imageRe matches Markdown image syntax: ![alt text](url) — identical to
-// github.Client's imageRe. Duplicated rather than shared: it is a small (few-
-// line), stable, already-tested-elsewhere helper, and duplicating it here
-// keeps internal/forge/github and internal/forge/gitlab independently
-// buildable with no cross-package coupling for one regex.
-var imageRe = regexp.MustCompile(`!\[([^\]]*)\]\([^)]*\)`)
-
-// neutralizeImages replaces every Markdown image in untrusted body text with a
-// non-fetching inline code span, so an attacker-influenced investigation can't
-// plant an image-beacon URL that GitLab auto-fetches on render (the same
-// concern github.Client.neutralizeImages addresses for GitHub-rendered
-// surfaces). Applied to all body text that reaches GitLab-rendered surfaces
-// (the MR description, the KB entry file body).
-func neutralizeImages(s string) string {
-	return imageRe.ReplaceAllStringFunc(s, func(m string) string {
-		alt := imageRe.FindStringSubmatch(m)
-		if len(alt) < 2 || alt[1] == "" {
-			return "`[image]`"
-		}
-		return "`[image: " + alt[1] + "]`"
-	})
-}
-
 // renderEntry serializes a KBEntry as OKF markdown (frontmatter + body),
 // identical to github.Client's renderEntry: the timestamp is stamped at
 // render time, last_validated stays unset (a draft claims no human
-// confirmation), and the body is neutralized before it reaches a GitLab-
+// confirmation), and the body is defused before it reaches a GitLab-
 // rendered surface.
 func renderEntry(e providers.KBEntry) string {
-	e.Body = neutralizeImages(e.Body)
+	e.Body = okf.DefuseEntry(e.Body)
 	return okf.Render(e, okf.Meta{Timestamp: time.Now().UTC().Format(time.RFC3339)})
 }
 

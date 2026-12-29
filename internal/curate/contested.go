@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Smana/runlore/internal/okf"
 	"github.com/Smana/runlore/internal/outcome"
 )
 
@@ -113,7 +114,7 @@ func (p Contested) Run(ctx context.Context) error {
 func contestedComment(ct outcome.ContestedTrigger, marker string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "**On-call feedback: %d standing 👎 %s** on the investigation behind this entry (trigger `%s`).\n\n",
-		ct.Downs, pluralVote(ct.Downs), ct.TriggerKey)
+		ct.Downs, pluralVote(ct.Downs), okf.DefuseMarkup(ct.TriggerKey))
 	b.WriteString("Responders contested the delivered diagnosis. Please review the Cause against the evidence before merging — merging makes it permanent, recallable knowledge.\n\n")
 	b.WriteString("Note: a standing 👎 also re-arms re-investigation (the recurrence cooldown no longer suppresses this trigger), so a fresher conclusion may follow on the next occurrence.\n\n")
 	if ct.Confirms > 0 {

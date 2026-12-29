@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -165,8 +164,7 @@ func (s *Server) postFailure(ctx context.Context, responseURL, id, who string, a
 	if s.approvals.IsPending(id) {
 		text += "\nYou can approve it again until it expires."
 	}
-	body, _ := json.Marshal(map[string]any{"replace_original": false, "response_type": "in_channel", "text": text})
-	_ = s.postSlackResponse(ctx, responseURL, body)
+	_ = s.postSlackResponse(ctx, responseURL, map[string]any{"replace_original": false, "response_type": "in_channel", "text": text})
 }
 
 // actionCode is the server's own words for an action, as inline code.

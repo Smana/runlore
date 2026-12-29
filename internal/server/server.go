@@ -912,16 +912,10 @@ func (s *Server) updateSlackBlocks(ctx context.Context, responseURL, fallbackTex
 	if fallbackText != "" {
 		payload["text"] = fallbackText
 	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		// Unreachable in practice — the blocks came out of encoding/json in the
-		// first place.
-		return fmt.Errorf("marshal card rewrite: %w", err)
-	}
-	return s.postSlackResponse(ctx, responseURL, body)
+	return s.postSlackResponse(ctx, responseURL, payload)
 }
 
-// postSlackResponse POSTs an already-built payload to an interaction's
+// postSlackResponse POSTs a payload to an interaction's
 // response_url. The URL is attacker-influenceable (it arrives in the interaction
 // payload), so it is restricted to https *.slack.com and posted with a bounded
 // client — no SSRF to arbitrary internal services, no unbounded hang on
@@ -931,7 +925,7 @@ func (s *Server) updateSlackBlocks(ctx context.Context, responseURL, fallbackTex
 // implementation: a second copy is a second thing to forget when the rule
 // changes, and the rule is the only thing standing between a payload field and an
 // arbitrary internal HTTP call.
-func (s *Server) postSlackResponse(ctx context.Context, responseURL string, body []byte) error {
+func (s *Server) postSlackResponse(ctx context.Context, responseURL string, msg map[string]any) error {
 	if responseURL == "" {
 		return errors.New("no response_url on the interaction")
 	}
@@ -946,6 +940,12 @@ func (s *Server) postSlackResponse(ctx context.Context, responseURL string, body
 	client := s.slackHTTP
 	if client == nil {
 		client = httpx.SecureClient(slackResponseTimeout)
+	}
+	// The links of a message are quoted from alerts, logs and a model: Slack must not open them.
+	msg["unfurl_links"], msg["unfurl_media"] = false, false
+	body, err := json.Marshal(msg)
+	if err != nil {
+		return fmt.Errorf("marshal slack response: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, responseURL, bytes.NewReader(body))
 	if err != nil {
@@ -972,13 +972,12 @@ func (s *Server) postSlackResponse(ctx context.Context, responseURL string, body
 // slackResponseBody builds the response_url payload. A feedback ack
 // (replaceOriginal=false) is additionally marked ephemeral so the thanks note is
 // visible to the clicker only — the channel keeps the untouched investigation.
-func slackResponseBody(text string, replaceOriginal bool) []byte {
+func slackResponseBody(text string, replaceOriginal bool) map[string]any {
 	m := map[string]any{"replace_original": replaceOriginal, "text": text}
 	if !replaceOriginal {
 		m["response_type"] = "ephemeral"
 	}
-	b, _ := json.Marshal(m)
-	return b
+	return m
 }
 
 // Handler returns the HTTP handler (built once at construction; Go 1.22+ method routing).

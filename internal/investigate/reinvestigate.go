@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Smana/runlore/internal/okf"
 	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/providers"
 )
@@ -117,5 +118,5 @@ func reinvestComment(inv providers.Investigation) string {
 			fmt.Fprintf(&b, "- %s\n", u)
 		}
 	}
-	return b.String()
+	return okf.DefuseMarkup(b.String())
 }

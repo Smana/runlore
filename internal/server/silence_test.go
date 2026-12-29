@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Smana/runlore/internal/action"
+	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/slackcard"
 	"github.com/Smana/runlore/internal/thread"
 )
@@ -575,5 +577,26 @@ func TestSilenceOnAnAlreadyRewrittenCardDoesNotStackAMarker(t *testing.T) {
 	}
 	if strings.Contains(text, thread.SilenceCardUnmarked) {
 		t.Errorf("claimed the card is unmarked, but it plainly carries a marker: %q", text)
+	}
+}
+
+// Neither the rewritten card nor the note to the person asks Slack to open the links quoted.
+func TestInteractionRepliesTurnLinkPreviewsOff(t *testing.T) {
+	var posts []map[string]any
+	srv := capturedSilenceServer(t, &posts, &recordSilence{})
+	const at = "https://hooks.slack.com/actions/x"
+	srv.updateSlack(t.Context(), at, "done", false)
+	if err := srv.updateSlackBlocks(t.Context(), at, "text", []map[string]any{{"type": "divider"}}); err != nil {
+		t.Fatal(err)
+	}
+	srv.approvals = action.NewApprovals(nil, nil, nil, discardLog)
+	srv.postFailure(t.Context(), at, "id", "someone", providers.Action{}, errors.New("see https://a.example"))
+	if len(posts) != 3 {
+		t.Fatalf("%d posts, want 3", len(posts))
+	}
+	for _, m := range posts {
+		if m["unfurl_links"] != false || m["unfurl_media"] != false {
+			t.Errorf("previews are on: %v", m)
+		}
 	}
 }
