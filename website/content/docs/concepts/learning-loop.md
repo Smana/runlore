@@ -286,8 +286,10 @@ Then two safety backstops before the recalled answer is delivered:
 - **Verify pass** (`internal/investigate/verify.go`). An adversarial reviewer judges
   the finding **only on the evidence given** and can *only lower* confidence. Because
   the confirm step injected real cluster state, verify can now actually catch a stale
-  or wrong note (previously it only saw a tautological "matched entry X" string and
-  was a no-op on the recall path). **On a model outage it fails closed here**: verify
+  or wrong note. An entry often lists several possible causes, so the reviewer looks for
+  **the one the current state shows**: that one leads the answer, and the list alone is no
+  reason to lower the score. When the review does lower a score, on any finding, the
+  message says why. **On a model outage it fails closed here**: verify
   is the recalled answer's *only* adversarial check (unlike a full investigation,
   there is no independently-gathered tool evidence backing it), so a verify pass that
   could not run — a model error, or a response with no usable verdict — is treated as

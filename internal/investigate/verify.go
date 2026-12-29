@@ -51,6 +51,17 @@ object listed as a gap was not read: never take it as not paused.
 Call submit_verdicts once: one verdict per root cause by index, with a calibrated confidence,
 ungrounded_evidence indices, those answers and a short reason.` + "\n\n" + untrusted.SystemNotice
 
+// recalledCausePrompt goes with a recalled finding, whose one cause is the text of a
+// knowledge-base entry. Such an entry often lists the causes a symptom can have, and
+// judging the list as if it were one claim lowered right answers.
+const recalledCausePrompt = `This cause was recalled from a knowledge-base entry, and may list several possible causes. Do not
+lower it because it lists more than one. Judge whether the tool transcript shows ONE of them now:
+- it does: that one is what you judge. State it in applies, in one short sentence that names the
+  object and what was seen.
+- it shows none of them: downgrade, and leave applies empty.
+- it contradicts them all: reject.
+`
+
 const submitVerdictsName = "submit_verdicts"
 
 // submitVerdictsSpec is the structured-output tool for the verification pass.
@@ -63,7 +74,7 @@ func submitVerdictsSpec() providers.ToolSpec {
 			`"confidence":{"type":"number"},"reason":{"type":"string"},` +
 			`"ungrounded_evidence":{"type":"array","items":{"type":"integer"}},` +
 			`"failure_seen":{"type":"boolean"},"link_seen":{"type":"boolean"},` +
-			`"depends_on_gaps":{"type":"array","items":{"type":"integer"}}},` +
+			`"depends_on_gaps":{"type":"array","items":{"type":"integer"}},"applies":{"type":"string"}},` +
 			`"required":["index","verdict","failure_seen","link_seen"]}}},"required":["verdicts"]}`,
 	}
 }
@@ -78,6 +89,8 @@ type verdict struct {
 	FailureSeen   json.RawMessage `json:"failure_seen"`
 	LinkSeen      json.RawMessage `json:"link_seen"`
 	DependsOnGaps json.RawMessage `json:"depends_on_gaps"`
+	// Applies is asked for on a recalled cause only (see recalledCausePrompt).
+	Applies string `json:"applies"`
 }
 
 // reviewContext is what the loop knows that the review and its scoring need.
@@ -244,7 +257,7 @@ func applyVerdicts(li *LoopInvestigator, req Request, inv providers.Investigatio
 	kept := make([]providers.Hypothesis, 0, len(inv.RootCauses))
 	from := make([]int, 0, len(inv.RootCauses)) // from[k] is the index kept[k] entered with
 	for i, rc := range inv.RootCauses {
-		before := len(kept)
+		before, entered := len(kept), rc.Confidence
 		v, ok := byIndex[i]
 		// Normalize before comparing. The switch below has no fall-through for an
 		// unrecognized verdict, so "KEEP", "approve" or a stray space used to match
@@ -294,6 +307,15 @@ func applyVerdicts(li *LoopInvestigator, req Request, inv providers.Investigatio
 		}
 		if len(kept) > before {
 			from = append(from, i)
+			k := &kept[len(kept)-1]
+			if inv.Recalled && hasTranscript {
+				k.Applies = strings.TrimSpace(v.Applies)
+			}
+			if k.Confidence < entered {
+				k.LoweredFrom, k.ReviewReason = entered, strings.TrimSpace(v.Reason)
+				li.Log.Info("verify: lowered confidence", "title", req.Title, "from", entered, "to", k.Confidence,
+					"reason", redact.Secrets(k.ReviewReason))
+			}
 		}
 	}
 	rules := li.RulesConfidence && !inv.Recalled
@@ -470,7 +492,11 @@ func renderForReview(req Request, inv providers.Investigation, transcript []prov
 	var b strings.Builder
 	incident := fmt.Sprintf("Incident: %s. Workload: %s/%s. Reason: %s.",
 		req.Title, req.Workload.Namespace, req.Workload.Name, req.Reason)
-	fmt.Fprintf(&b, "%s\n\nProposed root causes to review:\n", untrusted.Wrap("incident", incident))
+	fmt.Fprintf(&b, "%s\n\n", untrusted.Wrap("incident", incident))
+	if inv.Recalled {
+		b.WriteString(recalledCausePrompt + "\n")
+	}
+	b.WriteString("Proposed root causes to review:\n")
 	var causes strings.Builder
 	for i, rc := range inv.RootCauses {
 		fmt.Fprintf(&causes, "[%d] (confidence %.2f) %s\n", i, rc.Confidence, rc.Summary)

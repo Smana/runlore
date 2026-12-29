@@ -1096,6 +1096,7 @@ func (li *LoopInvestigator) tryRecall(ctx context.Context, req Request, result *
 		}
 	}
 	if len(rec.RootCauses) > 0 {
+		citeEntry(&rec, entry.Path)
 		*result = "recall"
 		li.emitRecall(RecallDecision{Fired: true, Entry: entry.Path, ShortCircuited: true})
 		finish(rec)
