@@ -67,6 +67,9 @@ type Syncer struct {
 	Dir    string
 	Token  TokenFunc // nil / empty => anonymous (public repo)
 	Log    *slog.Logger
+	// State lists the files and directories RunLore writes. A revision that tracks one of
+	// them is refused: see ErrTracksState.
+	State []string
 
 	lastRev plumbing.Hash // last-synced HEAD; gates re-index on real change
 
@@ -110,7 +113,7 @@ func (s *Syncer) pin() (plumbing.Revision, bool) {
 // cloneOptions selects what the initial clone fetches. A branch and a tag are both
 // refs, so both stay the cheap single-ref clone this syncer has always done. A bare
 // commit id is not a ref and cannot be a clone target at all, so that case clones
-// the repository's refs and checkoutPin moves HEAD onto the commit afterwards.
+// the repository's refs and checkout moves HEAD onto the commit afterwards.
 func (s *Syncer) cloneOptions(auth *githttp.BasicAuth) *git.CloneOptions {
 	o := &git.CloneOptions{URL: s.URL, Auth: auth}
 	rev, pinned := s.pin()
@@ -125,9 +128,9 @@ func (s *Syncer) cloneOptions(auth *githttp.BasicAuth) *git.CloneOptions {
 	return o
 }
 
-// checkoutPin puts the mirror on the pinned revision, fetching ONLY when the mirror
-// has never seen it — a fresh commit-id pin, or an operator who reviewed upstream,
-// bumped the pin and restarted onto the checkout they already had.
+// resolvePin returns the pinned commit, fetching ONLY when the mirror has never seen it —
+// a fresh commit-id pin, or an operator who reviewed upstream, bumped the pin and
+// restarted onto the checkout they already had.
 //
 // A pin cannot move, so the steady state (the mirror is already there) costs one
 // local resolve and no network at all. That is what keeps a periodic poll on a
@@ -137,35 +140,84 @@ func (s *Syncer) cloneOptions(auth *githttp.BasicAuth) *git.CloneOptions {
 //
 // A pin the repository does not contain is an error, never a silent fallback: the
 // operator named a revision and must not end up quietly indexing a different one.
-func (s *Syncer) checkoutPin(ctx context.Context, repo *git.Repository, auth *githttp.BasicAuth, rev plumbing.Revision) error {
+func (s *Syncer) resolvePin(ctx context.Context, repo *git.Repository, auth *githttp.BasicAuth, rev plumbing.Revision) (plumbing.Hash, error) {
+	// ResolveRevision (rather than a raw ref lookup) peels an annotated tag, so the
+	// result is a COMMIT and comparable to HEAD, which always is one.
 	hash, err := repo.ResolveRevision(rev)
-	if err != nil {
-		ferr := repo.FetchContext(ctx, &git.FetchOptions{
-			Auth:     auth,
-			RefSpecs: pinRefSpecs,
-			Tags:     git.AllTags,
-			Force:    true,
-		})
-		if ferr != nil && !errors.Is(ferr, git.NoErrAlreadyUpToDate) {
-			return fmt.Errorf("fetch for pinned revision %s: %w", rev, ferr)
-		}
-		if hash, err = repo.ResolveRevision(rev); err != nil {
-			return fmt.Errorf("pinned revision %s not found in %s: %w", rev, s.URL, err)
-		}
+	if err == nil {
+		return *hash, nil
 	}
-	// ResolveRevision (rather than a raw ref lookup) peels an annotated tag, so hash
-	// is a COMMIT and comparable to HEAD, which always is one. Checkout would peel a
-	// tag object on its own; what the peel buys is that the comparison below can
-	// actually short-circuit, instead of re-checking out the same tree every poll.
-	if head, herr := repo.Head(); herr == nil && head.Hash() == *hash {
+	ferr := repo.FetchContext(ctx, &git.FetchOptions{
+		Auth:     auth,
+		RefSpecs: pinRefSpecs,
+		Tags:     git.AllTags,
+		Force:    true,
+	})
+	if ferr != nil && !errors.Is(ferr, git.NoErrAlreadyUpToDate) {
+		return plumbing.ZeroHash, fmt.Errorf("fetch for pinned revision %s: %w", rev, ferr)
+	}
+	if hash, err = repo.ResolveRevision(rev); err != nil {
+		return plumbing.ZeroHash, fmt.Errorf("pinned revision %s not found in %s: %w", rev, s.URL, err)
+	}
+	return *hash, nil
+}
+
+// fetchBranch fetches the tracked branch and returns the commit the mirror should be on.
+// It is the first half of a pull: what it returns is checked before any file changes.
+func (s *Syncer) fetchBranch(ctx context.Context, repo *git.Repository, auth *githttp.BasicAuth) (plumbing.Hash, error) {
+	remote := plumbing.NewRemoteReferenceName(git.DefaultRemoteName, s.branch())
+	err := repo.FetchContext(ctx, &git.FetchOptions{
+		Auth:     auth,
+		RefSpecs: []gitcfg.RefSpec{gitcfg.RefSpec("+" + plumbing.NewBranchReferenceName(s.branch()) + ":" + remote)},
+		Force:    true,
+	})
+	fetched := !errors.Is(err, git.NoErrAlreadyUpToDate)
+	if err != nil && fetched {
+		return plumbing.ZeroHash, err
+	}
+	ref, err := repo.Reference(remote, true)
+	if err != nil {
+		return plumbing.ZeroHash, err
+	}
+	head, err := repo.Head()
+	if err != nil {
+		return plumbing.ZeroHash, err
+	}
+	from, err := repo.CommitObject(head.Hash())
+	if err != nil {
+		return plumbing.ZeroHash, err
+	}
+	to, err := repo.CommitObject(ref.Hash())
+	if err != nil {
+		return plumbing.ZeroHash, err
+	}
+	if ok, err := from.IsAncestor(to); ok || err != nil {
+		return to.Hash, err
+	}
+	if ok, err := to.IsAncestor(from); !fetched && (ok || err != nil) {
+		return from.Hash, err // the mirror is ahead
+	}
+	return plumbing.ZeroHash, git.ErrNonFastForwardUpdate
+}
+
+// checkout puts the mirror's files on commit, unless it tracks RunLore's state. A file the
+// repository does not track stays, and one edited in the mirror is an error, not a loss.
+func (s *Syncer) checkout(repo *git.Repository, commit plumbing.Hash, fresh bool) error {
+	if err := s.refuseState(repo, commit); err != nil {
+		return err
+	}
+	if head, err := repo.Head(); err == nil && head.Hash() == commit && !fresh {
 		return nil
+	}
+	if err := s.untrackState(repo); err != nil {
+		return err
 	}
 	wt, err := repo.Worktree()
 	if err != nil {
 		return err
 	}
-	if err := wt.Checkout(&git.CheckoutOptions{Hash: *hash, Force: true}); err != nil {
-		return fmt.Errorf("checkout pinned revision %s: %w", rev, err)
+	if err := wt.Reset(&git.ResetOptions{Mode: git.MergeReset, Commit: commit}); err != nil {
+		return fmt.Errorf("check out %s: %w", commit, err)
 	}
 	return nil
 }
@@ -208,8 +260,8 @@ func (s *Syncer) diffPaths(repo *git.Repository, from, to plumbing.Hash) *SyncDe
 
 // dropMirror removes the git mirror from dir so the next sync clones again: .git, and
 // every Markdown file, because one that upstream has since deleted would stay indexed.
-// Everything else stays. RunLore keeps its own state here (the outcome ledger and the
-// files beside it), and the next clone overwrites any other file it tracks.
+// Everything else stays. RunLore may keep its own state here (see Syncer.State), and the
+// next clone overwrites any other file it tracks.
 //
 // It works through os.Root, so a symlink in a cloned tree cannot lead it outside dir.
 func dropMirror(dir string) error {
@@ -235,51 +287,58 @@ func dropMirror(dir string) error {
 	})
 }
 
+// dropGit removes the clone from dir and leaves every other file.
+func dropGit(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return root.RemoveAll(".git")
+}
+
 // Sync clones the repo if the mirror is absent, otherwise brings it to the wanted
 // revision, and reports whether HEAD moved since the previous sync (true on the
 // first sync). The returned *SyncDelta names the changed/removed paths between the
 // previous and new revision; it is nil ("unknown") on the first sync or any diff
 // error, which the caller must treat as a full reload.
 //
-// A pinned Syncer (see Branch) differs in exactly one place — how an existing
-// mirror is advanced. Clone, corrupt-mirror recovery and the HEAD-gated change
-// detection below are shared, deliberately: pinning changes which revision the
-// mirror lands on, not how the syncer decides something moved. A pin therefore
-// reports changed=true once, then changed=false forever, and Run's re-index gate
-// does the rest with no special case of its own.
+// A pinned Syncer (see Branch) differs in exactly one place — how the wanted commit is
+// found. Clone, corrupt-mirror recovery, checkout and the HEAD-gated change detection
+// below are shared, deliberately: pinning changes which revision the mirror lands on, not
+// how the syncer decides something moved. A pin therefore reports changed=true once, then
+// changed=false forever, and Run's re-index gate does the rest with no special case of
+// its own.
+//
+// When the wanted revision cannot be checked out, a mirror that already holds one stays on
+// it. Sync then returns the error AND reports the revision in place, so that a process
+// that has just started still loads it.
 func (s *Syncer) Sync(ctx context.Context) (bool, *SyncDelta, error) {
 	auth, err := s.auth(ctx)
 	if err != nil {
 		return false, nil, fmt.Errorf("auth: %w", err)
 	}
-	pinRev, pinned := s.pin()
-	// advance brings an EXISTING mirror to the wanted revision: a pull for a tracked
-	// branch, a (normally network-free) checkout for a pin.
-	advance := func(repo *git.Repository) error {
-		if pinned {
-			return s.checkoutPin(ctx, repo, auth, pinRev)
+	// wanted finds the commit the mirror should be on, and changes no file.
+	wanted := func(repo *git.Repository) (plumbing.Hash, error) {
+		if rev, pinned := s.pin(); pinned {
+			return s.resolvePin(ctx, repo, auth, rev)
 		}
-		wt, werr := repo.Worktree()
-		if werr != nil {
-			return werr
-		}
-		perr := wt.PullContext(ctx, &git.PullOptions{
-			ReferenceName: plumbing.NewBranchReferenceName(s.branch()),
-			SingleBranch:  true,
-			Auth:          auth,
-			Force:         true,
-		})
-		if perr != nil && !errors.Is(perr, git.NoErrAlreadyUpToDate) {
-			return perr
-		}
-		return nil
+		return s.fetchBranch(ctx, repo, auth)
 	}
 	clone := func() (*git.Repository, error) {
-		repo, cerr := git.PlainCloneContext(ctx, s.Dir, false, s.cloneOptions(auth))
-		if cerr == nil && pinned {
-			// A tag clone already landed on the pin and this is a no-op; a commit-id
-			// clone landed on the default branch and still has to move.
-			cerr = s.checkoutPin(ctx, repo, auth, pinRev)
+		o := s.cloneOptions(auth)
+		o.NoCheckout = true // checkout below looks at the revision first
+		repo, cerr := git.PlainCloneContext(ctx, s.Dir, false, o)
+		var commit plumbing.Hash
+		if cerr == nil {
+			commit, cerr = wanted(repo)
+		}
+		if cerr == nil {
+			cerr = s.checkout(repo, commit, true)
+		}
+		if errors.Is(cerr, ErrTracksState) {
+			// No file was written, so none goes but the clone itself.
+			return nil, errors.Join(cerr, dropGit(s.Dir))
 		}
 		if cerr != nil {
 			// Drop the partial checkout so an interrupted/failed clone can't leave a
@@ -290,13 +349,14 @@ func (s *Syncer) Sync(ctx context.Context) (bool, *SyncDelta, error) {
 		return repo, nil
 	}
 	var repo *git.Repository
+	var kept error // why the mirror stays on the revision it holds
 	if _, statErr := os.Stat(filepath.Join(s.Dir, ".git")); statErr != nil {
 		if repo, err = clone(); err != nil {
 			return false, nil, err
 		}
-	} else if repo, err = git.PlainOpen(s.Dir); err != nil {
+	} else if repo, err = openMirror(s.Dir); err != nil {
 		// A present-but-unreadable mirror (e.g. an earlier clone killed mid-write)
-		// would otherwise error on every Pull forever — discard it and re-clone.
+		// would otherwise error on every sync forever — discard it and re-clone.
 		s.Log.Warn("catalog mirror unreadable; re-cloning", "dir", s.Dir, "err", err)
 		if rmErr := dropMirror(s.Dir); rmErr != nil {
 			return false, nil, fmt.Errorf("remove corrupt mirror: %w", rmErr)
@@ -304,12 +364,16 @@ func (s *Syncer) Sync(ctx context.Context) (bool, *SyncDelta, error) {
 		if repo, err = clone(); err != nil {
 			return false, nil, err
 		}
-	} else if err = advance(repo); err != nil {
-		return false, nil, err
+	} else {
+		commit, err := wanted(repo)
+		if err != nil {
+			return false, nil, err
+		}
+		kept = s.checkout(repo, commit, false)
 	}
 	head, err := repo.Head()
 	if err != nil {
-		return false, nil, err
+		return false, nil, errors.Join(kept, err)
 	}
 	rev := head.Hash()
 	changed := rev != s.lastRev
@@ -318,11 +382,25 @@ func (s *Syncer) Sync(ctx context.Context) (bool, *SyncDelta, error) {
 		delta = s.diffPaths(repo, s.lastRev, rev)
 	}
 	s.lastRev = rev
-	return changed, delta, nil
+	return changed, delta, kept
 }
 
-// Run does an initial sync then re-syncs every interval, calling onSync after each
-// success. It returns when ctx is done. interval <= 0 defaults to 5m.
+// openMirror opens the mirror in dir. One without an index never got its files: its clone
+// was cut short.
+func openMirror(dir string) (*git.Repository, error) {
+	repo, err := git.PlainOpen(dir)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", "index")); err != nil {
+		return nil, fmt.Errorf("unfinished clone: %w", err)
+	}
+	return repo, nil
+}
+
+// Run does an initial sync then re-syncs every interval, calling onSync each time the
+// revision in the mirror is new to it. It returns when ctx is done. interval <= 0 defaults
+// to 5m.
 func (s *Syncer) Run(ctx context.Context, interval time.Duration, onSync func(*SyncDelta) error) {
 	if interval <= 0 {
 		interval = 5 * time.Minute
@@ -330,9 +408,10 @@ func (s *Syncer) Run(ctx context.Context, interval time.Duration, onSync func(*S
 	do := func() {
 		prev := s.lastRev
 		changed, delta, err := s.Sync(ctx)
-		if err != nil {
+		if errors.Is(err, ErrTracksState) { // it lasts until somebody acts
+			s.Log.Error("catalog git sync failed", "url", s.URL, "err", err)
+		} else if err != nil {
 			s.Log.Warn("catalog git sync failed", "url", s.URL, "err", err)
-			return
 		}
 		if !changed {
 			return

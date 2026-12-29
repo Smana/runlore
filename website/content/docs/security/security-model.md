@@ -302,6 +302,10 @@ must support file locks.
 The remedy is a copy of the log, or of its last hash and record count, kept outside the volume where
 RunLore's identity cannot rewrite it. RunLore does not make that copy.
 
+**A log inside the catalog's clone.** `actions.audit_log_path` may sit under `catalog.dir`, as in the
+chart's examples. A catalog sync never writes to it: a revision that tracks the log, or any other
+file RunLore keeps there, is refused before a file changes. This holds for the commons too.
+
 ## The feedback channels (👍/👎) — exposure & trust model
 
 Human feedback ratings weigh recalled-knowledge trust and re-arm the recurrence cooldown, so the

@@ -59,7 +59,7 @@ func RunCatalogSync(args []string) error {
 	} else if ft := BuildCloneTokenSource(cfg, log); ft != nil {
 		token = catalog.TokenFunc(ft)
 	}
-	syncer := &catalog.Syncer{URL: g.URL, Branch: g.Branch, Dir: dir, Token: token, Log: log}
+	syncer := newSyncer(cfg, g.URL, g.Branch, dir, token, log)
 	if _, _, err := syncer.Sync(context.Background()); err != nil {
 		return fmt.Errorf("sync: %w", err)
 	}

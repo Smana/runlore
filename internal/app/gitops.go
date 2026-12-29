@@ -76,7 +76,7 @@ func buildGitOpsDiffer(cfg *config.Config, log *slog.Logger) *whatchanged.Differ
 			"forge_provider", cfg.Forge.Provider)
 	}
 	if cfg.GitOps.Mirror.IsEnabled() {
-		if mc, err := whatchanged.NewMirrorCache(cfg.GitOps.Mirror.Dir, cfg.GitOps.Mirror.Max); err != nil {
+		if mc, err := whatchanged.NewMirrorCache(mirrorDir(cfg), cfg.GitOps.Mirror.Max); err != nil {
 			log.Warn("gitops: mirror cache unavailable; falling back to clone-per-call", "err", err)
 		} else {
 			differ.Mirrors = mc

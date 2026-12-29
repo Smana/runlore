@@ -282,7 +282,8 @@ config:
 
   # The learning loop's memory: which diagnoses actually resolved the incident. It
   # weighs recall trust, and it is what recurrence_cooldown and the grooming sweeps
-  # read. Keep it UNDER catalog.mountPath so it lands on the volume above.
+  # read. Keep it UNDER catalog.mountPath so it lands on the volume above. The KB
+  # repository must not track a file of that name: the sync refuses one that does.
   outcome:
     ledger_path: /var/lib/runlore/catalog/outcomes.jsonl
 

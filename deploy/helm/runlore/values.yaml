@@ -343,7 +343,7 @@ config:
   # outcome:
   #   ledger_path: /var/lib/runlore/catalog/outcomes.jsonl  # learning-loop outcome ledger.
   #     Keep it UNDER catalog.mountPath and set persistence.enabled=true, or it is
-  #     lost at every restart.
+  #     lost at every restart. The KB repository must not track a file of that name.
   #   forget_after: 4320h   # a trigger not seen for six months is forgotten. 0 keeps everything.
   # notify:
   #   retry_for: 1h                   # keep retrying a failed delivery this long (default 1h; 0 = one attempt)

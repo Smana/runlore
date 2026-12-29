@@ -850,6 +850,9 @@ local Git mirror of the catalog and re-indexes on change:
   every poll. A curator-merged PR moves HEAD → the next poll rebuilds exactly once.
   This runs on **every replica** (so a failover standby is already warm) and the
   per-poll rebuild cost is gone.
+- **RunLore's own files are left alone.** The outcome ledger and the audit log may sit
+  inside the mirror. A revision that tracks one of them is refused before any file
+  changes, and the last accepted revision stays in use.
 - **Readiness reflects warmth.** A replica doesn't advertise `/readyz` healthy until
   its catalog has loaded at least once, so it isn't routed incident traffic before its
   knowledge base is warm (a ConfigMap-mounted static catalog is ready immediately; a
