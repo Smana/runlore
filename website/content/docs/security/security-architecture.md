@@ -68,7 +68,8 @@ There is no `delete`, no `apply`, no `exec`, and no cluster-mutating MCP tool. A
   request that is already open from that branch, which must also target the default branch. Otherwise
   RunLore refuses and names the pull request.
 - **Credential separation:** requires dedicated `actions.revert_pr.forge` credentials unless the
-  operator explicitly opts in with `reuse_forge_credentials: true`.
+  operator explicitly opts in with `reuse_forge_credentials: true`. On GitHub, the token reaches the
+  repository of the revert only, and writes contents and pull requests.
 
 ### Server-derived safety metadata
 

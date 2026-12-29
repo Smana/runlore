@@ -18,10 +18,20 @@ import (
 // ForgeToken mints GitHub App installation tokens.
 type ForgeToken func(context.Context) (string, error)
 
-// BuildForgeTokenSource builds the GitHub App installation-token source shared by
-// the curator (issues/PRs) and catalog git-sync (clone auth) — one identity for
-// both forge writes and reads. Returns nil when no App is configured.
+// BuildForgeTokenSource builds the token source of what writes to the knowledge base: the
+// curator, the grooming sweeps, `lore curate` and `lore kb resolve`. Its GitHub App tokens
+// reach forge.kb_repo only. Returns nil when no App is configured.
 func BuildForgeTokenSource(cfg *config.Config, log *slog.Logger) ForgeToken {
+	src := appTokenSource(cfg, github.KBWrite, log)
+	if src == nil {
+		return nil
+	}
+	return func(ctx context.Context) (string, error) { return src.RepoToken(ctx, cfg.Forge.KBRepo) }
+}
+
+// appTokenSource builds a source of tokens of the forge's GitHub App that carry perms and
+// nothing more, or nil when no App is configured.
+func appTokenSource(cfg *config.Config, perms github.Permissions, log *slog.Logger) *github.AppTokenSource {
 	ga := cfg.Forge.GitHubApp
 	if ga.AppID == 0 || ga.InstallationID == 0 || ga.PrivateKeyEnv == "" {
 		return nil
@@ -36,7 +46,7 @@ func BuildForgeTokenSource(cfg *config.Config, log *slog.Logger) ForgeToken {
 		log.Warn("forge auth disabled: bad private key", "err", err)
 		return nil
 	}
-	return github.NewAppTokenSource(cfg.Forge.GitHubAPIURL, ga.AppID, ga.InstallationID, key).Token
+	return github.NewAppTokenSource(cfg.Forge.GitHubAPIURL, ga.AppID, ga.InstallationID, key, perms, log)
 }
 
 // BuildGitLabTokenSource builds the curation/reinvestigation token source for
@@ -68,9 +78,10 @@ func BuildGitLabTokenSource(cfg *config.Config, log *slog.Logger) ForgeToken {
 // and source_diff.
 //
 // It is deliberately separate from BuildForgeTokenSource, which mints GitHub App
-// installation tokens and is correct only for the paths that talk to the GitHub
+// tokens that write to the KB repository, for the paths that talk to the GitHub
 // API itself (curate, sweeps). A clone is not one of those: it authenticates to
-// whichever forge the operator configured.
+// whichever forge the operator configured. On GitHub its token only reads, and is
+// not for one repository: a GitOps source may be any of the installation's.
 //
 // Getting that wrong fails SILENTLY, which is why this exists at all. Catalog
 // sync used to fall back to the GitHub App identity on every deployment; on
@@ -93,7 +104,11 @@ func BuildCloneTokenSource(cfg *config.Config, log *slog.Logger) ForgeToken {
 	if cfg.Forge.Provider == "gitlab" {
 		return BuildGitLabTokenSource(cfg, log)
 	}
-	return BuildForgeTokenSource(cfg, log)
+	src := appTokenSource(cfg, github.CloneRead, log)
+	if src == nil {
+		return nil
+	}
+	return src.Token
 }
 
 // forgeGitHost names the ONE host a clone credential from BuildCloneTokenSource

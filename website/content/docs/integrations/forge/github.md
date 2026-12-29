@@ -24,7 +24,7 @@ forge:
 
 1. **Settings → Developer settings → GitHub Apps → New GitHub App.** Homepage URL: anything (e.g.
    your repo). Disable Webhooks (RunLore doesn't receive GitHub webhooks).
-2. **Repository permissions** (least privilege — grant only these):
+2. **Repository permissions** — grant only these:
 
    | Permission | Access | Why |
    |---|---|---|
@@ -32,9 +32,9 @@ forge:
    | Pull requests | **Read & write** | open the curation PR |
    | Issues | **Read & write** | open knowledge-gap issues for recurring unresolved patterns |
 
-   If your Flux/Argo source repos are **private** and you want real Git diffs from them
-   (`source_repos.allow`), also grant **Contents: Read-only** and install the App on those repos too.
-   Public source repos need nothing.
+   If your Flux/Argo source repos are **private** and you want real Git diffs from them, also install
+   the App on those repos. Public source repos need nothing. See
+   [what each token may do](#what-each-token-may-do).
 3. **Create**, then **Generate a private key** — download the `.pem` (you only see it once).
 4. Note the **App ID** (on the App's page).
 5. **Install App** → install it on **only the specific repos** it needs (the KB repo, plus any private
@@ -45,6 +45,28 @@ forge:
 kubectl -n runlore create secret generic runlore-secrets \
   --from-file=GITHUB_APP_PRIVATE_KEY=/path/to/app-private-key.pem
 ```
+
+## What each token may do
+
+RunLore never asks for a token with everything the App was granted:
+
+| Used to | Repositories | Permissions |
+|---|---|---|
+| file and groom knowledge-base entries | `forge.kb_repo` only | contents, pull requests and issues: write |
+| clone (KB sync, `what_changed`, `source_diff`) | all those of the installation | contents: read |
+| read the pull request of a fix (`factory.curation.defer`) | all those of the installation | contents and pull requests: read |
+| open a revert (`actions.revert_pr`) | the one of the revert | contents and pull requests: write |
+
+**The limit.** GitHub gives an App the same permissions on every repository it is installed on, so
+whoever holds the App's private key can write to your source repositories too. RunLore has no setting
+for a second App that only reads them. On those repositories, require a review on the default branch.
+Or install the App on the KB repository only: `what_changed` and `source_diff` then show no diff for a
+private repository.
+
+**A missing permission** does not stop RunLore. It logs `msg="the GitHub App lacks permissions RunLore
+asks for; what needs them will fail"` with their names, and goes on with the others. GitHub asks the
+account's owner to approve a permission you add later. An App that is not installed on the KB
+repository gives `the GitHub App cannot find repository`.
 
 ## Verify it locally
 
@@ -71,11 +93,10 @@ gh api /installation/repositories
   in the cluster.
 - **Never commit the private key** or put it in `values.yaml`. Store it in a `Secret`, ideally synced
   from a vault via External Secrets.
-- **Scope the installation** to specific repos, and grant only the three write permissions above.
+- **Scope the installation** to specific repos, and grant only the three permissions above.
   Restrict who can administer the App in your org. Rotate the private key periodically anyway.
 - A **private** KB repo (via `catalog.git`) authenticates with the **same curation GitHub App** by
-  default — one credential for both reads and writes; set `git.token_env` only to use a different
-  token.
+  default, with a token that only reads; set `git.token_env` only to use a different token.
 - `source_diff` clones source repos over HTTPS with the **forge GitHub App installation token** — for
   each private GitHub source repo you list under `source_repos.allow`, the App must be installed on
   that repo with `contents: read`, or the clone 404s even though the URL looks right. Public GitHub

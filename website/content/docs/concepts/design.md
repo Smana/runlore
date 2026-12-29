@@ -561,9 +561,9 @@ delivery, safety/ops, guards, and non-Go assets — is maintained in
 ## 14. Open questions & risks
 
 1. **Git & forge auth — a GitHub App** (best practice; one fine-grained, short-lived identity for
-   both needs):
+   both needs), with one token per need:
    - `contents: read` → clone/diff the GitOps source repo(s) for the what-changed spine;
-   - `issues: write` + `pull_requests: write` + `contents: write` (KB repo) → the Curator.
+   - `issues: write` + `pull_requests: write` + `contents: write` (KB repo only) → the Curator.
 
    The App mints **1-hour installation tokens** (no long-lived PAT; bot identity; central revoke).
    The installation token also works as the git HTTP password (`x-access-token:<tok>@github.com/…`),

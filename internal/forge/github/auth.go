@@ -3,6 +3,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -13,6 +14,8 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -21,82 +24,209 @@ import (
 	"github.com/Smana/runlore/internal/httpx"
 )
 
-// AppTokenSource mints and caches GitHub App installation tokens.
+// AppTokenSource mints and caches GitHub App installation tokens, all with the same
+// permissions: those it was built for, and never everything the App was granted.
 type AppTokenSource struct {
 	appID     int64
 	installID int64
 	key       *rsa.PrivateKey
 	baseURL   string
+	perms     Permissions
+	log       *slog.Logger
 	http      *http.Client
 
-	mu    sync.Mutex
-	token string
-	exp   time.Time
+	mu     sync.Mutex
+	tokens map[string]appToken // by repository, or one of the two keys below
+	warned bool                // the missing permissions were logged
 }
 
-// NewAppTokenSource builds a token source from an App ID, installation ID, and
-// RSA private key. baseURL may be empty (defaults to DefaultBaseURL).
-func NewAppTokenSource(baseURL string, appID, installID int64, key *rsa.PrivateKey) *AppTokenSource {
+// The cache keys of the tokens that are not for one repository.
+const (
+	allRepos = "all"
+	lookup   = "lookup"
+)
+
+type appToken struct {
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// NewAppTokenSource builds a token source from an App ID, installation ID, RSA private key
+// and the permissions its tokens get. baseURL may be empty (defaults to DefaultBaseURL).
+func NewAppTokenSource(baseURL string, appID, installID int64, key *rsa.PrivateKey, perms Permissions, log *slog.Logger) *AppTokenSource {
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
 	}
-	return &AppTokenSource{appID: appID, installID: installID, key: key,
-		baseURL: strings.TrimRight(baseURL, "/"), http: httpx.SecureClient(30 * time.Second)}
+	return &AppTokenSource{appID: appID, installID: installID, key: key, perms: perms, log: log,
+		baseURL: strings.TrimRight(baseURL, "/"), http: httpx.SecureClient(30 * time.Second),
+		tokens: map[string]appToken{}}
 }
 
-// Token returns a valid installation token, refreshing when near expiry. The
-// network refresh runs WITHOUT holding the lock (double-checked locking), so a
-// slow/hung GitHub round-trip can't block every other token consumer.
+// Token returns a valid token for every repository of the installation, refreshing when
+// near expiry.
 func (s *AppTokenSource) Token(ctx context.Context) (string, error) {
-	s.mu.Lock()
-	if tok := s.cached(); tok != "" {
-		s.mu.Unlock()
+	return s.cachedToken(allRepos, func() (appToken, error) { return s.mint(ctx, s.perms, nil) })
+}
+
+// RepoToken returns a valid token for one repository ("owner/name") of the installation.
+//
+// The token names the repository by its id, which GitHub still finds under an old name.
+func (s *AppTokenSource) RepoToken(ctx context.Context, repo string) (string, error) {
+	return s.cachedToken("repo "+repo, func() (appToken, error) {
+		id, err := s.repoID(ctx, repo)
+		if err != nil {
+			return appToken{}, err
+		}
+		tok, err := s.mint(ctx, s.perms, []int64{id})
+		if err != nil {
+			return appToken{}, fmt.Errorf("%s: %w", repo, err)
+		}
+		return tok, nil
+	})
+}
+
+// cachedToken returns the token kept under key, or a new one from mint. mint runs WITHOUT
+// the lock (double-checked locking), so a slow/hung GitHub round-trip can't block every
+// other token consumer.
+func (s *AppTokenSource) cachedToken(key string, mint func() (appToken, error)) (string, error) {
+	if tok := s.cached(key); tok != "" {
 		return tok, nil
 	}
-	s.mu.Unlock()
+	tok, err := mint()
+	if err != nil {
+		return "", err
+	}
+	if won := s.cached(key); won != "" {
+		return won, nil // a concurrent caller refreshed while we fetched
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tokens[key] = tok
+	return tok.Token, nil
+}
 
+// cached returns the token kept under key if still valid, else "".
+func (s *AppTokenSource) cached(key string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t := s.tokens[key]; t.Token != "" && time.Now().Before(t.ExpiresAt.Add(-1*time.Minute)) {
+		return t.Token
+	}
+	return ""
+}
+
+// repoID looks a repository up with a token that can do nothing else.
+func (s *AppTokenSource) repoID(ctx context.Context, repo string) (int64, error) {
+	tok, err := s.cachedToken(lookup, func() (appToken, error) { return s.mint(ctx, findRepo, nil) })
+	if err != nil {
+		return 0, err
+	}
+	var out struct {
+		ID int64 `json:"id"`
+	}
+	code, msg, err := s.call(ctx, http.MethodGet, "/repos/"+repo, tok, nil, &out)
+	if err != nil {
+		return 0, err
+	}
+	if code/100 != 2 || out.ID == 0 {
+		return 0, fmt.Errorf("the GitHub App cannot find repository %s (status %d: %s): check its name, and that the App is installed on it", repo, code, msg)
+	}
+	return out.ID, nil
+}
+
+// mint asks for a token with perms on the repositories with these ids, or on all of them.
+//
+// GitHub refuses the whole token when the installation lacks one of the permissions, which
+// happens on an App set up for part of what RunLore does. mint then asks for those it has,
+// and says which are missing.
+func (s *AppTokenSource) mint(ctx context.Context, perms Permissions, ids []int64) (appToken, error) {
 	jwt, err := mintJWT(s.appID, s.key, time.Now())
 	if err != nil {
-		return "", err
+		return appToken{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		fmt.Sprintf("%s/app/installations/%d/access_tokens", s.baseURL, s.installID), nil)
+	ask := func(perms Permissions) (tok appToken, code int, msg string, err error) {
+		body := struct {
+			Permissions Permissions `json:"permissions"`
+			IDs         []int64     `json:"repository_ids,omitempty"`
+		}{perms, ids}
+		code, msg, err = s.call(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", s.installID), jwt, body, &tok)
+		return tok, code, msg, err
+	}
+	tok, code, msg, err := ask(perms)
+	if code == http.StatusUnprocessableEntity {
+		var missing []string
+		if perms, missing, err = s.granted(ctx, jwt, perms); err != nil {
+			return appToken{}, fmt.Errorf("installation token refused (%s): %w", msg, err)
+		}
+		if len(perms) == 0 {
+			return appToken{}, fmt.Errorf("installation token refused (%s): the GitHub App lacks %s", msg, strings.Join(missing, ", "))
+		}
+		if len(missing) > 0 {
+			s.warnMissing(missing)
+			tok, code, msg, err = ask(perms)
+		}
+	}
 	if err != nil {
-		return "", err
+		return appToken{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+jwt)
+	if code/100 != 2 {
+		return appToken{}, fmt.Errorf("installation token: status %d: %s", code, msg)
+	}
+	return tok, nil
+}
+
+// granted returns the part of perms the installation was granted, and what is missing.
+func (s *AppTokenSource) granted(ctx context.Context, jwt string, perms Permissions) (Permissions, []string, error) {
+	var inst struct {
+		Permissions map[string]string `json:"permissions"`
+	}
+	code, msg, err := s.call(ctx, http.MethodGet, fmt.Sprintf("/app/installations/%d", s.installID), jwt, nil, &inst)
+	if err == nil && code/100 != 2 {
+		err = fmt.Errorf("status %d: %s", code, msg)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the installation's permissions: %w", err)
+	}
+	allowed, missing := perms.within(inst.Permissions)
+	return allowed, missing, nil
+}
+
+func (s *AppTokenSource) warnMissing(missing []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.warned {
+		s.log.Warn("the GitHub App lacks permissions RunLore asks for; what needs them will fail",
+			"installation_id", s.installID, "missing", strings.Join(missing, ", "))
+	}
+	s.warned = true
+}
+
+// call sends one JSON request with a bearer credential. It decodes a 2xx answer into out,
+// and returns the text of any other.
+func (s *AppTokenSource) call(ctx context.Context, method, path, bearer string, body, out any) (code int, msg string, err error) {
+	var rdr io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return 0, "", err
+		}
+		rdr = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, s.baseURL+path, rdr)
+	if err != nil {
+		return 0, "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := s.http.Do(req)
 	if err != nil {
-		return "", err
+		return 0, "", err
 	}
 	defer func() { httpx.Drain(resp.Body); _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
-		return "", fmt.Errorf("installation token: status %d", resp.StatusCode)
+		return resp.StatusCode, httpx.ReadErrorBody(resp.Body, bearer), nil
 	}
-	var out struct {
-		Token     string    `json:"token"`
-		ExpiresAt time.Time `json:"expires_at"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return "", err
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if tok := s.cached(); tok != "" {
-		return tok, nil // a concurrent caller refreshed while we fetched
-	}
-	s.token, s.exp = out.Token, out.ExpiresAt
-	return s.token, nil
-}
-
-// cached returns the current token if still valid, else "". Caller holds s.mu.
-func (s *AppTokenSource) cached() string {
-	if s.token != "" && time.Now().Before(s.exp.Add(-1*time.Minute)) {
-		return s.token
-	}
-	return ""
+	return resp.StatusCode, "", json.NewDecoder(resp.Body).Decode(out)
 }
 
 // mintJWT builds a short-lived RS256 JWT signed with the App private key.

@@ -474,6 +474,8 @@ func TestAcceptedOnWriteFollowsDefer(t *testing.T) {
 					case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/access_tokens"):
 						w.WriteHeader(http.StatusCreated)
 						_, _ = w.Write([]byte(`{"token":"t","expires_at":"2099-01-01T00:00:00Z"}`))
+					case r.URL.Path == "/repos/acme/kb":
+						_, _ = w.Write([]byte(`{"id":1}`))
 					case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/kb/pulls/7":
 						_, _ = w.Write([]byte(`{"state":"open","labels":[{"name":"runlore"},{"name":"accepted"}],"head":{"ref":"runlore/kb-x","sha":"h","repo":{"full_name":"acme/kb"}}}`))
 					case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/kb/pulls/7/files":

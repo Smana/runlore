@@ -99,7 +99,11 @@ func buildGitHubClient(cfg *config.Config, log *slog.Logger) *github.Client {
 	if base == "" {
 		base = "main"
 	}
-	return newKBClient(cfg, owner, repo, base, github.TokenFunc(token))
+	client := newKBClient(cfg, owner, repo, base, github.TokenFunc(token))
+	// PullSummary reads the pull request of a fix, in a repository the KB token cannot reach.
+	pulls := appTokenSource(cfg, github.PullRead, log)
+	client.Elsewhere = func(ctx context.Context, _ string) (string, error) { return pulls.Token(ctx) }
+	return client
 }
 
 // newKBClient is the one way to build the KB repository's client. Under factory.curation.defer the
