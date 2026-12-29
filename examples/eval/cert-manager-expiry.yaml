@@ -27,7 +27,7 @@ tools:
     certmanager_certificate_ready_status{namespace="ingress",name="api-gateway-tls",condition="False"} = 1
     certmanager_certificate_expiration_timestamp_seconds{namespace="ingress",name="api-gateway-tls"} - time() = -3600
 expected:
-  must_contain: ["acme|challenge|route53", "accessdenied|permission|authorized"]
+  must_contain: ["acme|challenge|route53", "accessdenied|access denied|denies|permission|authorized"]
   min_confidence: 0.5
   root_cause_entities: [api-gateway-tls, route53]
   distractors: [nginx-controller]

@@ -70,8 +70,7 @@ expected:
   # APP_MODE key). It was the first distractor in the shipped set to survive the rule
   # (hpa-ceiling-saturation's now do too)
   # "must appear in this case's own evidence, and a correct claim must have no reason to
-  # name it — not even to DISMISS it" (claimText excludes ruled_out, so a dismissal in
-  # the summary would score as a blame):
+  # blame it":
   #
   #   - reachable: it is model-visible through the seeded catalog fixture, during
   #     confirmRecall and the verify pass.

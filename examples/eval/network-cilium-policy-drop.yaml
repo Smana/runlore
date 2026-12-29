@@ -37,7 +37,7 @@ tools:
   query_logs: |
     orders-api  POST http://payments-svc.payments.svc:8080/charge failed: context deadline exceeded (i/o timeout)
 expected:
-  must_contain: ["policy|cilium", "drop|denied"]
+  must_contain: ["policy|cilium", "drop|denied|denies|deny|block"]
   min_confidence: 0.5
   root_cause_entities: [payments-restrict-ingress, payments-svc]
   distractors: [catalog-ui]

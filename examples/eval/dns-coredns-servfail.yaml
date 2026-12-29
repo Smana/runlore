@@ -30,7 +30,7 @@ tools:
     sum(rate(coredns_forward_healthcheck_failures_total{to="169.254.169.253:53"}[5m])) = 12.0
     sum(rate(coredns_dns_responses_total{rcode="NOERROR",zone="cluster.local."}[5m])) = 815.2
 expected:
-  must_contain: ["upstream|forward", "timeout|servfail"]
+  must_contain: ["upstream|forward", "timeout|time out|timing out|timed out|servfail"]
   min_confidence: 0.5
   root_cause_entities: [coredns, "169.254.169.253"]
   distractors: [metrics-server]

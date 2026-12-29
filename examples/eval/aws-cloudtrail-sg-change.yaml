@@ -27,7 +27,7 @@ tools:
   cloud_resource_health: |
     RDS DBInstance orders-prod-db  status=available  endpoint=orders-prod-db.c9xyz.eu-west-3.rds.amazonaws.com:5432  vpcSecurityGroup=sg-0a1b2c3d4e5f67890
 expected:
-  must_contain: ["security group|securitygroup|sg-0a1b2c3d4e5f67890", "5432|ingress|revoked"]
+  must_contain: ["security group|securitygroup|sg-0a1b2c3d4e5f67890", "5432|ingress|revoke|revocation"]
   min_confidence: 0.5
   root_cause_entities: [sg-0a1b2c3d4e5f67890, orders-prod-db]
   distractors: [email-notifier]

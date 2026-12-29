@@ -873,7 +873,10 @@ eval harness and treats its outputs as the source of truth:
 - **Deterministic entity-precision scoring (Track A).** Beyond a fuzzy LLM-judge
   score, the harness checks whether the named root-cause *entities* are present and
   penalizes **over-claiming** (blaming plausible-but-wrong distractors) — the dominant
-  failure mode strong models exhibit.
+  failure mode strong models exhibit. An answer that names a distractor only to rule it
+  out blames nothing, and isn't penalized. The confidence report
+  (`lore eval --confidence-report`) keeps every answer in full, with why it was marked
+  wrong, so you can check the grading yourself.
 - **Statistical gating.** Reported runs use N≥10 with a **k-of-n** pass rule and a
   variance/flaky guard, so a verdict is a measurement, not a coin flip.
 - **The closed loop is exercised in eval.** A poisoned-entry scenario proves a crafted

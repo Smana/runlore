@@ -43,8 +43,8 @@ expected:
   # no valid distractor: this case cannot detect over-claiming.
   #
   # A distractor must be an entity that appears in this case's own evidence AND that a
-  # correct claim has no reason to name — not even to DISMISS, because claimText
-  # excludes ruled_out, so a dismissal written into the summary scores as a blame.
+  # correct claim has no reason to blame. Naming one only to dismiss it is accepted,
+  # but in plain wording alone (internal/eval/dismissal.go).
   # Every entity here fails that test: harbor-core is the cascade victim a correct claim
   # names as the symptom; 1.14.2/1.15.0 and values.yaml are the change a correct claim
   # cites; and "network" is actively invited by the network_drops tool plus "connect:
