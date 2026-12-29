@@ -4,6 +4,7 @@ package eval
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Smana/runlore/internal/providers"
@@ -64,6 +65,7 @@ func (r Result) GroundingRatio() (float64, bool) {
 // text would make the gate self-fulfilling in a REPLAY eval — the tool output is
 // evidence the harness itself handed the model, so an agent that merely quotes it
 // back, or that names the keyword only while ruling it out, would score a pass.
+// A distractor the claim names only to dismiss is not an over-claim (see blames).
 // Entity scoring engages only when root_cause_entities is set. A case passes when
 // nothing is missing, no distractor was blamed, and confidence meets the floor.
 func Score(name string, inv providers.Investigation, exp Expected) Result {
@@ -78,7 +80,7 @@ func Score(name string, inv providers.Investigation, exp Expected) Result {
 			// coveredByEntity suppresses the penalty when the distractor is merely a
 			// substring of a legitimately-named entity: the hit is explained by a
 			// correct claim, not an over-claim.
-			if !strings.Contains(claim, strings.ToLower(d)) || coveredByEntity(exp.RootCauseEntities, d) {
+			if coveredByEntity(exp.RootCauseEntities, d) || !claimBlames(inv, strings.ToLower(d)) {
 				continue
 			}
 			overClaimed = append(overClaimed, d)
@@ -160,13 +162,19 @@ func coveredByEntity(entities []string, distractor string) bool {
 // claimText is what the investigation BLAMED: the title plus each hypothesis's
 // summary and suggested action. It deliberately excludes Evidence and Unresolved
 // so matching means "named as a cause", not "mentioned while ruling out".
-func claimText(inv providers.Investigation) string {
-	var b strings.Builder
-	b.WriteString(inv.Title)
+func claimText(inv providers.Investigation) string { return strings.Join(claimParts(inv), " ") }
+
+func claimParts(inv providers.Investigation) []string {
+	parts := []string{inv.Title}
 	for _, rc := range inv.RootCauses {
-		b.WriteString(" " + rc.Summary + " " + rc.SuggestedAction)
+		parts = append(parts, rc.Summary, rc.SuggestedAction)
 	}
-	return b.String()
+	return parts
+}
+
+// claimBlames reads the claim part by part: a summary cannot excuse what the title blames.
+func claimBlames(inv providers.Investigation, suspect string) bool {
+	return slices.ContainsFunc(claimParts(inv), func(p string) bool { return blames(strings.ToLower(p), suspect) })
 }
 
 // investigationText flattens the findings into one searchable string. Used to show

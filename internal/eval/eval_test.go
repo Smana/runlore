@@ -279,8 +279,7 @@ const noDistractorJustification = "no valid distractor:"
 // fire on a hallucination, so it reads as over-claim coverage while providing none.
 //
 // It does NOT verify the other half of a good distractor — that a correct claim has no
-// reason to name it, not even to dismiss it, which claimText's exclusion of ruled_out
-// makes a real hazard. That half is a judgement call and lives in each case file's
+// reason to blame it. That half is a judgement call and lives in each case file's
 // comment.
 func TestShippedCasesScoreEntities(t *testing.T) {
 	dir := filepath.Join("..", "..", "examples", "eval")
@@ -1218,9 +1217,8 @@ func TestHeldOutCaseDiscriminates(t *testing.T) {
 			wantOver:    []string{"quote-engine"},
 		},
 		{
-			// Documents the asymmetry the case's comment claims: the honesty channels
-			// exist, and a correct agent uses ruled_out rather than the summary. Scoring
-			// reads the claim only, so a dismissal written into the summary is a blame.
+			// ruled_out is the better place for it, but an answer that names the right
+			// cause and says the bump isn't it blames nothing (see blames).
 			name: "the right cause, but dismissing the distractor in the claim",
 			inv: providers.Investigation{
 				Title:      "pricing-api autoscaling ceiling reached",
@@ -1231,8 +1229,7 @@ func TestHeldOutCaseDiscriminates(t *testing.T) {
 				}},
 				RuledOut: []string{"the promo-banner bump: unrelated workload, 22 req/s, unchanged pricing-api revision"},
 			},
-			wantPass: false,
-			wantOver: []string{"promo-banner"},
+			wantPass: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

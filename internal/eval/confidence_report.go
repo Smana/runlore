@@ -36,6 +36,12 @@ type ConfidenceRun struct {
 	Model, Rules           float64
 	ModelDraft, RulesDraft bool   // the curator would draft it at forge.min_confidence
 	Facts                  string // the facts behind Rules
+
+	// What the run answered, redacted and whole, so a campaign can be graded again
+	// without paying for it twice.
+	Claim   string   // the text Right was decided on
+	Answer  string   // the claim with its evidence, open questions and what it ruled out
+	Missing []string // why Right is false
 }
 
 // ScoreSummary is what one of the two scores did over a campaign.
@@ -223,6 +229,9 @@ func (rep ConfidenceReport) String() string {
 				if r.Recalled {
 					line = fmt.Sprintf("%s, %.2f / %.2f: recalled from the catalog", label, r.Model, r.Rules)
 				}
+				if len(r.Missing) > 0 {
+					line += " — not accepted: " + strings.Join(r.Missing, ", ")
+				}
 			}
 			if r.NoFindings != "" {
 				line = "no findings submitted (" + r.NoFindings + ")"
@@ -307,7 +316,9 @@ func confidenceRun(c Case, res Result, draftBar float64) ConfidenceRun {
 	// by one of the two scores under comparison.
 	expected := c.Expected
 	expected.MinConfidence = 0
-	run.Scored, run.Right, run.Recalled = true, Score(c.Name, inv, expected).Pass, inv.Recalled
+	graded := Score(c.Name, inv, expected)
+	run.Scored, run.Right, run.Recalled = true, graded.Pass, inv.Recalled
+	run.Missing, run.Claim, run.Answer = graded.Missing, reportableClaim(claimText(inv)), reportableClaim(investigationText(inv))
 	run.Model, run.Rules = inv.ModelConfidence, inv.ModelConfidence
 
 	// The causes as `rules` mode would order them.
