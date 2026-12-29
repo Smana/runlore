@@ -215,7 +215,7 @@ func TestRepeatCommentStillReadsBack(t *testing.T) {
 // request. TestRevertBodyHidesEmail in internal/executor/revertpr covers them.
 var mailReads = []string{
 	"BranchHead", "CheckRevertFile", "CommitDetail", "CreateRevertBranch", "CreateRevertDraftPR",
-	"DefaultBranch", "FindOpenPRByHead", "IsAncestor", "IsPROpen", "ListClosedUnmergedPRsByLabel",
+	"DefaultBranch", "FindOpenPRsByHead", "IsAncestor", "IsPROpen", "ListClosedUnmergedPRsByLabel",
 	"ListDir", "ListIssuesByLabel", "ListPRsByLabel", "WebHost", "WithLogger",
 }
 

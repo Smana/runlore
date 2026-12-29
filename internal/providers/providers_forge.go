@@ -431,6 +431,12 @@ type RevertPRRequest struct {
 	Files         []RevertFileAction
 }
 
+// OpenPR is an open pull or merge request and the branch it would merge into.
+type OpenPR struct {
+	URL        string
+	BaseBranch string
+}
+
 // RevertForge is the minimal forge API surface required by the pure-Go
 // deterministic revert_pr executor. Implemented by both GitHub and GitLab.
 type RevertForge interface {
@@ -443,7 +449,8 @@ type RevertForge interface {
 	// ListDir returns every entry of dir, or an error: never a part of them.
 	ListDir(ctx context.Context, repo string, dir TreeDir) ([]TreeEntry, error)
 	BranchHead(ctx context.Context, repo, branch string) (sha string, found bool, err error)
-	FindOpenPRByHead(ctx context.Context, repo, headBranch string) (url string, number int, found bool, err error)
+	// FindOpenPRsByHead lists the open PRs/MRs from a branch of repo itself, not of a fork.
+	FindOpenPRsByHead(ctx context.Context, repo, headBranch string) ([]OpenPR, error)
 	// CheckRevertFile says why this forge's API cannot write f exactly, or nil.
 	CheckRevertFile(f RevertFileAction) error
 	// CreateRevertBranch creates req.HeadBranch, which must not exist, with one commit.

@@ -162,29 +162,30 @@ func (c *Client) ListDir(ctx context.Context, repo string, dir providers.TreeDir
 	return nil, fmt.Errorf("gitlab directory %q of %s is too large to list in full", dir.Path, repo)
 }
 
-// FindOpenPRByHead returns an existing open merge request from this project's headBranch.
-func (c *Client) FindOpenPRByHead(ctx context.Context, repo, headBranch string) (mrURL string, number int, found bool, err error) {
+// FindOpenPRsByHead lists the open merge requests from this project's headBranch.
+func (c *Client) FindOpenPRsByHead(ctx context.Context, repo, headBranch string) ([]providers.OpenPR, error) {
 	seg, err := repoSeg(repo)
 	if err != nil {
-		return "", 0, false, err
+		return nil, err
 	}
 	var mrs []struct {
 		WebURL          string `json:"web_url"`
-		IID             int    `json:"iid"`
+		TargetBranch    string `json:"target_branch"`
 		SourceProjectID int    `json:"source_project_id"`
 		TargetProjectID int    `json:"target_project_id"`
 	}
-	p := fmt.Sprintf("/projects/%s/merge_requests?state=opened&source_branch=%s&per_page=10", seg, url.QueryEscape(headBranch))
+	p := fmt.Sprintf("/projects/%s/merge_requests?state=opened&source_branch=%s&per_page=100", seg, url.QueryEscape(headBranch))
 	if err := c.do(ctx, http.MethodGet, p, nil, &mrs); err != nil {
-		return "", 0, false, err
+		return nil, err
 	}
+	var out []providers.OpenPR
 	for _, mr := range mrs {
 		// A fork may open a merge request from a branch of the same name.
 		if mr.SourceProjectID == mr.TargetProjectID {
-			return mr.WebURL, mr.IID, true, nil
+			out = append(out, providers.OpenPR{URL: mr.WebURL, BaseBranch: mr.TargetBranch})
 		}
 	}
-	return "", 0, false, nil
+	return out, nil
 }
 
 const (

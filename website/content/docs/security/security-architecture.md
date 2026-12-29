@@ -64,7 +64,9 @@ There is no `delete`, no `apply`, no `exec`, and no cluster-mutating MCP tool. A
   symbolic link, so that revert is refused there. The new branch is read back before the pull request
   is opened.
 - **Nothing is deleted or overwritten:** a branch left by a failed attempt is reused only when it is
-  one commit on the default branch's history holding exactly this revert.
+  one commit on the default branch's history holding exactly this revert. The same holds for a pull
+  request that is already open from that branch, which must also target the default branch. Otherwise
+  RunLore refuses and names the pull request.
 - **Credential separation:** requires dedicated `actions.revert_pr.forge` credentials unless the
   operator explicitly opts in with `reuse_forge_credentials: true`.
 

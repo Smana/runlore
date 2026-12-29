@@ -46,14 +46,14 @@ func TestListDirReadsEveryPage(t *testing.T) {
 }
 
 // A fork's merge request from a branch of the same name is not RunLore's.
-func TestFindOpenPRByHeadIgnoresForks(t *testing.T) {
+func TestFindOpenPRsByHeadIgnoresForks(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`[{"web_url":"https://x/1","iid":1,"source_project_id":9,"target_project_id":3}]`))
 	}))
 	defer srv.Close()
 	c := New(srv.URL, "", "", func(context.Context) (string, error) { return "tok", nil })
-	_, _, found, err := c.FindOpenPRByHead(context.Background(), "org/gitops", "runlore/revert-abc")
-	if err != nil || found {
+	found, err := c.FindOpenPRsByHead(context.Background(), "org/gitops", "runlore/revert-abc")
+	if err != nil || len(found) > 0 {
 		t.Fatalf("found=%v err=%v, want the fork ignored", found, err)
 	}
 }

@@ -201,24 +201,35 @@ func (c *Client) tree(ctx context.Context, owner, name, which string) (entries [
 	return entries, !raw.Truncated, nil
 }
 
-// FindOpenPRByHead returns an existing open PR for headBranch if one exists.
-func (c *Client) FindOpenPRByHead(ctx context.Context, repo, headBranch string) (prURL string, number int, found bool, err error) {
+// FindOpenPRsByHead lists the open pull requests from repo's own headBranch.
+func (c *Client) FindOpenPRsByHead(ctx context.Context, repo, headBranch string) ([]providers.OpenPR, error) {
 	owner, name, err := splitGitHubRepo(repo)
 	if err != nil {
-		return "", 0, false, err
+		return nil, err
+	}
+	type side struct {
+		Ref  string `json:"ref"`
+		Repo struct {
+			ID int64 `json:"id"`
+		} `json:"repo"`
 	}
 	var prs []struct {
 		HTMLURL string `json:"html_url"`
-		Number  int    `json:"number"`
+		Head    side   `json:"head"`
+		Base    side   `json:"base"`
 	}
-	p := fmt.Sprintf("/repos/%s/%s/pulls?state=open&head=%s&per_page=10", owner, name, url.QueryEscape(owner+":"+headBranch))
+	p := fmt.Sprintf("/repos/%s/%s/pulls?state=open&head=%s&per_page=100", owner, name, url.QueryEscape(owner+":"+headBranch))
 	if err := c.do(ctx, http.MethodGet, p, nil, &prs); err != nil {
-		return "", 0, false, err
+		return nil, err
 	}
-	if len(prs) == 0 {
-		return "", 0, false, nil
+	var out []providers.OpenPR
+	for _, pr := range prs {
+		// The filter names an owner, who may have a fork with a branch of the same name.
+		if pr.Head.Repo.ID == pr.Base.Repo.ID {
+			out = append(out, providers.OpenPR{URL: pr.HTMLURL, BaseBranch: pr.Base.Ref})
+		}
 	}
-	return prs[0].HTMLURL, prs[0].Number, true, nil
+	return out, nil
 }
 
 // CheckRevertFile accepts every file: the Git Data API writes any mode.
