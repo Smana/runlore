@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 )
 
 const (
@@ -153,7 +154,7 @@ func readLogLines(r io.Reader, source string) providers.LogResult {
 		ts, msg := splitLogTimestamp(strings.ToValidUTF8(string(line), ""))
 		l := providers.LogLine{Time: ts, Message: source + ": " + msg}
 		if cut {
-			l.Message += " … [line cut]"
+			l.Message = source + ": " + redact.CutLine(msg) + " … [line cut]"
 			l.Gap = fmt.Sprintf("a line of %s cut at %d bytes", source, maxLogLineBytes)
 		}
 		out = append(out, l)

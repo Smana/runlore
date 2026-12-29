@@ -239,7 +239,8 @@ incident webhook. Known keys: `alertmanager`, `gitops`, `pagerduty`, `custom`.
   `rules`, [computed from facts]({{< relref "/docs/concepts/design.md#the-score" >}}). Both are logged
   and automatic actions use the lower one, whatever this says. Any other value fails at startup.
 - `max_tool_output_bytes` (**default 32768**; `-1` = unlimited) — each tool result is truncated to
-  this many bytes before it is fed back to the model.
+  this many bytes before it is fed back to the model. With `-1`, secret redaction also reads the
+  whole result, at about a second per MiB.
 
 - **Spend ceilings** — two knobs bound what one investigation may spend, and both feed the **same
   two-rung ladder**, so there is one behaviour to learn and one result code to watch. On the first

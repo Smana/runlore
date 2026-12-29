@@ -171,7 +171,8 @@ boundaries:
 - **Strict ordering (`redact → truncate → wrap`):** every tool result and bounded excerpt is
   redacted first, truncated to its byte budget second, and wrapped last (with `untrusted.Unwrap`
   used before re-slicing an already-wrapped transcript), so truncation can never clip a closing
-  `</untrusted_data>` tag.
+  `</untrusted_data>` tag. A very long tool result is also shortened once before redaction, see
+  [§2](#2-secret-redaction-three-boundaries-one-chokepoint).
 - **Static prefix-cache stability:** the system-prompt notice (`untrusted.SystemNotice`) and tag
   shape are static across investigations (no per-request random nonces), preserving cross-request
   prompt caching across Anthropic, OpenAI, and Gemini as well as deterministic replay tests.
@@ -189,7 +190,7 @@ request and chat. `internal/redact` masks secret-shaped values at three boundari
 1. **Ingress** — the incident text (alert annotations/messages) is redacted before it enters the
    seed prompt, so a secret pasted into an alert never reaches the model provider.
 2. **The tool-output chokepoint** — every tool result passes through
-   `truncateOutput(redact.Secrets(...))` before joining the message history. Because *all* tools —
+   `redactOutput` before joining the message history. Because *all* tools —
    built-in and **MCP** — share this one call path, an operator-added MCP tool gets the same
    protection with zero extra wiring. Redaction runs **before** truncation, so a secret that
    straddles the size cap is masked, not sliced into an unrecognizable (and unredacted) fragment.
@@ -201,11 +202,23 @@ request and chat. `internal/redact` masks secret-shaped values at three boundari
    appended after the loop — e.g. the recall-confirmation step's pod-status lines, or the raw
    incident title.
 
-What the ruleset catches (`internal/redact/redact.go`): PEM private-key blocks, JWTs, GitHub /
+**The work is bounded.** Redaction takes a time proportional to the length of the text, whatever the
+text holds, and reads at most four times `max_tool_output_bytes` of a tool result: its start and its
+end, cut between two lines, or between two fields of a very long line. The bytes left out are counted
+in the `[truncated N bytes]` mark. A result that names a `kind: Secret` is read whole, because the
+kind can be far from the values. Past 1 MiB, such a result is withheld and says so. With
+`max_tool_output_bytes: -1` there is no limit at all.
+
+What the ruleset catches (`internal/redact/redact.go`): PEM private keys, whole or in part, JWTs, GitHub /
 Slack / Stripe / Google / OpenAI-style / AWS key formats, `user:password@host` URLs, `Bearer`/
 `Basic` authorization values, generic sensitive `key: value` pairs (`password`, `secret`,
 `api_key`, `token`, `dsn`, `connection_string`, …), secret command-line flags (`--password pw`),
 and the **values under `data:`/`stringData:` of a `kind: Secret` object** in YAML or JSON.
+
+A private key is found without its `BEGIN` or `END` line, and from two consecutive lines of its body,
+also behind a log prefix, in a diff or in a JSON string. The log and diff tools look for keys before
+they leave lines out. Certificates and public keys stay readable when their `BEGIN` or `END` line is
+there.
 
 Git changes are stronger than text: `what_changed` and `source_diff` mask Secrets from the whole
 file before the diff is computed. See
@@ -237,6 +250,8 @@ left intact: it names a Secret key rather than carrying it.
 >   IS present, its `data:` values are decoded and both the blob and the plaintext are scrubbed
 >   payload-wide; without it there is no ground truth, and a lone blob is indistinguishable from a
 >   git SHA or a benign base64 log blob, so it is not decoded speculatively;
+> - a **single line of a private key** with no other line of it next to it: it looks like any other
+>   base64;
 > - secrets under a key name outside the sensitive-keyword vocabulary.
 >
 > If you run a public KB repo or untrusted-tenant namespaces, the strongest mitigation is

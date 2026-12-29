@@ -75,7 +75,8 @@ Tool output and incident text flow to a model provider and, for findings, into y
 3. **Delivery** — the finished investigation (root-cause summaries, evidence, suggested actions)
    before it's copied into the KB PR body and chat.
 
-Coverage (high-precision, masks the value while keeping structure): PEM private keys, JWTs,
+Coverage (high-precision, masks the value while keeping structure): PEM private keys, whole or in
+part, JWTs,
 GitHub / Slack / AWS / Google / Stripe keys, `user:pass@host` and `redis://:pass@host` URLs,
 `Authorization` headers, generic `*(password|secret|api_key|token|…): <value>` pairs (quoted values
 with spaces and escaped JSON included), `--password <value>` flags, and the values under a

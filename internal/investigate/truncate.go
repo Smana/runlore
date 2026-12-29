@@ -5,6 +5,8 @@ package investigate
 import (
 	"fmt"
 	"unicode/utf8"
+
+	"github.com/Smana/runlore/internal/redact"
 )
 
 // truncateOutput caps s to max bytes, keeping a head and tail with a marker in
@@ -19,12 +21,7 @@ func truncateOutput(s string, maxBytes int) (string, int) {
 	if maxBytes <= 0 || len(s) <= maxBytes {
 		return s, 0
 	}
-	// Reserve room for the marker; split the remaining budget head/tail.
-	const minMarker = 40
-	keep := maxBytes - minMarker
-	if keep < 2 {
-		keep = 2
-	}
+	keep := max(maxBytes-minMarker, 2)
 	head := keep / 2
 	tail := keep - head
 
@@ -36,7 +33,40 @@ func truncateOutput(s string, maxBytes int) (string, int) {
 	}
 
 	trimmed := len(s) - head - (len(s) - tailStart)
-	return s[:head] + fmt.Sprintf("\n…[truncated %d bytes]…\n", trimmed) + s[tailStart:], trimmed
+	return s[:head] + truncationMark(trimmed) + s[tailStart:], trimmed
+}
+
+// minMarker is the room truncateOutput reserves for the marker; the rest of the budget is
+// split between head and tail.
+const minMarker = 40
+
+func truncationMark(n int) string { return fmt.Sprintf("\n…[truncated %d bytes]…\n", n) }
+
+// redactedShare is how many times its size limit a tool's output may reach before the
+// redaction. Redaction shortens a text, so it reads more than is shown; it costs about a
+// second per MiB and no deadline stops it, so it does not read everything.
+const redactedShare = 4
+
+// redactOutput masks the secrets of a tool's output and truncates it to maxBytes. The
+// number of bytes elided counts what redaction did not read. maxBytes <= 0 disables both
+// limits.
+func redactOutput(raw string, maxBytes int) (string, int) {
+	if maxBytes <= 0 {
+		return redact.Secrets(raw), 0
+	}
+	head, tail, cut := redact.SecretsWithin(raw, redactedShare*maxBytes)
+	if cut == 0 {
+		return truncateOutput(head, maxBytes)
+	}
+	keep := max(maxBytes-minMarker, 2)
+	// Each side gets half, and what the other one leaves.
+	h := runeAlignedCut(head, max(keep/2, keep-len(tail)))
+	t := max(0, len(tail)-(keep-h))
+	for t < len(tail) && !utf8.RuneStart(tail[t]) {
+		t++
+	}
+	cut += len(head) - h + t
+	return head[:h] + truncationMark(cut) + tail[t:], cut
 }
 
 // runeAlignedCut returns cut backed off to the start of the rune straddling

@@ -92,7 +92,7 @@ func (li *LoopInvestigator) confirmRecall(ctx context.Context, req Request, inv 
 		// forms below reach the verify model, and redactInvestigation does not run
 		// until deliver(), long after verify. Redact before truncating so a secret
 		// near the cap is still masked.
-		out, trimmed := truncateOutput(redact.Secrets(out), li.MaxToolOutputBytes)
+		out, trimmed := redactOutput(out, li.MaxToolOutputBytes)
 		if trimmed > 0 {
 			recordGap(cctx, name, gc.what(), "output cut")
 		}

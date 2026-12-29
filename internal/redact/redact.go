@@ -25,10 +25,12 @@ type rule struct {
 	repl string // may reference ${1}, ${2}
 }
 
+// privateKeyRE matches a whole PEM private key block (RSA/EC/OPENSSH/PGP/…);
+// maskKeyParts takes what is left of one.
+var privateKeyRE = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)
+
 // rules run in order; each is independent and idempotent over already-masked text.
 var rules = []rule{
-	// PEM private key blocks (RSA/EC/OPENSSH/PGP/…).
-	{regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`), "[REDACTED PRIVATE KEY]"},
 	// JWT (header.payload.signature, base64url).
 	{regexp.MustCompile(`eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`), mask},
 	// GitHub tokens (ghp_/gho_/ghu_/ghs_/ghr_).
@@ -268,6 +270,7 @@ func Secrets(s string) string {
 	if s == "" {
 		return s
 	}
+	s = maskKeyParts(privateKeyRE.ReplaceAllString(s, keyMask))
 	for _, r := range rules {
 		s = r.re.ReplaceAllString(s, r.repl)
 	}
@@ -455,21 +458,17 @@ var flowValueRE = regexp.MustCompile(`:\s+([^,{}\s]+)`)
 // are not dedented below it, in both directions: data: often comes first.
 func secretColumns(lines, bodies []string) []int {
 	columns := make([]int, len(bodies))
-	for i := range columns {
+	// Read each line once: Secrets nested in one another walk the same lines again.
+	shapes := make([]lineShape, len(bodies))
+	for i := range bodies {
 		columns[i] = -1
+		shapes[i] = shapeOf(lines[i], bodies[i])
 	}
-	kindAt := func(i int) (column int, secret, ok bool) {
-		m := kindLineRE.FindStringSubmatch(strings.TrimRight(bodies[i], "\r"))
-		if m == nil {
-			return 0, false, false
-		}
-		return len(m[1]), kindSecretValueRE.MatchString(m[2]), true
-	}
-	for k := range bodies {
-		col, secret, ok := kindAt(k)
-		if !ok || !secret {
+	for k, secret := range shapes {
+		if !secret.secret {
 			continue
 		}
+		col := secret.kind
 		mark := func(i int) {
 			if columns[i] < 0 || col < columns[i] {
 				columns[i] = col
@@ -477,36 +476,33 @@ func secretColumns(lines, bodies []string) []int {
 		}
 		mark(k)
 		for _, step := range []int{-1, 1} {
-			if step < 0 && startsItem(bodies[k], col) {
+			if step < 0 && secret.item == col {
 				continue
 			}
-			for i := k + step; i >= 0 && i < len(bodies); i += step {
-				body := bodies[i]
-				if textBoundaryRE.MatchString(lines[i]) {
+			for i := k + step; i >= 0 && i < len(shapes); i += step {
+				at := &shapes[i]
+				if at.boundary {
 					break
 				}
-				if strings.TrimSpace(body) != "" {
-					if startsItem(body, col) {
+				if !at.blank {
+					if at.item == col {
 						if step < 0 {
 							mark(i)
 						}
 						break
 					}
-					if leadingSpaces(body) < col {
+					if at.indent < col {
 						break
 					}
 					// The next Secret marks its own side, which keeps this linear
 					// on a text full of them.
-					c, sec, ok := kindAt(i)
-					if ok && c == col && sec {
+					if at.kind == col && at.secret {
 						mark(i)
 						break
 					}
 					// Another object's kind, unless it is the other half of a changed line.
-					if ok && c == col && !sec {
-						if _, prev, _ := kindAt(i - step); !prev {
-							break
-						}
+					if at.kind == col && !shapes[i-step].secret {
+						break
 					}
 				}
 				mark(i)
@@ -516,14 +512,32 @@ func secretColumns(lines, bodies []string) []int {
 	return columns
 }
 
-// startsItem reports whether body opens a list item whose keys sit at column col.
-func startsItem(body string, col int) bool {
+// lineShape is what secretColumns needs to know of a line.
+type lineShape struct {
+	indent, item, kind      int // columns: of the text, of a list item's keys, of a kind: key (-1: none)
+	secret, blank, boundary bool
+}
+
+func shapeOf(line, body string) lineShape {
+	sh := lineShape{
+		indent: leadingSpaces(body), item: itemColumn(body), kind: -1,
+		blank: strings.TrimSpace(body) == "", boundary: textBoundaryRE.MatchString(line),
+	}
+	if m := kindLineRE.FindStringSubmatch(strings.TrimRight(body, "\r")); m != nil {
+		sh.kind, sh.secret = len(m[1]), kindSecretValueRE.MatchString(m[2])
+	}
+	return sh
+}
+
+// itemColumn is the column of the keys of the list item that body opens, -1 when it
+// opens none.
+func itemColumn(body string) int {
 	n := leadingSpaces(body)
 	rest := body[n:]
 	if !strings.HasPrefix(rest, "- ") {
-		return false
+		return -1
 	}
-	return n+len(rest)-len(strings.TrimLeft(rest[1:], " ")) == col
+	return n + len(rest) - len(strings.TrimLeft(rest[1:], " "))
 }
 
 // minLearnedSecretLen is the floor for payload-wide scrubbing of a learned
@@ -561,17 +575,14 @@ func learnSecretValues(val string, stringData bool) []string {
 	return out
 }
 
-// scrubLearned masks every occurrence of the learned secret literals in s.
-// Longest first, so a literal containing another is masked whole rather than
-// left as a recognizable fragment around an inner mask.
+// scrubLearned masks every occurrence of the learned secret literals in s. A
+// literal containing another is masked whole rather than left as a recognizable
+// fragment around an inner mask.
 func scrubLearned(s string, learned []string) string {
 	if len(learned) == 0 {
 		return s
 	}
-	for _, lit := range longestFirst(learned) {
-		s = strings.ReplaceAll(s, lit, mask)
-	}
-	return s
+	return newLiterals(learned).mask(s)
 }
 
 // leadingSpaces counts leading space/tab characters (column-ish indent). Tabs

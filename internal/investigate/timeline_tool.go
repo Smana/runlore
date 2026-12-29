@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 	"github.com/Smana/runlore/internal/whatchanged"
 )
 
@@ -376,6 +377,9 @@ func shortRev(rev string) string {
 func trimRow(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if len(s) <= perRowMsgCap {
+		return s
+	}
+	if s = redact.Secrets(s); len(s) <= perRowMsgCap { // before the cut, which could leave half a secret
 		return s
 	}
 	return s[:runeAlignedCut(s, perRowMsgCap)] + "…"
