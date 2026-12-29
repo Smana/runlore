@@ -722,6 +722,9 @@ func summaryBlocks(inv providers.Investigation) []map[string]any {
 	if note := recallConfidenceNote(inv, pct); note != "" {
 		confText += "\n_" + note + "_"
 	}
+	if note := reviewNote(inv, pct); note != "" {
+		confText += "\n_" + escapeMrkdwn(note) + "_"
+	}
 	if inv.ConfidenceFacts != "" {
 		confText += "\n_" + escapeMrkdwn(inv.ConfidenceFacts) + "_"
 	}
@@ -789,7 +792,7 @@ func summaryBlocks(inv providers.Investigation) []map[string]any {
 	if len(inv.RootCauses) > 0 {
 		rc := inv.RootCauses[0]
 		var s strings.Builder
-		fmt.Fprintf(&s, "*Why:* %s", escapeMrkdwn(rc.Summary))
+		fmt.Fprintf(&s, "*Why:* %s", escapeMrkdwn(rc.Shown()))
 		appendCappedEvidenceBullets(&s, rc)
 		blocks = append(blocks, map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": truncate(s.String(), 2900)}})
 		if n := len(inv.RootCauses) - 1; n > 0 {
@@ -1071,11 +1074,11 @@ func detailBlocks(inv providers.Investigation) []map[string]any {
 		// chip — same reason as the headline; see confidenceText.
 		switch {
 		case rc.Unreviewed:
-			fmt.Fprintf(&s, "*%d. %s*  `not reviewed`", i+1, escapeMrkdwn(rc.Summary))
+			fmt.Fprintf(&s, "*%d. %s*  `not reviewed`", i+1, escapeMrkdwn(rc.Shown()))
 		case rc.Confidence > 0:
-			fmt.Fprintf(&s, "*%d. %s*  `%.0f%%`", i+1, escapeMrkdwn(rc.Summary), rc.Confidence*100)
+			fmt.Fprintf(&s, "*%d. %s*  `%.0f%%`", i+1, escapeMrkdwn(rc.Shown()), rc.Confidence*100)
 		default:
-			fmt.Fprintf(&s, "*%d. %s*", i+1, escapeMrkdwn(rc.Summary))
+			fmt.Fprintf(&s, "*%d. %s*", i+1, escapeMrkdwn(rc.Shown()))
 		}
 		if rc.ChangeRef != "" {
 			if provenance.SafeHTTPS(rc.ChangeURL) {
@@ -1230,6 +1233,20 @@ func confidenceText(level string, pct int, stated bool) string {
 		return "confidence not stated"
 	}
 	return fmt.Sprintf("%s confidence · %d%%", level, pct)
+}
+
+// reviewNote says why the review lowered the confidence shown as deliveredPct. It is empty
+// when the score comes from the rules, whose facts are shown instead.
+func reviewNote(inv providers.Investigation, deliveredPct int) string {
+	if len(inv.RootCauses) == 0 || inv.ConfidenceFacts != "" {
+		return ""
+	}
+	rc := inv.RootCauses[0]
+	from := int(rc.LoweredFrom*100 + 0.5)
+	if rc.Unreviewed || rc.ReviewReason == "" || from <= deliveredPct {
+		return ""
+	}
+	return fmt.Sprintf("review lowered it from %d%%: %s", from, truncate(rc.ReviewReason, 300))
 }
 
 // recallConfidenceNote discloses a recalled entry's own match confidence

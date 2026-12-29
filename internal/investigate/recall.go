@@ -862,6 +862,16 @@ func deriveRecallConfidence(score, margin float64, strength matchStrength) float
 	return clampF(base, 0.50, 0.90)
 }
 
+// citeEntry records which entry a recalled finding came from. It is called after the
+// review: no tool result shows the match, so a reviewer asked to trace it could only call
+// it unproven, and lowered every recalled answer for it.
+func citeEntry(inv *providers.Investigation, path string) {
+	if len(inv.RootCauses) > 0 {
+		rc := &inv.RootCauses[0]
+		rc.Evidence = append(slices.Clip(rc.Evidence), fmt.Sprintf("instant recall: matched knowledge-base entry %q", path))
+	}
+}
+
 // recalledInvestigation builds findings directly from a catalog entry, using the
 // derived recall confidence. It is explicit that this is a recalled match, not a
 // fresh investigation.
@@ -869,7 +879,6 @@ func recalledInvestigation(req Request, e catalog.Entry, confidence float64) pro
 	rc := providers.Hypothesis{
 		Summary:    e.Title + " — " + e.Description,
 		Confidence: confidence,
-		Evidence:   []string{fmt.Sprintf("instant recall: matched knowledge-base entry %q", e.Path)},
 	}
 	inv := providers.Investigation{
 		Title:         req.Title,

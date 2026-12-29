@@ -284,6 +284,9 @@ func Format(inv providers.Investigation) string {
 	if note := recallConfidenceNote(inv, pct); note != "" {
 		fmt.Fprintf(&b, "   (%s)\n", note)
 	}
+	if note := reviewNote(inv, pct); note != "" {
+		fmt.Fprintf(&b, "   (%s)\n", note)
+	}
 	if inv.ConfidenceFacts != "" {
 		fmt.Fprintf(&b, "   (%s)\n", inv.ConfidenceFacts)
 	}
@@ -354,11 +357,11 @@ func Format(inv providers.Investigation) string {
 		// same reason as the headline; see confidenceText.
 		switch {
 		case rc.Unreviewed:
-			fmt.Fprintf(&b, "%d. *%s* (not reviewed)\n", i+1, rc.Summary)
+			fmt.Fprintf(&b, "%d. *%s* (not reviewed)\n", i+1, rc.Shown())
 		case rc.Confidence > 0:
-			fmt.Fprintf(&b, "%d. *%s* (%.0f%%)\n", i+1, rc.Summary, rc.Confidence*100)
+			fmt.Fprintf(&b, "%d. *%s* (%.0f%%)\n", i+1, rc.Shown(), rc.Confidence*100)
 		default:
-			fmt.Fprintf(&b, "%d. *%s*\n", i+1, rc.Summary)
+			fmt.Fprintf(&b, "%d. *%s*\n", i+1, rc.Shown())
 		}
 		// The change the root cause pins the incident on — previously rendered only
 		// in the Slack blocks, so Matrix/webhook/CLI readers never saw it.

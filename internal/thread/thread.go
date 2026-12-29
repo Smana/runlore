@@ -127,7 +127,7 @@ func evidenceFrom(inv providers.Investigation) Evidence {
 		if len(ev.RootCauses) == MaxEvidenceRootCauses {
 			break
 		}
-		if s := evidenceItem(rc.Summary); s != "" {
+		if s := evidenceItem(rc.Shown()); s != "" {
 			ev.RootCauses = append(ev.RootCauses, s)
 		}
 	}

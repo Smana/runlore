@@ -3,6 +3,7 @@
 package providers
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -369,4 +370,14 @@ type Hypothesis struct {
 	Facts          string
 	Gaps           []string
 	Unreviewed     bool
+	// LoweredFrom is the confidence the cause had before the review downgraded it, and
+	// ReviewReason is why. Both are empty when it did not.
+	LoweredFrom  float64 `json:"lowered_from,omitempty"`
+	ReviewReason string  `json:"review_reason,omitempty"`
+	// Applies is set on a recalled cause only: which of the causes its entry lists the
+	// current state shows. Summary keeps the entry's own words, which identify it.
+	Applies string `json:"applies,omitempty"`
 }
+
+// Shown is the cause as a reader should see it.
+func (h Hypothesis) Shown() string { return cmp.Or(h.Applies, h.Summary) }
