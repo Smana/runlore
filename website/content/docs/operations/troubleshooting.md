@@ -210,8 +210,8 @@ Instant recall requires `catalog.instant_recall.enabled: true` **and** a confide
   `match`, `entry_id`, `confidence` and the model's own one-line `reason`.
 - A recalled answer that fails the adversarial verify pass falls through to a full investigation:
   `msg="instant recall rejected by verify; running full investigation"`.
-- A review that only lowers the confidence logs `msg="verify: lowered confidence"` with `from`, `to`
-  and `reason`. The message shows the same reason under the percentage.
+- A review that only lowers the confidence logs `msg="verify: lowered confidence"` with `verdict`,
+  `from`, `to` and `reason`. On a `downgrade`, the message shows the reason under the percentage.
 
 ---
 

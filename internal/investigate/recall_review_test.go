@@ -100,7 +100,7 @@ func TestAppliesIgnoredOnAFreshFinding(t *testing.T) {
 	}
 }
 
-func TestReviewReasonKeptWhenItLowersConfidence(t *testing.T) {
+func TestReviewReasonKeptOnADowngrade(t *testing.T) {
 	const secret = "password=hunter2hunter2" // pragma: allowlist secret
 	for name, tc := range map[string]struct {
 		v          verdict
@@ -109,9 +109,10 @@ func TestReviewReasonKeptWhenItLowersConfidence(t *testing.T) {
 	}{
 		"downgrade":            {verdict{Verdict: "downgrade", Confidence: 0.5, Reason: " cause not isolated "}, 0.5, 0.9, "cause not isolated"},
 		"downgrade, no number": {verdict{Verdict: "downgrade", Reason: "weak"}, 0.45, 0.9, "weak"},
-		"keep with less":       {verdict{Verdict: "keep", Confidence: 0.6, Reason: "partly seen"}, 0.6, 0.9, "partly seen"},
-		"keep":                 {verdict{Verdict: "keep", Confidence: 0.95, Reason: "all seen"}, 0.9, 0, ""},
-		"secret":               {verdict{Verdict: "downgrade", Confidence: 0.5, Reason: "saw " + secret}, 0.5, 0.9, "saw " + secret},
+		// The reason of a keep says why the cause is right: shown as why it was lowered, it confuses.
+		"keep with less": {verdict{Verdict: "keep", Confidence: 0.85, Reason: "all seen"}, 0.85, 0, ""},
+		"keep":           {verdict{Verdict: "keep", Confidence: 0.95, Reason: "all seen"}, 0.9, 0, ""},
+		"secret":         {verdict{Verdict: "downgrade", Confidence: 0.5, Reason: "saw " + secret}, 0.5, 0.9, "saw " + secret},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var log bytes.Buffer
@@ -121,7 +122,7 @@ func TestReviewReasonKeptWhenItLowersConfidence(t *testing.T) {
 			if rc.Confidence != tc.conf || rc.LoweredFrom != tc.from || rc.ReviewReason != tc.reason {
 				t.Errorf("confidence %v, from %v, reason %q", rc.Confidence, rc.LoweredFrom, rc.ReviewReason)
 			}
-			if logged := strings.Contains(log.String(), "verify: lowered confidence"); logged != (tc.from > 0) {
+			if logged := strings.Contains(log.String(), "verify: lowered confidence"); logged != (tc.conf < 0.9) {
 				t.Errorf("logged = %v: %s", logged, log.String())
 			}
 			if strings.Contains(log.String(), "hunter2") {

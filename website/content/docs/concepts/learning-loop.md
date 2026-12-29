@@ -288,7 +288,7 @@ Then two safety backstops before the recalled answer is delivered:
   the confirm step injected real cluster state, verify can now actually catch a stale
   or wrong note. An entry often lists several possible causes, so the reviewer looks for
   **the one the current state shows**: that one leads the answer, and the list alone is no
-  reason to lower the score. When the review does lower a score, on any finding, the
+  reason to lower the score. When the review downgrades a cause, on any finding, the
   message says why. **On a model outage it fails closed here**: verify
   is the recalled answer's *only* adversarial check (unlike a full investigation,
   there is no independently-gathered tool evidence backing it), so a verify pass that

@@ -312,9 +312,12 @@ func applyVerdicts(li *LoopInvestigator, req Request, inv providers.Investigatio
 				k.Applies = strings.TrimSpace(v.Applies)
 			}
 			if k.Confidence < entered {
-				k.LoweredFrom, k.ReviewReason = entered, strings.TrimSpace(v.Reason)
-				li.Log.Info("verify: lowered confidence", "title", req.Title, "from", entered, "to", k.Confidence,
-					"reason", redact.Secrets(k.ReviewReason))
+				reason := strings.TrimSpace(v.Reason)
+				if verd == "downgrade" { // a keep's reason says why the cause is right
+					k.LoweredFrom, k.ReviewReason = entered, reason
+				}
+				li.Log.Info("verify: lowered confidence", "title", req.Title, "verdict", verd,
+					"from", entered, "to", k.Confidence, "reason", redact.Secrets(reason))
 			}
 		}
 	}

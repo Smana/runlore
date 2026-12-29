@@ -370,7 +370,7 @@ type Hypothesis struct {
 	Facts          string
 	Gaps           []string
 	Unreviewed     bool
-	// LoweredFrom is the confidence the cause had before the review lowered it, and
+	// LoweredFrom is the confidence the cause had before the review downgraded it, and
 	// ReviewReason is why. Both are empty when it did not.
 	LoweredFrom  float64 `json:"lowered_from,omitempty"`
 	ReviewReason string  `json:"review_reason,omitempty"`
