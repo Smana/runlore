@@ -198,7 +198,8 @@ func gapArgs(args string) (canonical, readable string) {
 // gapText makes untrusted text one bounded, secret-free line. Redaction runs first,
 // so a cut can never leave half a secret that no rule recognises.
 func gapText(s string) string {
-	s = strings.Join(strings.Fields(redact.Secrets(s)), " ")
+	s, _, _ = redact.SecretsWithin(s, 64*maxGapRunes)
+	s = strings.Join(strings.Fields(s), " ")
 	if len(s) > maxGapRunes {
 		s = s[:runeAlignedCut(s, maxGapRunes)] + "…"
 	}

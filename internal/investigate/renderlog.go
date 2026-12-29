@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/redact"
 )
 
 // LogFields names the collector's stream fields the renderer and query_logs read.
@@ -268,13 +269,27 @@ func renderLogLines(b *strings.Builder, lines providers.LogResult, noun string) 
 // structured stream fields whose names may be retargeted by config.logs.fields, so it
 // passes the resolved convention. A zero LogFields yields the shipped default.
 func renderLogLinesWith(b *strings.Builder, lines providers.LogResult, noun string, conv LogFields) {
-	renderLogGroups(b, groupLogLines(lines, conv.resolved()), noun)
+	renderLogGroups(b, groupLogLines(maskLogKeys(lines), conv.resolved()), noun)
+}
+
+// maskLogKeys masks the private keys printed over several lines. It comes before a tool
+// leaves lines out: the ones that stay may no longer look like a key.
+func maskLogKeys(lines providers.LogResult) providers.LogResult {
+	text := make([]string, len(lines))
+	for i, l := range lines {
+		text[i] = l.Message
+	}
+	out := slices.Clone(lines)
+	for i, m := range redact.PrivateKeyLines(text) {
+		out[i].Message = m
+	}
+	return out
 }
 
 // renderNewestLogLines renders lines that are oldest first. Past the row cap it leaves out
 // the messages last seen the longest ago, says so and records a gap: a crash is at the end.
 func renderNewestLogLines(ctx context.Context, b *strings.Builder, lines providers.LogResult, tool, what string) {
-	groups := groupLogLines(lines, LogFields{}.resolved())
+	groups := groupLogLines(maskLogKeys(lines), LogFields{}.resolved())
 	if older := len(groups) - maxToolRows; older > 0 {
 		byAge := slices.Clone(groups)
 		slices.SortStableFunc(byAge, func(x, y logGroup) int {

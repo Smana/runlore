@@ -266,7 +266,8 @@ func capPatch(lines []string) string {
 	if len(lines) <= maxPatchLines {
 		return strings.Join(lines, "\n") + "\n"
 	}
-	kept := lines[:maxPatchLines]
+	// Before the cut: the start of a private key may not look like one.
+	kept := redact.PrivateKeyLines(lines)[:maxPatchLines]
 	return strings.Join(kept, "\n") + fmt.Sprintf("\n  [file diff truncated: %d more lines]\n", len(lines)-maxPatchLines)
 }
 

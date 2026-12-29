@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Smana/runlore/internal/redact"
 	"github.com/Smana/runlore/internal/sourcerepo"
 	"github.com/Smana/runlore/internal/whatchanged"
 )
@@ -314,12 +315,23 @@ func writeHunk(b *strings.Builder, filePath, patch string, budget int) int {
 	before := b.Len()
 	fmt.Fprintf(b, "--- %s\n", filePath)
 	if len(patch) > budget {
-		b.WriteString(patch[:runeAlignedCut(patch, budget)])
+		b.WriteString(cutPatch(patch, budget))
 		b.WriteString("\n[truncated — use paths to zoom]\n")
 	} else {
 		b.WriteString(patch)
 	}
 	return b.Len() - before
+}
+
+// cutPatch keeps the first lines of a patch, up to budget bytes, without a part of a
+// secret at the end. Only a very long line is cut in the middle.
+func cutPatch(patch string, budget int) string {
+	kept := strings.Join(redact.PrivateKeyLines(strings.Split(patch, "\n")), "\n")
+	kept = kept[:runeAlignedCut(kept, budget)]
+	if nl := strings.LastIndexByte(kept, '\n'); nl > 0 && len(kept)-nl <= budget/2 {
+		return kept[:nl]
+	}
+	return redact.CutLine(kept)
 }
 
 // generatedPath reports whether a file is generated/vendored content whose

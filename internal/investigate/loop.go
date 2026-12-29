@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -1368,9 +1369,10 @@ func (li *LoopInvestigator) dispatchTools(ctx context.Context, byName map[string
 			// boundary, and since the model only ever sees redacted text, the evidence it
 			// later quotes into the KB PR + chat is protected too. Strict order:
 			// redact -> truncate -> wrap so a secret near the cap is still masked and
-			// truncation never slices off the closing </untrusted_data> tag.
+			// truncation never slices off the closing </untrusted_data> tag. A very long
+			// output is cut once before the redaction too, between lines (redactOutput).
 			cctx, gc := startGapCall(ctx, tc)
-			out, trimmed := truncateOutput(redact.Secrets(li.runTool(cctx, byName, tc)), li.MaxToolOutputBytes)
+			out, trimmed := redactOutput(li.runTool(cctx, byName, tc), li.MaxToolOutputBytes)
 			if trimmed > 0 {
 				recordGap(cctx, tc.Name, gc.what(), "output cut")
 			}
@@ -2011,11 +2013,17 @@ func fmtAge(d time.Duration) string {
 // clipSeedValue bounds one untrusted value bound for the seed. Every value the seed
 // carries from outside — alert labels and annotations, a replayed prior conclusion —
 // goes through it, so no single pathological string can dominate the context budget.
+// Its secrets are masked before the cut, which could leave half of one.
 func clipSeedValue(s string) string {
-	if r := []rune(s); len(r) > maxSeedValueRunes {
-		return string(r[:maxSeedValueRunes]) + "…"
+	if utf8.RuneCountInString(s) <= maxSeedValueRunes {
+		return s
 	}
-	return s
+	s, _, cut := redact.SecretsWithin(s, 64*maxSeedValueRunes)
+	r := []rune(s)
+	if cut == 0 && len(r) <= maxSeedValueRunes {
+		return s
+	}
+	return string(r[:min(len(r), maxSeedValueRunes)]) + "…"
 }
 
 // maxSeedValueRunes clips a single label/annotation value in the seed prompt so

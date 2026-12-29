@@ -155,8 +155,8 @@ const maxStateValue = 40
 func writeObjectState(b *strings.Builder, st providers.ObjectState) {
 	b.WriteString(stateHeader + "\n")
 	if st.Paused != "" {
-		v := []rune(st.Paused)
-		fmt.Fprintf(b, "%s%q\n", statePaused, redact.Secrets(string(v[:min(len(v), maxStateValue)])))
+		v := []rune(redact.Secrets(st.Paused)) // before the cut, which could leave half a secret
+		fmt.Fprintf(b, "%s%q\n", statePaused, string(v[:min(len(v), maxStateValue)]))
 	}
 	if st.Suspend != nil {
 		fmt.Fprintf(b, "%s%t\n", stateSuspend, *st.Suspend)
