@@ -380,6 +380,10 @@ Three things live on that volume; point their config keys inside the mount path:
 | **Outcome ledger** | `outcome.ledger_path` (e.g. `/var/lib/runlore/catalog/outcomes.jsonl`) | append-only JSONL written by `serve` |
 | **Audit log** | `actions.audit_log_path` | hash-chained, required for both `actions.mode=approve` and `actions.mode=auto` (all executing rungs must be audited) |
 
+The ledger and the audit log sit inside the clone of your KB repository. The repository must not
+track them: RunLore refuses to sync a revision that does, and
+[says so]({{< relref "/docs/operations/troubleshooting.md#the-catalog-repository-is-refused" >}}).
+
 The **bleve search index is *not* persisted** — it is built in memory (`NewMemOnly`) and rebuilt from
 the catalog mirror at startup, so a restart simply re-indexes. Instant-recall quality is unaffected by
 losing the index; it depends on the catalog content, which lives in your Git repo.

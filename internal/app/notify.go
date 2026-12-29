@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -65,8 +64,7 @@ func BuildThreadRegistry(cfg *config.Config) (*thread.Registry, error) {
 	if !captureWanted || cfg.Outcome.LedgerPath == "" {
 		return thread.NewRegistry("", ttl, maxLive)
 	}
-	path := filepath.Join(filepath.Dir(cfg.Outcome.LedgerPath), "threads.jsonl")
-	return thread.NewRegistry(path, ttl, maxLive)
+	return thread.NewRegistry(threadRegistryPath(cfg), ttl, maxLive)
 }
 
 // ThreadCaptureDeliverable reports whether thread capture can actually work, and

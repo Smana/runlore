@@ -6,7 +6,6 @@ import (
 	"context"
 	"log/slog"
 	"os"
-	"path/filepath"
 
 	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/config"
@@ -48,7 +47,7 @@ func armCommons(ctx context.Context, cfg *config.Config, cat *catalog.Catalog, p
 			token = func(context.Context) (string, error) { return t, nil }
 		}
 	}
-	syncer := &catalog.Syncer{URL: cc.URL, Branch: cc.Branch, Dir: cc.Dir, Token: token, Log: log}
+	syncer := newSyncer(cfg, cc.URL, cc.Branch, cc.Dir, token, log)
 	go syncer.Run(ctx, cc.Interval.Std(), func(*catalog.SyncDelta) error {
 		// Full reload, not a delta: the delta describes the COMMONS checkout, while
 		// ReloadDelta mutates the index by the operator's own paths. Reloading the
@@ -109,15 +108,10 @@ func BuildCatalog(ctx context.Context, cfg *config.Config, forgeTok ForgeToken, 
 	// armVecCache persists the embedding cache across restarts (default on with
 	// hybrid). Only called where embedder != nil, so cfg.Model.Embeddings is set.
 	armVecCache := func(cat *catalog.Catalog) {
-		vc := cfg.Catalog.InstantRecall.VectorCache
-		if !vc.IsEnabled() {
+		if !cfg.Catalog.InstantRecall.VectorCache.IsEnabled() {
 			return
 		}
-		vdir := vc.Dir
-		if vdir == "" {
-			vdir = filepath.Join(os.TempDir(), "runlore-veccache")
-		}
-		cat.EnableVectorCache(filepath.Join(vdir, "vectors.gob"), cfg.Model.Embeddings.Model)
+		cat.EnableVectorCache(vectorCachePath(cfg), cfg.Model.Embeddings.Model)
 	}
 	if cfg.Catalog.Git.URL != "" {
 		dir := cfg.Catalog.Dir
@@ -141,7 +135,7 @@ func BuildCatalog(ctx context.Context, cfg *config.Config, forgeTok ForgeToken, 
 			token = catalog.TokenFunc(forgeTok)
 			log.Info("catalog git-sync using the forge GitHub App identity")
 		}
-		syncer := &catalog.Syncer{URL: cfg.Catalog.Git.URL, Branch: cfg.Catalog.Git.Branch, Dir: dir, Token: token, Log: log}
+		syncer := newSyncer(cfg, cfg.Catalog.Git.URL, cfg.Catalog.Git.Branch, dir, token, log)
 		go syncer.Run(ctx, cfg.Catalog.Git.Interval.Std(), func(delta *catalog.SyncDelta) error {
 			skipped, err := cat.ReloadDelta(ctx, dir, delta)
 			if err != nil {

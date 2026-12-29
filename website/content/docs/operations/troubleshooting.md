@@ -322,13 +322,32 @@ Flux kstatus succeeds with `replicaCount > 1`. It returns `503` ("`not ready`") 
 completed its first catalog index/sync.
 
 - **Any pod** stuck at `503` ⇒ the catalog never warmed: check `catalog.dir` / `catalog.git`
-  (clone failing? token wrong?) and the startup logs. `runlore_catalog_invalid_entries_total` rising
+  (clone failing? token wrong? [repository refused](#the-catalog-repository-is-refused)?) and the
+  startup logs. `runlore_catalog_invalid_entries_total` rising
   ⇒ malformed OKF entries at load.
 - The `startupProbe` allows ~60s of warm-up; a slow first clone can exceed it — raise the chart's
   `startupProbe.failureThreshold` if needed.
 - Who leads is a separate question from readiness: read the Lease
   (`kubectl get lease runlore-leader -o jsonpath='{.spec.holderIdentity}'` — `<podName>_<podIP>`)
   or the `runlore_leader` gauge.
+
+---
+
+## The catalog repository is refused
+
+`level=ERROR msg="catalog git sync failed"` with `the repository tracks a path RunLore keeps for its
+own state`. RunLore checks a revision before it writes any file. It refuses one that tracks a path
+where RunLore keeps its own files: the outcome ledger and the `threads.jsonl` and `factory.jsonl`
+beside it, the audit log, the vector cache, and the clones of `gitops.mirror.dir`. A directory or a
+link at that path counts too, as does the same name in another case. The message names the path.
+
+RunLore goes on with the last revision it accepted, and its own files stay as they are. With no such
+revision (a first clone), the catalog is not loaded. To fix it, remove the path from the repository,
+or move RunLore's file elsewhere with its setting (`outcome.ledger_path`, for example). The next sync
+picks it up.
+
+`catalog git sync failed` with `worktree contains unstaged changes` means that somebody edited a file
+of the clone. RunLore keeps the edit and the revision it has. Undo the edit to sync again.
 
 ---
 

@@ -152,7 +152,8 @@ catalog an incident actually depends on.
 
 Its checkout is an `emptyDir` — re-cloned on startup, never persisted. Nothing is authored
 there, so there is nothing to lose on restart, and keeping it off the persisted data path
-means an upstream sync cannot dirty the volume holding your outcome ledger and audit log.
+means an upstream sync cannot dirty the volume holding your outcome ledger and audit log. Wherever
+you put it, a revision that tracks one of RunLore's own files is refused.
 
 `commons.dir` must differ from `catalog.dir`. Both the agent's config validation and the
 Helm chart refuse to start with a shared root, because one directory serving both corpora

@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -42,10 +41,8 @@ func BuildFactory(cfg *config.Config, log *slog.Logger) (*factory.Ledger, *facto
 	if err != nil {
 		return nil, nil, err
 	}
-	path := ""
-	if cfg.Outcome.LedgerPath != "" {
-		path = filepath.Join(filepath.Dir(cfg.Outcome.LedgerPath), "factory.jsonl")
-	} else {
+	path := factoryLedgerPath(cfg)
+	if path == "" {
 		log.Warn("factory.url is set but outcome.ledger_path is not: the factory ledger is off, so webhooks cannot be matched to incidents")
 	}
 	ledger, err := factory.OpenLedger(path, time.Now)

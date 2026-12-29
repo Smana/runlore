@@ -366,7 +366,9 @@ incident webhook. Known keys: `alertmanager`, `gitops`, `pagerduty`, `custom`.
 
 ### `catalog` — the knowledge base & instant recall
 - `dir` — local OKF bundle / git-sync mirror path; `git` — `url`, `branch` (default `main`), `interval`
-  (default 5m), `token_env`.
+  (default 5m), `token_env`. The repository must not track a file RunLore writes, such as the outcome
+  ledger: a sync that brings one is
+  [refused]({{< relref "/docs/operations/troubleshooting.md#the-catalog-repository-is-refused" >}}).
 - `instant_recall` — `enabled`, and when enabled the trust gates `min_score` **1.0**, `margin_gap`
   **1.0**, `solo_floor` **4.0**, `outcome_prior` **2.0**, `outcome_floor` **0.5**;
   `require_workload_match`; experimental `hybrid*` vector knobs. A workload-less incident (e.g.

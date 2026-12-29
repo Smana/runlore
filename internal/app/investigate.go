@@ -397,11 +397,7 @@ func appendSourceDiffTool(cfg *config.Config, tools []investigate.Tool, log *slo
 		TokenOverHTTP: forgeIsPlainHTTP(cfg),
 	}
 	if cfg.GitOps.Mirror.IsEnabled() {
-		base := cfg.GitOps.Mirror.Dir
-		if base == "" {
-			base = filepath.Join(os.TempDir(), "runlore-mirrors")
-		}
-		if mc, merr := whatchanged.NewMirrorCache(filepath.Join(base, "source"), cfg.GitOps.Mirror.Max); merr != nil {
+		if mc, merr := whatchanged.NewMirrorCache(filepath.Join(mirrorDir(cfg), "source"), cfg.GitOps.Mirror.Max); merr != nil {
 			log.Warn("source_repos: mirror cache unavailable; falling back to clone-per-call", "err", merr)
 		} else {
 			sd.Mirrors = mc
