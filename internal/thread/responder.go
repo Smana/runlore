@@ -1690,7 +1690,7 @@ func (r *Responder) write(ctx context.Context, tc Context, n Note, at time.Time)
 	// TestOpenPRNoteMarkerIsTheKeyTheAppendPathDerives pins it.
 	//
 	// The marker survives the write: both forge clients render an entry body
-	// through neutralizeImages alone, which rewrites "![" and nothing else, and an
+	// through okf.DefuseEntry, which keeps RunLore's own markers, and an
 	// HTML comment is not markdown a renderer shows. It cannot be forged from note
 	// text either — noteText escapes "<!" out of everything untrusted (see
 	// neutralizeHTML), which is what keeps a stranger from planting a marker that

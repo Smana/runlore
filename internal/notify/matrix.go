@@ -92,6 +92,9 @@ func (m *Matrix) send(ctx context.Context, room string, content map[string]any) 
 	endpoint := fmt.Sprintf("%s/_matrix/client/v3/rooms/%s/send/m.room.message/%s",
 		m.homeserver, url.PathEscape(room), url.PathEscape(txn))
 
+	// An empty list asks clients not to preview the links of the message, which are quoted
+	// from alerts, logs and a model (MSC4095; the second name is the one from before it).
+	content["m.url_previews"], content["com.beeper.linkpreviews"] = []any{}, []any{}
 	body, err := json.Marshal(content)
 	if err != nil {
 		return "", err

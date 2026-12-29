@@ -51,9 +51,13 @@ func (e Entry) Section(name string) string {
 		}
 		para = append(para, trimmed)
 	}
-	s := strings.ReplaceAll(strings.Join(para, " "), "**", "")
+	s := plainText.Replace(strings.Join(para, " "))
 	return truncateRunes(s, sectionMaxRunes)
 }
+
+// plainText drops the bold marks of an excerpt, and reads back the two entities that okf.DefuseMarkup
+// writes: an excerpt goes to a chat or a prompt, which escape it their own way.
+var plainText = strings.NewReplacer("**", "", "&lt;", "<", "!&#91;", "![")
 
 // FencedLines reports, per line, whether it sits inside a fenced code block —
 // markers included. It is the single answer to "is this line code?" that RunLore's

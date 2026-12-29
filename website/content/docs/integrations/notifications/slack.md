@@ -44,6 +44,7 @@ kubectl -n runlore logs deploy/runlore | grep 'msg=findings'
 ## Notes
 
 - A **bot token takes precedence** over `webhook_url_env` when both are set.
+- **Link previews are off** in every message, because the links are quoted from alerts and logs.
 - An **incoming webhook** delivers the same content as a **single** message — it cannot thread. It
   *does* carry interaction buttons: incoming webhooks follow the same messaging rules as
   `chat.postMessage`, and a click is answered through the interaction's `response_url`, so neither

@@ -75,10 +75,10 @@ const maxChangedPaths = 100
 // distinguished from the rest for the reason the GitHub sibling gives: it is the
 // one failure on which the caller's comment fallback would be lost too.
 func (c *Client) AppendToEntryOnPR(ctx context.Context, number int, body, key string) error {
-	// neutralizeImages for the same reason renderEntry applies it to a first
+	// okf.DefuseMarkup for the same reason renderEntry applies it to a first
 	// draft — see github.Client.AppendToEntryOnPR for the full argument; the
 	// appended block is untrusted text landing on a page a reviewer opens.
-	block := okf.WithNoteMarker(neutralizeImages(body), key)
+	block := okf.WithNoteMarker(okf.DefuseMarkup(body), key)
 	_, err := c.editEntryOnPR(ctx, number, false, func(entry string) string { return "runlore: append operator note to " + entry },
 		func(raw []byte) ([]byte, bool, error) {
 			if okf.HasNoteMarker(raw, key) {

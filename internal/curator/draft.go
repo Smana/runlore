@@ -9,6 +9,7 @@ import (
 
 	"github.com/Smana/runlore/internal/kbresolve"
 	"github.com/Smana/runlore/internal/kbvalidate"
+	"github.com/Smana/runlore/internal/okf"
 	"github.com/Smana/runlore/internal/provenance"
 	"github.com/Smana/runlore/internal/providers"
 )
@@ -109,7 +110,8 @@ func draftKBEntry(inv providers.Investigation) providers.KBEntry {
 		}
 	}
 
-	body, resolution := applyResolutions(b.String(), inv.Resolutions)
+	// Defused before the markers of the verified fixes go in: a copy of one stays text.
+	body, resolution := applyResolutions(okf.DefuseMarkup(b.String()), inv.Resolutions)
 	typ := entryType(inv)
 	return providers.KBEntry{
 		Type: typ,

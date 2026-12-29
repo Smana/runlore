@@ -609,10 +609,8 @@ func conceptDescription(tc Context, n Note, claim string) string {
 // noteField does not do. A title and a description are not read only out of the
 // YAML: okf.BuildIndex interpolates both into index.md as `- [%s](%s) — %s`,
 // okf.BuildLog interpolates the title into log.md, and github.prBody puts the
-// description in the pull-request body — three markdown renderers, none of which
-// defuses anything (prBody applies the image regex alone, and that copy still
-// carries the raw-HTML gap its own comment admits). All three write a PERMANENT,
-// merged repository file.
+// description in the pull-request body — three markdown renderers. Each defuses
+// what it writes, and this function does not count on it.
 //
 // Two concrete failures, both measured before this was added: a note reading
 // `<img src="https://evil.example/px.gif">` put a live tracking pixel into
@@ -704,10 +702,7 @@ func transportName(t string) string {
 // function is kept to the "![" rewrite alone because
 // TestNeutralizeImagesWorstCaseExpansionFactor pins its exact 3x expansion,
 // which DefaultMaxNoteBytes' doc comment reasons from.
-// internal/forge/github.neutralizeImages and internal/forge/gitlab.
-// neutralizeImages share this function's name and purpose but are separate,
-// regex-based implementations that STILL have the HTML gap — none of the
-// three is a shared helper, and only this one is on the thread-note path.
+// okf.DefuseMarkup does both for everything else that reaches a forge.
 func neutralizeImages(s string) string {
 	return strings.ReplaceAll(s, "![", "!&#91;")
 }

@@ -70,3 +70,14 @@ func TestReinvestigatorPollOnce(t *testing.T) {
 		t.Fatal("issue #8 lacks the runlore provenance label and must not be re-investigated")
 	}
 }
+
+func TestReinvestCommentIsInert(t *testing.T) {
+	const text = "<img src=x> ![a](b)"
+	body := reinvestComment(providers.Investigation{
+		RootCauses: []providers.Hypothesis{{Summary: text, Evidence: []string{text}, SuggestedAction: text}},
+		Unresolved: []string{text},
+	})
+	if strings.Contains(body, "<img") || strings.Contains(body, "![") || strings.Count(body, "&lt;img") != 4 {
+		t.Errorf("got\n%s", body)
+	}
+}
