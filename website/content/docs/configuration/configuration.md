@@ -1455,6 +1455,13 @@ One tool call at a time holds a mirror. Another that needs it waits at most 10 s
 of its remaining tool timeout, then clones for itself. A clone or fetch that cannot finish in time is
 reported as a data gap naming the repository, without any credential from its URL.
 
+**Size limit.** RunLore downloads at most **2 GiB** in one clone or fetch, and 64 MiB of branch and
+tag names. The same limits apply to `source_diff`, the knowledge base (`catalog.git`) and the
+commons. Past a limit the download stops and what it wrote is removed: `what_changed` and
+`source_diff` report a data gap, "the Git repository is too large for RunLore", and a knowledge base
+that is already cloned stays at its last revision, with a warning in the logs. The limits cannot be
+changed. A `git://` URL is refused: use `https`.
+
 ### `source_repos` — source-repo allowlist for `source_diff`
 
 `what_changed` stops at the manifest layer ("image `v1.2.2 → v1.2.3`"). Listing source repos

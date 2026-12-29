@@ -65,8 +65,8 @@ package's `// Package …` doc comment for its contract before changing it.
   correlated alerts into one incident) · `internal/ratelimit`.
 - **Investigation.** `internal/investigate` (the ReAct loop, its tools, recall, verify) ·
   `internal/whatchanged` + `internal/gitrev` + `internal/sourcerepo` (the GitOps "what
-  changed" spine) · `internal/model/{anthropic,openai,gemini,replay}` over
-  `internal/model/clientcore` · `internal/mcp` (stdio MCP server and streamable-HTTP MCP
+  changed" spine) · `internal/gittransport` (limits on every Git clone) ·
+  `internal/model/{anthropic,openai,gemini,replay}` over `internal/model/clientcore` · `internal/mcp` (stdio MCP server and streamable-HTTP MCP
   client) · `internal/redact` (secret masking at every boundary) · `internal/httpx`.
 - **Providers — the contracts.** `internal/providers` (interfaces, resource identity) with
   `cloud/`, `cluster/`, `gitops/` implementations; further backends in

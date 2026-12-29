@@ -321,6 +321,12 @@ attacker-influenceable. Each output surface neutralizes it for *its own* interpr
     `Authorization` itself, but not custom headers);
   - caps the chain at 10 redirects. Chains that *originate* at a private address (an in-cluster
     backend behind a proxy) are allowed, so the guard never breaks in-cluster traffic.
+- **Git clones** (`internal/gittransport`): every clone and fetch over HTTP (`what_changed`,
+  `source_diff`, the knowledge base and the commons) goes through one client. It has the redirect
+  guard above, and also refuses a redirect from `https` to `http`. A redirect within one host, such
+  as a forge that adds `.git`, is followed. A download stops at 2 GiB, the list of branches and tags
+  at 64 MiB, and the text of an error at 1,000 bytes. `git://`, which has neither encryption nor
+  authentication, is refused.
 - **Slack `response_url` host pinning** (`internal/server/server.go` `updateSlack`): the
   interaction payload's `response_url` is attacker-influenceable, so it is only followed when it is
   `https` on `slack.com`/`*.slack.com`, posted with a bounded `SecureClient` — no SSRF into
