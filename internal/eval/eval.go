@@ -75,9 +75,17 @@ func (r *Runner) runOne(ctx context.Context, c Case) Result {
 		before = counter.Total()
 	}
 
-	tools := make([]investigate.Tool, 0, len(c.Tools))
+	caseTools := make([]investigate.Tool, 0, len(c.Tools))
 	for name, output := range c.Tools {
-		tools = append(tools, staticTool{name: name, output: output})
+		caseTools = append(caseTools, staticTool{name: name, output: output})
+	}
+	req, scopes, err := c.routeAndScope(caseTools)
+	if err != nil {
+		return Result{Name: c.Name, Missing: []string{noteInvestigationError + err.Error()}}
+	}
+	var sharedTools []investigate.Tool
+	if scopes == nil {
+		sharedTools = caseTools
 	}
 	// When the case ships a catalog fixture, seed instant recall + the verify pass so
 	// the replay exercises the closed recall→verify loop exactly as production does
@@ -104,7 +112,7 @@ func (r *Runner) runOne(ctx context.Context, c Case) Result {
 		//
 		// For a commons case this is additionally the ONLY route by which the corpus can
 		// reach the model at all, since recall refuses commons entries by provenance.
-		tools = append(tools, investigate.KBSearchTool{Catalog: cat})
+		sharedTools = append(sharedTools, investigate.KBSearchTool{Catalog: cat})
 		rc := c.recallConfig()
 		recall = &investigate.Recall{
 			Catalog:              cat,
@@ -126,7 +134,8 @@ func (r *Runner) runOne(ctx context.Context, c Case) Result {
 	done := false
 	li := &investigate.LoopInvestigator{
 		Model:    r.Model,
-		Tools:    tools,
+		Tools:    sharedTools,
+		Scopes:   scopes,
 		Log:      r.Log,
 		Recall:   recall,
 		Verify:   r.Review || recall != nil, // recall is untrusted; verify guards it (the property under test)
@@ -150,10 +159,6 @@ func (r *Runner) runOne(ctx context.Context, c Case) Result {
 			recall.Metrics = r.Answers.metrics
 		}
 	}
-	// DisplayName, never Name: the slug is a file name, and one that names the answer
-	// ("hpa-ceiling-saturation") would open the seed prompt with it before a single
-	// tool is called. Production seeds the alert's own title, so replay does too.
-	req := investigate.Request{Source: investigate.SourceAlert, Title: c.DisplayName(), Message: c.Prompt, Workload: c.workload()}
 	if err := li.Investigate(ctx, req); err != nil {
 		return Result{Name: c.Name, Missing: []string{noteInvestigationError + err.Error()}}
 	}
