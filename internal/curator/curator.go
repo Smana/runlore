@@ -72,7 +72,10 @@ type Curator struct {
 	// Unfiled holds a self-healed incident back until it returns. Nil files it at once. By-cause
 	// path only.
 	Unfiled UnfiledStore
-	Log     *slog.Logger
+	// ScopeEnvironments, when true (multi-cluster mode), populates Environments on
+	// drafted entries from inv.Environment when non-empty. Clusters is never set.
+	ScopeEnvironments bool
+	Log               *slog.Logger
 }
 
 // Curate applies the three-step gate. It returns the created PR ref, or an empty
@@ -114,7 +117,7 @@ func (c *Curator) Curate(ctx context.Context, inv providers.Investigation) (prov
 	// check), then open PRs
 	if ff, ok := c.Catalog.(fingerprintFinder); ok {
 		fp := DupFingerprint(inv)
-		if e, found := ff.FindFingerprint(fp); found {
+		if e, found := ff.FindFingerprint(fp); found && e.InScope(inv.Environment, inv.Cluster) {
 			c.Log.Info("finding matches a catalog entry's fingerprint; not filing", "entry", e.Title, "path", e.Path)
 			// Recovery evidence: a fresh investigation independently re-derived this
 			// entry's conclusion — exactly what a standing 👎 forces.
@@ -126,37 +129,45 @@ func (c *Curator) Curate(ctx context.Context, inv providers.Investigation) (prov
 	hits, herr := nov.Hits(ctx, inv, relatedK)
 	if herr != nil {
 		c.Log.Warn("dedup: catalog search failed", "err", herr)
-	} else if len(hits) > 0 {
-		if c.Metrics != nil {
-			c.Metrics.CurationDedupScore.Record(ctx, hits[0].Score)
+	} else {
+		var inScope []catalog.ScoredEntry
+		for _, h := range hits {
+			if h.Entry.InScope(inv.Environment, inv.Cluster) {
+				inScope = append(inScope, h)
+			}
 		}
-		// Log the score on EVERY dedup decision, not only when the gate fires.
-		//
-		// dup_score cannot be tuned by observation unless the below-threshold case is
-		// visible, and previously only the firing branch logged. A deployment where the
-		// gate never fires therefore produced no score data at all — and the
-		// curation_dedup_score histogram cannot fill that gap, because its lowest
-		// boundary above zero is 5, which is also the default threshold: every
-		// non-firing observation collapses into one bucket.
-		//
-		// Not hypothetical. On a ~50-entry catalog measured 2026-08-14 the BM25 scores
-		// run sub-1 (a live instant-recall hit scored 0.494) against the default
-		// dup_score of 5.0, so the gate is effectively inert: RunLore re-filed an entry
-		// for a fault the catalog already documented, under the same resource. Nothing
-		// in the operator's data could have told them what to set instead.
-		//
-		// Info rather than Debug: curation is infrequent (5 decisions in 30 days on that
-		// deployment), so this is a handful of lines, and it is the only way to answer
-		// "what should dup_score be?".
-		if hits[0].Score >= c.DupScore {
-			c.Log.Info("dedup: duplicates a catalog entry; not filing",
-				"entry", hits[0].Entry.Title, "path", hits[0].Entry.Path,
-				"score", hits[0].Score, "dup_score", c.DupScore)
-			return providers.Ref{}, nil
+		if len(inScope) > 0 {
+			if c.Metrics != nil {
+				c.Metrics.CurationDedupScore.Record(ctx, inScope[0].Score)
+			}
+			// Log the score on EVERY dedup decision, not only when the gate fires.
+			//
+			// dup_score cannot be tuned by observation unless the below-threshold case is
+			// visible, and previously only the firing branch logged. A deployment where the
+			// gate never fires therefore produced no score data at all — and the
+			// curation_dedup_score histogram cannot fill that gap, because its lowest
+			// boundary above zero is 5, which is also the default threshold: every
+			// non-firing observation collapses into one bucket.
+			//
+			// Not hypothetical. On a ~50-entry catalog measured 2026-08-14 the BM25 scores
+			// run sub-1 (a live instant-recall hit scored 0.494) against the default
+			// dup_score of 5.0, so the gate is effectively inert: RunLore re-filed an entry
+			// for a fault the catalog already documented, under the same resource. Nothing
+			// in the operator's data could have told them what to set instead.
+			//
+			// Info rather than Debug: curation is infrequent (5 decisions in 30 days on that
+			// deployment), so this is a handful of lines, and it is the only way to answer
+			// "what should dup_score be?".
+			if inScope[0].Score >= c.DupScore {
+				c.Log.Info("dedup: duplicates a catalog entry; not filing",
+					"entry", inScope[0].Entry.Title, "path", inScope[0].Entry.Path,
+					"score", inScope[0].Score, "dup_score", c.DupScore)
+				return providers.Ref{}, nil
+			}
+			c.Log.Info("dedup: top hit below dup_score; filing",
+				"top_entry", inScope[0].Entry.Title, "path", inScope[0].Entry.Path,
+				"score", inScope[0].Score, "dup_score", c.DupScore)
 		}
-		c.Log.Info("dedup: top hit below dup_score; filing",
-			"top_entry", hits[0].Entry.Title, "path", hits[0].Entry.Path,
-			"score", hits[0].Score, "dup_score", c.DupScore)
 	}
 	if n, ok, err := c.duplicateOpenPR(ctx, inv); err != nil {
 		c.Log.Warn("dedup: list open PRs failed", "err", err)
@@ -182,6 +193,9 @@ func (c *Curator) file(ctx context.Context, inv providers.Investigation, hits []
 	// 3. draft a merge-ready PR (labels: runlore + triggered; the curate agent
 	// later advances solved/resolved/ready-to-merge — Phase 2, not here)
 	entry := draftKBEntry(inv)
+	if c.ScopeEnvironments && inv.Environment != "" {
+		entry.Environments = []string{inv.Environment}
+	}
 	// Reviewer context: the finding is novel, so its BM25 neighborhood is
 	// precisely what the reviewer needs to double-check that call.
 	entry.Related = relatedEntries(hits)

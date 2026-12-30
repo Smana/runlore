@@ -117,7 +117,7 @@ func prRecord(pr providers.CuratedIssue, fp string, shares func([]string) bool) 
 // newest open PRs.
 func (c *Curator) records(inv providers.Investigation, fp string, prs []providers.CuratedIssue) []record {
 	shares := sharedResource(inv)
-	out := c.mergedRecords(fp, shares)
+	out := c.mergedRecords(inv, fp, shares)
 
 	prs = slices.Clone(prs)
 	slices.SortFunc(prs, func(a, b providers.CuratedIssue) int { return cmp.Compare(b.Number, a.Number) })
@@ -169,7 +169,7 @@ func (c *Curator) unfiledRecords(inv providers.Investigation, now time.Time) []r
 
 // mergedRecords are the catalog's own live entries that match. The one carrying the
 // finding's fingerprint leads, then the newest, so the cap drops the least likely.
-func (c *Curator) mergedRecords(fp string, shares func([]string) bool) []record {
+func (c *Curator) mergedRecords(inv providers.Investigation, fp string, shares func([]string) bool) []record {
 	lister, ok := c.Catalog.(entryLister)
 	if !ok {
 		return nil
@@ -186,7 +186,7 @@ func (c *Curator) mergedRecords(fp string, shares func([]string) bool) []record 
 	})
 	var out []record
 	for _, e := range entries {
-		if e.Commons || e.Status == "retired" || e.Status == "draft" {
+		if e.Commons || e.Status == "retired" || e.Status == "draft" || !e.InScope(inv.Environment, inv.Cluster) {
 			continue
 		}
 		refs := identityRefs(append([]string{e.Resource, e.AlertResource}, e.AffectedResources...)...)
