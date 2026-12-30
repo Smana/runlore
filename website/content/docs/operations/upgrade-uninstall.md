@@ -394,6 +394,15 @@ up to 33s): on shutdown it logs `msg="shutdown: stopping intake; draining in-fli
 stops accepting new work, and lets the in-flight investigation complete (25s). It then sends a waiting
 "Not investigated" message (3s) and gives waiting deliveries one last attempt (5s).
 
+### Multi-cluster upgrades
+
+Nothing changes on upgrade when `clusters:` is unset — single-cluster installs stay byte-identical.
+
+The `runlore-reader` chart (`oci://ghcr.io/smana/charts/runlore-reader`) is optional and only needed
+on remote clusters when `clusters.registry` is configured. Its chart version moves with the main
+`runlore` chart; upgrade `runlore-reader` on each remote cluster alongside `runlore` when you use
+multi-cluster routing so remote RBAC rules stay in sync.
+
 ## What persists across upgrades, restarts, and failover
 
 Alerts that wait to be investigated and messages that wait to be delivered live in memory only. After

@@ -18,6 +18,9 @@ unlocked.
 - **[MCP]({{< relref "mcp.md" >}})** — the extension layer in both directions: giving the
   investigation loop tools from external MCP servers, and exposing RunLore's own knowledge to
   other MCP clients.
+- **[Multi-Cluster]({{< relref "multi-cluster.md" >}})** — run one RunLore install across many
+  Kubernetes clusters: alert label routing, in-process authentication, network egress, signal and
+  knowledge scoping, and cluster health probes.
 
 Looking to wire one specific backend rather than read the whole reference? Each
 [Integration]({{< relref "/docs/integrations/_index.md" >}}) page carries the minimal config for

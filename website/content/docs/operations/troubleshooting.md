@@ -84,6 +84,23 @@ msg=incident alert=<name> severity=<sev> namespace=<ns> investigate=<bool> reaso
 | `runlore_investigations_completed_total{result="recurrence_suppressed"}` rising | this exact `TriggerKey` was conclusively answered less than `investigation.recurrence_cooldown` ago and fired again — suppressed: no model call, no notification, no ledger open; log: `msg="recurrence cooldown: suppressing re-investigation"` | expected noise control (opt-in, off by default) — raise/lower the cooldown, or accept it. A trigger that has **never** concluded is never suppressed this way; a standing 👎 re-arms it immediately. (A resolve does **not** re-arm the cooldown — it only clears a **silence**, a separate mechanism; see the `silenced` row below) |
 | `runlore_investigations_completed_total{result="silenced"}` rising | a human clicked the Slack 🔕 button, reacted 🔕 on Matrix, or typed `silence: <duration>` in an investigation thread on either transport, and the window hasn't lapsed — suppressed exactly like the recurrence cooldown: no model call, no notification, no ledger open; log: `msg="silenced by a human: skipping re-investigation"` | expected — this is exactly what the control is for (opt-in, off by default: `notify.slack.silence_button` / `notify.matrix.silence_reactions`). It never suppresses a **CRITICAL** firing; a colleague's 👎 (cast *after* the silence — newest human wins) or the incident resolving lifts it immediately, or wait for the window to expire. The 👎 escape needs a 👍/👎 control enabled on some transport (`notify.slack.feedback_buttons` / `notify.matrix.feedback_reactions`); with none, RunLore warns at startup and only the expiry, a CRITICAL firing and a resolve remain |
 
+**4. Running multi-cluster (`clusters.registry` set)?** Routing is fail-closed: RunLore never falls
+back to its local cluster when an alert cannot be routed. Unroutable alerts send a "Not
+investigated" message to chat with one of two reasons:
+
+| "Not investigated" reason | meaning | fix |
+|---|---|---|
+| `the alert carries none of the cluster labels (...)` | none of the label keys in `clusters.cluster_labels` (default `[cluster]`) was present on the alert | add a matching label in Alertmanager / Prometheus relabeling, or list the label key under `clusters.cluster_labels` |
+| `cluster "<name>" is not configured` | the alert's cluster label (for example `prod-a`) does not match any `name` in `clusters.registry` | add an entry for `<name>` to `clusters.registry`, or fix the label value on the alert |
+
+If routing succeeded but the investigation fails to read cluster state, run `lore clusters` to probe
+reachability and required RBAC permissions for every entry in `clusters.registry` (add `--exit-code`
+in scripts or CI to exit non-zero when any cluster is unreachable or missing permissions):
+
+```bash
+lore clusters --config /etc/runlore/runlore.yaml --exit-code
+```
+
 ---
 
 ## A GitOps failure didn't trigger an investigation

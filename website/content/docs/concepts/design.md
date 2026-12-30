@@ -482,6 +482,13 @@ KB git repo  ──syncer──►  local mirror  ──build──►  index:  
   **namespaced** Role over `rbac.controllerLogNamespaces` (default `flux-system`) — never cluster-wide.
   Cluster-wide `pods`/`events` *get/list* (pod status + event messages, not log bodies) stays in the
   ClusterRole because `pod_status`/`kube_events` triage arbitrary incident namespaces.
+- **Multi-cluster isolation.** When `clusters.registry` is configured, routing is **fail-closed**:
+  only listed clusters are ever read, and an alert for an unconfigured or unlabelled cluster never
+  falls back to the local cluster. Remote clusters use least-privilege read-only RBAC via the
+  `runlore-reader` chart (no `secrets`, no `configmaps`, namespaced `pods/log`). Every action's
+  target cluster is stamped server-side from the routed request — never from model output — and
+  cluster-mutating actions are restricted to the `in_cluster` entry with `actions.enabled: true`
+  (`revert_pr` remains allowed for any cluster).
 
 - **Secret redaction at the model and egress boundaries (`internal/redact`).** Secret-shaped values
   are masked at three trust boundaries before they can leave the cluster: the **incident text**

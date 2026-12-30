@@ -188,6 +188,31 @@ The chart's RBAC is scoped tightly (`deploy/helm/runlore/templates/rbac.yaml`):
   `kustomizations`/`helmreleases` over `rbac.actionNamespaces` — a bounded, opt-in blast radius that
   must mirror `config.actions.allow.namespaces`.
 
+## Multi-cluster isolation
+
+When `clusters.registry` is configured, three boundaries keep investigations and actions isolated
+per cluster:
+
+- **Fail-closed cluster routing.** Only clusters listed in `clusters.registry` are ever read —
+  including the local cluster, which must have an explicit `in_cluster` entry to be investigated.
+  An alert carrying none of `clusters.cluster_labels`, or naming a cluster not in the registry, is
+  **never** routed to the local cluster: it is dropped if the trigger policy would not investigate
+  it, or reported as "Not investigated" with the routing reason if it would. The registry entry's
+  `environment` overwrites the alert's environment label before the trigger policy runs, so an
+  untrusted alert label cannot promote or demote an incident's environment.
+- **Remote read-only RBAC (`runlore-reader`).** Remote clusters install the `runlore-reader` Helm
+  chart (`deploy/helm/runlore-reader`), whose default `ClusterRole` matches the main chart's
+  read-only rules — **no `secrets`, no `configmaps`, no wildcard resources**, and no write verbs.
+  `pods/log` stays namespace-scoped via per-namespace `Role`s over `podLogNamespaces` (default
+  `[flux-system]`).
+- **Executor guard and server-side cluster stamping.** Every `Action` has its `cluster` stamped
+  server-side from the routed request — never from model output — and carried into pending
+  approvals, approval cards, and the tamper-evident audit log. A guard in front of the cluster
+  executor refuses any cluster-mutating action whose cluster is not the `in_cluster` entry with
+  `actions.enabled: true`. Findings for clusters without actions enabled drop to `suggest` mode
+  with no Approve button. `revert_pr` skips the cluster guard and remains allowed for any cluster,
+  since it is a Git operation already gated by `allowed_repos` and server-observed commits.
+
 ## Log database limit
 
 `investigation.log_namespaces` limits what the log tools can read from VictoriaLogs, Loki,
