@@ -4,6 +4,7 @@ package investigate
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 // key identifies a waiting request; duplicate triggers with the same key coalesce.
 type key struct {
+	Cluster   string
 	Source    Source
 	Namespace string
 	Name      string
@@ -22,7 +24,13 @@ type key struct {
 }
 
 func keyOf(r Request) key {
-	return key{Source: r.Source, Namespace: r.Workload.Namespace, Name: r.Workload.Name, Title: r.Title}
+	return key{
+		Cluster:   r.Cluster,
+		Source:    r.Source,
+		Namespace: r.Workload.Namespace,
+		Name:      r.Workload.Name,
+		Title:     r.Title,
+	}
 }
 
 // GiveUp says why an accepted request will not be investigated.
@@ -35,6 +43,10 @@ const (
 	GaveUpRefused GiveUp = "refused"
 	// GaveUpNoSlot means the hourly cap left no slot in time.
 	GaveUpNoSlot GiveUp = "no_slot"
+	// GaveUpNoClusterLabel means a multi-cluster request arrived with no cluster label.
+	GaveUpNoClusterLabel GiveUp = "no_cluster_label"
+	// GaveUpClusterNotConfigured means the request targeted an unconfigured cluster.
+	GaveUpClusterNotConfigured GiveUp = "cluster_not_configured"
 )
 
 // retryWaits is the pause before each new try of a failed investigation: four tries in all.
@@ -97,10 +109,11 @@ type Queue struct {
 	// OnGiveUp is called, outside the queue's lock, for each request given up. Set it before Run.
 	OnGiveUp func(ctx context.Context, r Request, why GiveUp)
 
-	starts    *ratelimit.Window  // sliding-window start budget; nil = unlimited
-	maxWait   time.Duration      // how long the cap may hold a request back
-	metrics   *telemetry.Metrics // nil-safe; counters for started/throttled/dropped
-	throttled *ratelimit.Window  // 1-per-window guard: log.Warn at most once per window
+	starts     *ratelimit.Window            // sliding-window start budget; nil = unlimited
+	perCluster map[string]*ratelimit.Window // optional per-cluster sliding-window start caps
+	maxWait    time.Duration                // how long the cap may hold a request back
+	metrics    *telemetry.Metrics           // nil-safe; counters for started/throttled/dropped
+	throttled  *ratelimit.Window            // 1-per-window guard: log.Warn at most once per window
 }
 
 // NewQueue builds an investigation queue.
@@ -125,6 +138,35 @@ func (q *Queue) ConfigureRateLimit(starts *ratelimit.Window, maxWait time.Durati
 	q.metrics = m
 	if starts != nil {
 		q.throttled = ratelimit.New(1, starts.Window())
+	}
+}
+
+// ConfigureClusterLimits installs optional per-cluster sliding-window start caps.
+// Clusters absent from the map (or mapped to nil) are bounded only by the global cap.
+// Call before Run.
+func (q *Queue) ConfigureClusterLimits(perCluster map[string]*ratelimit.Window) {
+	if len(perCluster) == 0 {
+		q.perCluster = nil
+		return
+	}
+	cp := make(map[string]*ratelimit.Window, len(perCluster))
+	var firstWin time.Duration
+	for name, w := range perCluster {
+		if w == nil {
+			continue
+		}
+		cp[name] = w
+		if firstWin == 0 {
+			firstWin = w.Window()
+		}
+	}
+	if len(cp) == 0 {
+		q.perCluster = nil
+		return
+	}
+	q.perCluster = cp
+	if q.throttled == nil && firstWin > 0 {
+		q.throttled = ratelimit.New(1, firstWin)
 	}
 }
 
@@ -299,12 +341,12 @@ func (q *Queue) step(ctx context.Context) time.Duration {
 		q.mu.Unlock()
 		return -1
 	}
-	k, it, wait := q.nextLocked(now)
-	if it == nil {
+	hasReady, backoffWait := q.readyScanLocked(now)
+	if !hasReady {
 		q.mu.Unlock()
-		return wait
+		return backoffWait
 	}
-	if q.starts != nil && !q.starts.Allow() {
+	if q.starts != nil && q.starts.NextFree() > 0 {
 		late, wait := q.blockedLocked(ctx, now)
 		q.mu.Unlock()
 		q.maybeNotifyThrottle()
@@ -313,11 +355,57 @@ func (q *Queue) step(ctx context.Context) time.Duration {
 		}
 		return wait
 	}
+	k, it, late, wait, throttledAny := q.pickEligibleLocked(ctx, now)
+	if it == nil {
+		q.mu.Unlock()
+		if throttledAny {
+			q.maybeNotifyThrottle()
+		}
+		for _, r := range late {
+			q.giveUp(ctx, r, GaveUpNoSlot, nil)
+		}
+		if wait >= 0 {
+			return max(wait, minBlockedSleep)
+		}
+		return -1
+	}
+	// Acquire the per-cluster token first so a full cluster window never burns a
+	// global slot. If the global window rejects afterwards, refund the cluster token.
+	cw := q.perCluster[it.req.Cluster]
+	if cw != nil && !cw.Allow() {
+		q.mu.Unlock()
+		if throttledAny {
+			q.maybeNotifyThrottle()
+		}
+		for _, r := range late {
+			q.giveUp(ctx, r, GaveUpNoSlot, nil)
+		}
+		return minBlockedSleep
+	}
+	if q.starts != nil && !q.starts.Allow() {
+		if cw != nil {
+			cw.Refund()
+		}
+		globalLate, globalWait := q.blockedLocked(ctx, now)
+		late = append(late, globalLate...)
+		q.mu.Unlock()
+		q.maybeNotifyThrottle()
+		for _, r := range late {
+			q.giveUp(ctx, r, GaveUpNoSlot, nil)
+		}
+		return globalWait
+	}
 	q.inflight[k] = struct{}{}
 	it.blockedSince = time.Time{} // it got its slot: a later wait is a new one
 	req, seq := it.req, it.seq
 	q.mu.Unlock()
 
+	if throttledAny {
+		q.maybeNotifyThrottle()
+	}
+	for _, r := range late {
+		q.giveUp(ctx, r, GaveUpNoSlot, nil)
+	}
 	if q.metrics != nil {
 		q.metrics.InvestigationsStarted.Add(ctx, 1)
 	}
@@ -326,12 +414,9 @@ func (q *Queue) step(ctx context.Context) time.Duration {
 	return 0
 }
 
-// nextLocked picks the request to start: among the ready ones a critical one first,
-// then the one ready the longest. With none ready it returns the time until the
-// nearest next try, or a negative duration when there is nothing to wait for.
-func (q *Queue) nextLocked(now time.Time) (key, *item, time.Duration) {
-	var bestKey key
-	var best *item
+// readyScanLocked reports whether any non-inflight item is ready at now, and the
+// shortest backoff delay among items waiting for a retry (negative if none).
+func (q *Queue) readyScanLocked(now time.Time) (bool, time.Duration) {
 	wait := time.Duration(-1)
 	for k, it := range q.items {
 		if _, busy := q.inflight[k]; busy {
@@ -341,11 +426,60 @@ func (q *Queue) nextLocked(now time.Time) (key, *item, time.Duration) {
 			wait = sooner(wait, d)
 			continue
 		}
+		return true, wait
+	}
+	return false, wait
+}
+
+// pickEligibleLocked scans waiting requests without head-of-line blocking: items
+// whose cluster cap is full are tracked and expired independently while eligible
+// requests on other clusters remain selectable via before.
+func (q *Queue) pickEligibleLocked(ctx context.Context, now time.Time) (key, *item, []Request, time.Duration, bool) {
+	var bestKey key
+	var best *item
+	var late []Request
+	wait := time.Duration(-1)
+	throttledAny := false
+	for k, it := range q.items {
+		if _, busy := q.inflight[k]; busy {
+			continue // finish wakes Run when it is free again
+		}
+		if d := it.notBefore.Sub(now); d > 0 {
+			wait = sooner(wait, d)
+			continue
+		}
+		if cw := q.perCluster[it.req.Cluster]; cw != nil {
+			if d := cw.NextFree(); d > 0 {
+				throttledAny = true
+				if !it.throttled {
+					it.throttled = true
+					if q.metrics != nil {
+						q.metrics.InvestigationsThrottled.Add(ctx, 1)
+					}
+				}
+				if it.blockedSince.IsZero() {
+					it.blockedSince = now
+				}
+				if q.maxWait > 0 {
+					left := q.maxWait - now.Sub(it.blockedSince)
+					if left <= 0 {
+						late = append(late, it.req)
+						q.removeLocked(k, it.req)
+						continue
+					}
+					wait = sooner(wait, min(left, d))
+				} else {
+					wait = sooner(wait, d)
+				}
+				continue
+			}
+		}
+		it.blockedSince = time.Time{}
 		if best == nil || before(it, best) {
 			bestKey, best = k, it
 		}
 	}
-	return bestKey, best, wait
+	return bestKey, best, late, wait, throttledAny
 }
 
 // before reports whether a starts ahead of b.
@@ -407,7 +541,10 @@ func (q *Queue) blockedLocked(ctx context.Context, now time.Time) ([]Request, ti
 	if !waiting {
 		return late, -1
 	}
-	return late, max(sooner(wait, q.starts.NextFree()), minBlockedSleep)
+	if q.starts != nil {
+		wait = sooner(wait, q.starts.NextFree())
+	}
+	return late, max(wait, minBlockedSleep)
 }
 
 // finish records how a try ended.
@@ -430,6 +567,9 @@ func (q *Queue) finish(ctx context.Context, k key, seq uint64, err error) {
 	case err == nil: // a new firing arrived during the run
 		it.tries, it.readySince = 0, q.now()
 		it.notBefore, it.throttled = time.Time{}, false
+	case errors.Is(err, ErrClusterNotConfigured):
+		why = GaveUpClusterNotConfigured
+		q.removeLocked(k, req)
 	case providers.IsPermanent(err):
 		why = GaveUpRefused
 		q.removeLocked(k, req)

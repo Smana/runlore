@@ -168,11 +168,13 @@ func verifyRequest(r factory.Record) investigate.Request {
 		w = providers.Workload{Kind: kind, Name: name, Namespace: r.Namespace}
 	}
 	return investigate.Request{
-		Source:     investigate.SourceAlert,
-		Title:      "Verify the fix for " + r.Alert,
-		Workload:   w,
-		Reason:     fmt.Sprintf("the fix merged in #%d should have resolved this alert; check whether it still fires and why", r.PR),
-		TriggerKey: r.TriggerKey,
+		Source:      investigate.SourceAlert,
+		Title:       "Verify the fix for " + r.Alert,
+		Workload:    w,
+		Cluster:     r.Cluster,
+		Environment: r.Environment,
+		Reason:      fmt.Sprintf("the fix merged in #%d should have resolved this alert; check whether it still fires and why", r.PR),
+		TriggerKey:  r.TriggerKey,
 	}
 }
 

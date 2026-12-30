@@ -127,8 +127,18 @@ func New(cfg Config, out func([]investigate.Request)) *Coalescer {
 
 // key returns the correlation key for an incident. When CorrelationLabels are
 // set, the key is namespace + those label values. Otherwise it's the AM
-// groupKey, falling back to namespace/alertname.
+// groupKey, falling back to namespace/alertname. When r.Cluster is non-empty,
+// the key is prefixed with r.Cluster + "/" so incidents from different clusters
+// never coalesce.
 func (c *Coalescer) key(r investigate.Request) string {
+	k := c.baseKey(r)
+	if r.Cluster != "" {
+		return r.Cluster + "/" + k
+	}
+	return k
+}
+
+func (c *Coalescer) baseKey(r investigate.Request) string {
 	if len(c.cfg.CorrelationLabels) > 0 {
 		parts := make([]string, 0, len(c.cfg.CorrelationLabels))
 		anyPresent := false

@@ -4,6 +4,7 @@ package investigate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -19,6 +20,8 @@ import (
 // to run the investigation again (e.g. after more has happened, or to get a fresh
 // look). RunLore polls for it — it receives no inbound GitHub webhooks.
 const ReinvestigateLabel = "reinvestigate"
+
+const reinvestNoClusterComment = "RunLore skipped automatic re-investigation because this issue does not name a registered cluster. Run `lore investigate --cluster <name>` manually to target a specific cluster."
 
 // Reinvestigator polls the forge for issues labelled ReinvestigateLabel, re-runs
 // the investigation, posts the fresh findings as a comment, and flips the label to
@@ -72,6 +75,14 @@ func (r *Reinvestigator) pollOnce(ctx context.Context) {
 		req.Fingerprints = []string{fp}
 		inv, err := r.Run(ctx, req)
 		if err != nil {
+			if errors.Is(err, ErrClusterNotConfigured) {
+				r.Log.Warn("reinvestigate: skipped; issue names no registered cluster", "issue", is.Number, "err", err)
+				if cerr := r.Forge.CommentOnIssue(ctx, is.Number, reinvestNoClusterComment); cerr != nil {
+					r.Log.Warn("reinvestigate: skip comment failed", "issue", is.Number, "err", cerr)
+				}
+				_ = r.Forge.ReplaceLabel(ctx, is.Number, ReinvestigateLabel, "")
+				continue
+			}
 			r.Log.Warn("reinvestigate: run failed", "issue", is.Number, "err", err)
 			continue
 		}
