@@ -46,6 +46,7 @@ type Client struct {
 	messageField   string            // field TopMessages aggregates over; "" ⇒ defaultMessageField
 	nsField        string            // field the namespace limit filters on
 	namespaces     []string          // namespace limit; nil ⇒ none
+	enforceScope   bool              // enforce active signalscope.Scope.Logs as bool.filter terms
 	http           *http.Client
 
 	// msgFieldNotAggregatable is a sticky, one-shot latch: once the backend has

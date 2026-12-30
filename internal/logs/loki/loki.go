@@ -25,14 +25,15 @@ import (
 
 // Client queries a Grafana Loki backend.
 type Client struct {
-	baseURL    string
-	tokenEnv   string            // env var holding a bearer token; empty ⇒ no auth
-	headers    map[string]string // static extra request headers (e.g. X-Scope-OrgID)
-	maxLines   int               // per-query line cap (Loki `limit` param)
-	levelField string            // severity label Hits splits by; "" ⇒ defaultLevelField
-	nsField    string            // label the namespace limit matches on
-	namespaces []string          // namespace limit; nil ⇒ none
-	http       *http.Client
+	baseURL      string
+	tokenEnv     string            // env var holding a bearer token; empty ⇒ no auth
+	headers      map[string]string // static extra request headers (e.g. X-Scope-OrgID)
+	maxLines     int               // per-query line cap (Loki `limit` param)
+	levelField   string            // severity label Hits splits by; "" ⇒ defaultLevelField
+	nsField      string            // label the namespace limit matches on
+	namespaces   []string          // namespace limit; nil ⇒ none
+	enforceScope bool              // inject signalscope.Scope.Logs into every stream selector
+	http         *http.Client
 }
 
 // defaultMaxLines bounds the number of lines Query returns. Loki has no offset
