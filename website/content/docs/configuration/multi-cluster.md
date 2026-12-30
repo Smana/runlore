@@ -68,6 +68,14 @@ certificates may also be supplied inline with `ca_data`, which is mutually exclu
 `ca_file`; there is no `insecure` flag).
 
 ```yaml
+metrics:
+  url: http://vmselect.monitoring.svc.cluster.local:8481/select/0/prometheus
+  flavor: victoriametrics
+  scope: enforce
+logs:
+  provider: victorialogs
+  url: http://victorialogs.monitoring.svc.cluster.local:9428
+  scope: enforce
 clusters:
   cluster_labels: [target_cluster, cluster]
   max_investigations_per_hour: 20
