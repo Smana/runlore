@@ -159,6 +159,7 @@ func buildSharedTools(ctx context.Context, cfg *config.Config, model providers.M
 		} else {
 			flavor = m.DetectFlavor(ctx)
 		}
+		m.WithScopeEnforcement(cfg.Metrics.Scope == config.ScopeEnforce)
 		vm := flavor == prometheus.FlavorVictoriaMetrics
 		log.Info("metrics backend flavor", "flavor", string(m.Flavor()), "metricsql", vm)
 		tools = append(tools,
@@ -194,20 +195,24 @@ func buildSharedTools(ctx context.Context, cfg *config.Config, model providers.M
 		lf := cfg.Logs.Fields.ResolvedFor(provider)
 		var lg providers.LogsProvider
 		limit := cfg.Investigation.LogNamespaces // nil ⇒ no limit; the clients enforce it
+		enforceLogs := cfg.Logs.Scope == config.ScopeEnforce
 		dialect := investigate.DialectLogsQL
 		switch provider {
 		case config.LogsProviderLoki:
 			lg = loki.NewWithAuth(cfg.Logs.URL, cfg.Logs.TokenEnv, cfg.Logs.Headers).WithLevelField(lf.LevelField).
-				WithNamespaceLimit(lf.NamespaceField, limit)
+				WithNamespaceLimit(lf.NamespaceField, limit).
+				WithScopeEnforcement(enforceLogs)
 			dialect = investigate.DialectLogQL
 		case config.LogsProviderElasticsearch, config.LogsProviderOpenSearch:
 			lg = elasticsearch.NewWithAuth(cfg.Logs.URL, cfg.Logs.Index, cfg.Logs.TokenEnv, cfg.Logs.Headers).
 				WithLevelField(lf.LevelField).WithTimestampField(lf.TimestampField).WithMessageField(lf.MessageField).
-				WithNamespaceLimit(lf.NamespaceField, limit)
+				WithNamespaceLimit(lf.NamespaceField, limit).
+				WithScopeEnforcement(enforceLogs)
 			dialect = investigate.DialectElastic
 		default: // victorialogs — the shipped default
 			lg = victorialogs.NewWithAuth(cfg.Logs.URL, cfg.Logs.TokenEnv, cfg.Logs.Headers).WithLevelField(lf.LevelField).
-				WithNamespaceLimit(lf.NamespaceField, limit)
+				WithNamespaceLimit(lf.NamespaceField, limit).
+				WithScopeEnforcement(enforceLogs)
 		}
 		log.Info("logs backend provider", "provider", provider, "pinned", cfg.Logs.Provider != "")
 		flds := investigate.LogFields{

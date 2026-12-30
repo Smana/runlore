@@ -1590,6 +1590,8 @@ without `sts:TagSession` is denied.
 `token_env` (env var name for a bearer token — `Authorization: Bearer <token>` on every request),
 optional `headers` (static request headers, e.g. `X-Scope-OrgID: <tenant>` for multi-tenant
 backends; **not secret-safe over plain HTTP** — use `https` for public hosts),
+`metrics.scope` (`hint` default · `enforce`, requiring `metrics.flavor: victoriametrics` because
+Prometheus ignores `extra_label`), `logs.scope` (`hint` default · `enforce`),
 `telemetry` (`metrics_enabled`),
 `logging` (`format: text|json`, `level: debug|info|warn|error`, in any letter case), `leader_election` (`enabled`, `name`).
 

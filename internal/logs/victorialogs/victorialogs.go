@@ -21,19 +21,21 @@ import (
 	"github.com/Smana/runlore/internal/httpx"
 	"github.com/Smana/runlore/internal/logs"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/signalscope"
 )
 
 // Client queries a VictoriaLogs backend.
 type Client struct {
-	baseURL    string
-	tokenEnv   string            // env var holding a bearer token; empty ⇒ no auth
-	headers    map[string]string // static extra request headers (e.g. tenant header)
-	limit      int               // per-request page size
-	maxLines   int               // total cap across pages
-	levelField string            // hits-split severity field; "" ⇒ defaultLevelField
-	nsField    string            // field the namespace limit filters on
-	namespaces []string          // namespace limit; nil ⇒ none
-	http       *http.Client
+	baseURL      string
+	tokenEnv     string            // env var holding a bearer token; empty ⇒ no auth
+	headers      map[string]string // static extra request headers (e.g. tenant header)
+	limit        int               // per-request page size
+	maxLines     int               // total cap across pages
+	levelField   string            // hits-split severity field; "" ⇒ defaultLevelField
+	nsField      string            // field the namespace limit filters on
+	namespaces   []string          // namespace limit; nil ⇒ none
+	enforceScope bool              // inject signalscope.Scope.Logs as extra_filters
+	http         *http.Client
 }
 
 // defaultMaxLines bounds the total number of lines Query returns across pages.
@@ -81,6 +83,14 @@ func (c *Client) WithLevelField(field string) *Client {
 // own (see logs.Allowed), matched on field. A nil list sets no limit.
 func (c *Client) WithNamespaceLimit(field string, namespaces []string) *Client {
 	c.nsField, c.namespaces = field, namespaces
+	return c
+}
+
+// WithScopeEnforcement enables or disables cluster-scope enforcement via
+// VictoriaLogs extra_filters from signalscope.From(ctx). It returns the client
+// to allow fluent construction.
+func (c *Client) WithScopeEnforcement(on bool) *Client {
+	c.enforceScope = on
 	return c
 }
 
@@ -299,24 +309,36 @@ func (c *Client) postForm(ctx context.Context, path string, form url.Values) ([]
 	return body, nil
 }
 
-// newRequest is the one place a request is built, so the namespace limit and the
-// auth apply to every endpoint.
+// newRequest is the one place a request is built, so the namespace limit,
+// cluster scope, and auth apply to every endpoint.
 func (c *Client) newRequest(ctx context.Context, path string, form url.Values) (*http.Request, error) {
 	namespaces, limited, err := logs.Limit(ctx, c.nsField, c.namespaces)
 	if err != nil {
 		return nil, err
 	}
-	if limited {
+	sc, hasScope := signalscope.From(ctx)
+	scopeEnforced := c.enforceScope && hasScope && len(sc.Logs) > 0
+	if (limited || scopeEnforced) && strings.Contains(strings.ToLower(form.Get("query")), "stream_context") {
 		// stream_context re-reads whole streams without the extra filters.
-		if strings.Contains(strings.ToLower(form.Get("query")), "stream_context") {
+		if limited {
 			return nil, fmt.Errorf("log search refused: the stream_context pipe cannot be used under a namespace limit")
 		}
+		return nil, fmt.Errorf("log search refused: the stream_context pipe cannot be used under a cluster scope")
+	}
+	if limited {
 		values := make([]string, len(namespaces))
 		for i, ns := range namespaces {
 			values[i] = strconv.Quote(ns)
 		}
 		// VictoriaLogs applies extra_filters to the query and to all its sub-queries.
-		form.Set("extra_filters", strconv.Quote(c.nsField)+":in("+strings.Join(values, ",")+")")
+		form.Add("extra_filters", strconv.Quote(c.nsField)+":in("+strings.Join(values, ",")+")")
+	}
+	if scopeEnforced {
+		raw, err := json.Marshal(sc.Logs)
+		if err != nil {
+			return nil, fmt.Errorf("encode cluster scope filter: %w", err)
+		}
+		form.Add("extra_filters", string(raw))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, strings.NewReader(form.Encode()))
 	if err != nil {

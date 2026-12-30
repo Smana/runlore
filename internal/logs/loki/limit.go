@@ -6,12 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/Smana/runlore/internal/logs"
+	"github.com/Smana/runlore/internal/signalscope"
 )
 
 // WithNamespaceLimit limits every request to the given namespaces plus the incident's
@@ -21,29 +24,60 @@ func (c *Client) WithNamespaceLimit(field string, namespaces []string) *Client {
 	return c
 }
 
+// WithScopeEnforcement enables or disables automatic injection of the active
+// cluster's signalscope.Scope.Logs label matchers into every LogQL stream
+// selector. Returns the client for chaining.
+func (c *Client) WithScopeEnforcement(on bool) *Client {
+	c.enforceScope = on
+	return c
+}
+
 var labelName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
-// limit returns query with the namespace matcher added to every stream selector.
-// Loki has no request parameter for this, so the query itself is rewritten.
+// limit returns query with the namespace limit and/or cluster scope matchers
+// added to every stream selector. Loki has no request parameter for this, so
+// the query itself is rewritten.
 func (c *Client) limit(ctx context.Context, query string) (string, error) {
 	namespaces, limited, err := logs.Limit(ctx, c.nsField, c.namespaces)
-	if err != nil || !limited {
-		return query, err
-	}
-	if !labelName.MatchString(c.nsField) {
-		return "", fmt.Errorf("log search refused: %q is not a Loki label, so the namespace field cannot be matched", c.nsField)
-	}
-	matcher := c.nsField + "=" + strconv.Quote(namespaces[0])
-	if len(namespaces) > 1 {
-		quoted := make([]string, len(namespaces))
-		for i, ns := range namespaces {
-			quoted[i] = regexp.QuoteMeta(ns)
-		}
-		matcher = c.nsField + "=~" + strconv.Quote(strings.Join(quoted, "|"))
-	}
-	out, err := addMatcher(query, matcher)
 	if err != nil {
-		return "", fmt.Errorf("log search refused: a namespace limit is set and this query cannot be read with certainty: %w", err)
+		return "", err
+	}
+	sc, hasScope := signalscope.From(ctx)
+	scopeEnforced := c.enforceScope && hasScope && len(sc.Logs) > 0
+	if !limited && !scopeEnforced {
+		return query, nil
+	}
+
+	var matchers []string
+	if limited {
+		if !labelName.MatchString(c.nsField) {
+			return "", fmt.Errorf("log search refused: %q is not a Loki label, so the namespace field cannot be matched", c.nsField)
+		}
+		matcher := c.nsField + "=" + strconv.Quote(namespaces[0])
+		if len(namespaces) > 1 {
+			quoted := make([]string, len(namespaces))
+			for i, ns := range namespaces {
+				quoted[i] = regexp.QuoteMeta(ns)
+			}
+			matcher = c.nsField + "=~" + strconv.Quote(strings.Join(quoted, "|"))
+		}
+		matchers = append(matchers, matcher)
+	}
+	if scopeEnforced {
+		for _, k := range slices.Sorted(maps.Keys(sc.Logs)) {
+			if !labelName.MatchString(k) {
+				return "", fmt.Errorf("log search refused: %q is not a Loki label, so the cluster scope cannot be matched", k)
+			}
+			matchers = append(matchers, k+"="+strconv.Quote(sc.Logs[k]))
+		}
+	}
+
+	out, err := addMatcher(query, strings.Join(matchers, ", "))
+	if err != nil {
+		if limited {
+			return "", fmt.Errorf("log search refused: a namespace limit is set and this query cannot be read with certainty: %w", err)
+		}
+		return "", fmt.Errorf("log search refused: a cluster scope is enforced and this query cannot be read with certainty: %w", err)
 	}
 	return out, nil
 }

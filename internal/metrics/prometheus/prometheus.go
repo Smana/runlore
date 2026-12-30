@@ -8,15 +8,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Smana/runlore/internal/httpx"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/signalscope"
 )
 
 // Flavor identifies the metrics backend implementation behind the shared Prometheus
@@ -37,11 +40,12 @@ const (
 
 // Client queries a Prometheus-compatible metrics backend.
 type Client struct {
-	baseURL  string
-	tokenEnv string            // env var holding a bearer token; empty ⇒ no auth
-	headers  map[string]string // static extra request headers (e.g. tenant header)
-	flavor   Flavor            // backend flavor (auto-detected or config-pinned); "" ⇒ unknown/generic
-	http     *http.Client
+	baseURL      string
+	tokenEnv     string            // env var holding a bearer token; empty ⇒ no auth
+	headers      map[string]string // static extra request headers (e.g. tenant header)
+	flavor       Flavor            // backend flavor (auto-detected or config-pinned); "" ⇒ unknown/generic
+	enforceScope bool              // append VictoriaMetrics extra_label query params from signalscope
+	http         *http.Client
 }
 
 // New builds a client for a Prometheus/VictoriaMetrics base URL, unauthenticated.
@@ -78,6 +82,14 @@ func (c *Client) WithFlavor(f Flavor) *Client {
 	case FlavorPrometheus, FlavorVictoriaMetrics:
 		c.flavor = f
 	}
+	return c
+}
+
+// WithScopeEnforcement enables or disables VictoriaMetrics extra_label scope
+// enforcement on every HTTP request when the request context carries a
+// signalscope.Scope with Metrics labels. It returns the client for chaining.
+func (c *Client) WithScopeEnforcement(on bool) *Client {
+	c.enforceScope = on
 	return c
 }
 
@@ -247,14 +259,37 @@ func (c *Client) LabelValues(ctx context.Context, label string, matchers []strin
 	return out, nil
 }
 
-// getRaw performs a GET and returns the raw `data` field, for endpoints whose
-// data shape differs from the query result envelope (label values is a []string).
-func (c *Client) getRaw(ctx context.Context, path string, v url.Values) (json.RawMessage, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path+"?"+v.Encode(), nil)
+// newGetRequest builds a GET request for path and v, appending sorted
+// VictoriaMetrics extra_label query parameters from ctx's signalscope.Scope
+// when scope enforcement is enabled, and applying configured auth headers.
+func (c *Client) newGetRequest(ctx context.Context, path string, v url.Values) (*http.Request, error) {
+	q := v
+	if c.enforceScope {
+		if sc, ok := signalscope.From(ctx); ok && len(sc.Metrics) > 0 {
+			q = make(url.Values, len(v)+len(sc.Metrics))
+			for k, vals := range v {
+				q[k] = slices.Clone(vals)
+			}
+			for _, k := range slices.Sorted(maps.Keys(sc.Metrics)) {
+				q.Add("extra_label", k+"="+sc.Metrics[k])
+			}
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
 	c.setAuth(req)
+	return req, nil
+}
+
+// getRaw performs a GET and returns the raw `data` field, for endpoints whose
+// data shape differs from the query result envelope (label values is a []string).
+func (c *Client) getRaw(ctx context.Context, path string, v url.Values) (json.RawMessage, error) {
+	req, err := c.newGetRequest(ctx, path, v)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("metrics query: %w", err)
@@ -284,11 +319,10 @@ func (c *Client) getRaw(ctx context.Context, path string, v url.Values) (json.Ra
 }
 
 func (c *Client) get(ctx context.Context, path string, v url.Values) (*apiResponse, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path+"?"+v.Encode(), nil)
+	req, err := c.newGetRequest(ctx, path, v)
 	if err != nil {
 		return nil, err
 	}
-	c.setAuth(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("metrics query: %w", err)
