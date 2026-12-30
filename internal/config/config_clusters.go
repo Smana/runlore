@@ -124,11 +124,17 @@ func (e ClusterEntry) LogsScope() map[string]string {
 }
 
 // CloudFor returns the effective cloud configuration for this cluster entry:
-// e.Cloud when explicitly set, or a copy of top for an in_cluster entry when
-// top.Provider is non-empty. Returns nil when cloud tools are disabled for the entry.
+// a copy of e.Cloud when explicitly set with a non-empty Provider (nil if
+// e.Cloud is set with an empty Provider, explicitly disabling cloud tools),
+// or a copy of top for an in_cluster entry when top.Provider is non-empty.
+// Returns nil when cloud tools are disabled for the entry.
 func (e ClusterEntry) CloudFor(top Cloud) *Cloud {
 	if e.Cloud != nil {
-		return e.Cloud
+		if e.Cloud.Provider == "" {
+			return nil
+		}
+		cp := *e.Cloud
+		return &cp
 	}
 	if e.Auth.Type == ClusterAuthInCluster && top.Provider != "" {
 		cp := top
@@ -312,16 +318,20 @@ func validateClusterAuth(prefix string, e ClusterEntry, hasCAFile, hasCAData boo
 			}
 		}
 	}
-	return errs
-}
 
-func hasNonASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] > 0x7f {
-			return true
+	if e.Auth.Type != "" && e.Auth.Type != ClusterAuthBearerTokenFile && strings.TrimSpace(e.Auth.TokenFile) != "" {
+		errs = append(errs, fmt.Errorf("%s.auth.token_file must not be set for %s auth", prefix, e.Auth.Type))
+	}
+	if e.Auth.Type != "" && e.Auth.Type != ClusterAuthKubeconfig {
+		if strings.TrimSpace(e.Auth.Kubeconfig.Path) != "" {
+			errs = append(errs, fmt.Errorf("%s.auth.kubeconfig.path must not be set for %s auth", prefix, e.Auth.Type))
+		}
+		if strings.TrimSpace(e.Auth.Kubeconfig.Context) != "" {
+			errs = append(errs, fmt.Errorf("%s.auth.kubeconfig.context must not be set for %s auth", prefix, e.Auth.Type))
 		}
 	}
-	return false
+
+	return errs
 }
 
 func validateClusterServerURL(field, raw string) error {
@@ -336,7 +346,7 @@ func validateClusterServerURL(field, raw string) error {
 	if host == "" {
 		return fmt.Errorf("%s: host must not be empty", field)
 	}
-	if hasNonASCII(host) {
+	if !asciiHost(host) {
 		return fmt.Errorf("%s: host %q must be ASCII (use punycode if needed)", field, host)
 	}
 	if u.User != nil {
@@ -359,7 +369,7 @@ func validateClusterProxyURL(field, raw string) error {
 	if host == "" {
 		return fmt.Errorf("%s: host must not be empty", field)
 	}
-	if hasNonASCII(host) {
+	if !asciiHost(host) {
 		return fmt.Errorf("%s: host %q must be ASCII (use punycode if needed)", field, host)
 	}
 	if u.User != nil {

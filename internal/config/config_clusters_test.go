@@ -431,6 +431,132 @@ func TestClustersValidate(t *testing.T) {
 `,
 			wantErrs: []string{"cloud.role_arn"},
 		},
+		{
+			name: "invalid top-level cloud.provider does not swallow cluster errors",
+			yaml: `cloud:
+  provider: azure
+clusters:
+  registry:
+    - name: prod-a
+      environment: ""
+      server: http://prod-a.example.net:6443
+      auth:
+        type: eks
+      cloud:
+        provider: gcp
+`,
+			wantErrs: []string{
+				"cloud.provider",
+				"clusters.registry[0].environment",
+				"clusters.registry[0].server",
+				"clusters.registry[0].cloud.provider",
+				"clusters.registry[0].cloud.region",
+				"clusters.registry[0].cloud.cluster_name",
+				"clusters.registry[0].cloud.role_arn",
+			},
+		},
+		{
+			name: "invalid cluster cloud.provider does not swallow sibling cluster errors",
+			yaml: `clusters:
+  registry:
+    - name: prod-a
+      environment: ""
+      server: http://prod-a.example.net:6443
+      auth:
+        type: eks
+      cloud:
+        provider: azure
+`,
+			wantErrs: []string{
+				"clusters.registry[0].cloud.provider",
+				"clusters.registry[0].environment",
+				"clusters.registry[0].server",
+				"clusters.registry[0].cloud.region",
+			},
+		},
+		{
+			name: "eks with non-ASCII server host",
+			yaml: strings.Replace(validEKSClusterYAML, "https://prod-a-api.egress.svc.cluster.local:443", "https://api.münchen.example.net:443", 1),
+			wantErrs: []string{
+				"clusters.registry[0].server",
+				"ASCII",
+			},
+		},
+		{
+			name: "eks with conflicting auth.token_file",
+			yaml: strings.Replace(validEKSClusterYAML, "        type: eks\n", "        type: eks\n        token_file: /var/run/secrets/token\n", 1),
+			wantErrs: []string{
+				"clusters.registry[0].auth.token_file",
+			},
+		},
+		{
+			name: "eks with conflicting auth.kubeconfig",
+			yaml: strings.Replace(
+				validEKSClusterYAML,
+				"        type: eks\n",
+				"        type: eks\n        kubeconfig:\n          path: /etc/kc.yaml\n          context: ctx\n",
+				1,
+			),
+			wantErrs: []string{
+				"clusters.registry[0].auth.kubeconfig.path",
+				"clusters.registry[0].auth.kubeconfig.context",
+			},
+		},
+		{
+			name: "in_cluster with conflicting auth.token_file and auth.kubeconfig",
+			yaml: `clusters:
+  registry:
+    - name: local
+      environment: production
+      auth:
+        type: in_cluster
+        token_file: /var/run/token
+        kubeconfig:
+          path: /etc/kc.yaml
+          context: ctx
+`,
+			wantErrs: []string{
+				"clusters.registry[0].auth.token_file",
+				"clusters.registry[0].auth.kubeconfig.path",
+				"clusters.registry[0].auth.kubeconfig.context",
+			},
+		},
+		{
+			name: "bearer_token_file with conflicting auth.kubeconfig",
+			yaml: `clusters:
+  registry:
+    - name: prod-b
+      environment: production
+      server: https://prod-b.example.net:6443
+      ca_data: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t
+      auth:
+        type: bearer_token_file
+        token_file: /var/run/secrets/prod-b/token
+        kubeconfig:
+          path: /etc/kc.yaml
+          context: ctx
+`,
+			wantErrs: []string{
+				"clusters.registry[0].auth.kubeconfig.path",
+				"clusters.registry[0].auth.kubeconfig.context",
+			},
+		},
+		{
+			name: "kubeconfig with conflicting auth.token_file",
+			yaml: `clusters:
+  registry:
+    - name: prod-c
+      environment: production
+      auth:
+        type: kubeconfig
+        token_file: /var/run/token
+        kubeconfig:
+          path: /etc/kc.yaml
+`,
+			wantErrs: []string{
+				"clusters.registry[0].auth.token_file",
+			},
+		},
 	}
 
 	for _, row := range rows {
@@ -526,9 +652,20 @@ func TestClustersDefaults(t *testing.T) {
 	if got := (ClusterEntry{Auth: ClusterAuth{Type: ClusterAuthInCluster}}).CloudFor(Cloud{}); got != nil {
 		t.Errorf("in_cluster CloudFor(empty) = %+v, want nil", got)
 	}
-	override := &Cloud{Provider: CloudGCP, GCP: GCPCloudCfg{Project: "p1"}}
-	if got := (ClusterEntry{Auth: ClusterAuth{Type: ClusterAuthInCluster}, Cloud: override}).CloudFor(top); got != override {
-		t.Errorf("explicit Cloud CloudFor(top) = %+v, want %+v", got, override)
+	override := &Cloud{Provider: CloudGCP, Region: "europe-west1", GCP: GCPCloudCfg{Project: "p1"}}
+	gotOverride := (ClusterEntry{Auth: ClusterAuth{Type: ClusterAuthInCluster}, Cloud: override}).CloudFor(top)
+	if gotOverride == nil || *gotOverride != *override {
+		t.Errorf("explicit Cloud CloudFor(top) = %+v, want %+v", gotOverride, override)
+	}
+	if gotOverride == override {
+		t.Error("explicit Cloud CloudFor(top) returned pointer to original Cloud; want defensive copy")
+	}
+	gotOverride.Region = "mutated"
+	if override.Region != "europe-west1" {
+		t.Errorf("mutating CloudFor(top) result mutated entry.Cloud: Region = %q", override.Region)
+	}
+	if got := (ClusterEntry{Auth: ClusterAuth{Type: ClusterAuthInCluster}, Cloud: &Cloud{}}).CloudFor(top); got != nil {
+		t.Errorf("in_cluster with empty explicit Cloud CloudFor(top) = %+v, want nil", got)
 	}
 
 	topGitOps := GitOps{Engine: "flux"}

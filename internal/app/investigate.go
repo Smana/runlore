@@ -612,7 +612,15 @@ func BuildInvestigator(ctx context.Context, cfg *config.Config, deps *Deps, appr
 		return investigate.LogInvestigator{Log: log}, nil, nil, nil
 	}
 	model, tools, recall, cat := deps.Model, deps.Tools, deps.Recall, deps.Catalog
-	log.Info("using LLM investigator", "provider", ModelProvider(cfg), "model", cfg.Model.Model, "tools", len(tools))
+	if len(deps.Scopes) <= 1 {
+		totalTools := len(tools)
+		for _, sc := range deps.Scopes {
+			totalTools += len(sc.Tools)
+		}
+		log.Info("using LLM investigator", "provider", ModelProvider(cfg), "model", cfg.Model.Model, "tools", totalTools)
+	} else {
+		log.Info("using LLM investigator", "provider", ModelProvider(cfg), "model", cfg.Model.Model, "shared_tools", len(tools), "scopes", len(deps.Scopes))
+	}
 	notifier, err := BuildNotifier(cfg, threads, metrics, log)
 	if err != nil {
 		return nil, nil, nil, err

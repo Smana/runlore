@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package clusters
 
 import (
@@ -89,10 +91,14 @@ func NewRoleCache(base aws.Config, sessionName string, newSTS func(aws.Config) s
 	}
 }
 
-// Config returns an aws.Config scoped to region whose Credentials assume
-// roleARN via regional STS. Repeated calls for the same (roleARN, region)
-// return the cached config sharing a single aws.CredentialsCache.
+// Config returns an aws.Config scoped to region (defaulting to the base
+// config's region when empty) whose Credentials assume roleARN via regional
+// STS. Repeated calls for the same (roleARN, region) return the cached config
+// sharing a single aws.CredentialsCache.
 func (c *RoleCache) Config(roleARN, region string) aws.Config {
+	if region == "" {
+		region = c.base.Region
+	}
 	key := [2]string{roleARN, region}
 
 	c.mu.Lock()

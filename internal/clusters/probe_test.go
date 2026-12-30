@@ -1,10 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package clusters
 
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -12,7 +17,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/version"
 	fakediscovery "k8s.io/client-go/discovery/fake"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 )
 
@@ -54,32 +61,36 @@ func TestPermissionString(t *testing.T) {
 }
 
 func TestRequiredPermissionsFlux(t *testing.T) {
-	perms := RequiredPermissions("flux", []string{"flux-system", ""})
+	for _, engine := range []string{"", "flux"} {
+		t.Run("engine="+engine, func(t *testing.T) {
+			perms := RequiredPermissions(engine, []string{"flux-system", ""})
 
-	got := make(map[string]bool, len(perms))
-	for _, p := range perms {
-		if p.Resource == "secrets" || p.Resource == "configmaps" {
-			t.Fatalf("unexpected sensitive permission: %s", p)
-		}
-		if p.Group == "argoproj.io" {
-			t.Fatalf("unexpected argocd permission in flux set: %s", p)
-		}
-		got[p.String()] = true
-	}
+			got := make(map[string]bool, len(perms))
+			for _, p := range perms {
+				if p.Resource == "secrets" || p.Resource == "configmaps" {
+					t.Fatalf("unexpected sensitive permission: %s", p)
+				}
+				if p.Group == "argoproj.io" {
+					t.Fatalf("unexpected argocd permission in flux set: %s", p)
+				}
+				got[p.String()] = true
+			}
 
-	want := []string{
-		"list pods",
-		"list events",
-		"list nodes",
-		"watch kustomizations.kustomize.toolkit.fluxcd.io",
-		"watch helmreleases.helm.toolkit.fluxcd.io",
-		"list gitrepositories.source.toolkit.fluxcd.io",
-		"get pods/log in flux-system",
-	}
-	for _, w := range want {
-		if !got[w] {
-			t.Errorf("missing expected permission %q in %v", w, perms)
-		}
+			want := []string{
+				"list pods",
+				"list events",
+				"list nodes",
+				"watch kustomizations.kustomize.toolkit.fluxcd.io",
+				"watch helmreleases.helm.toolkit.fluxcd.io",
+				"list gitrepositories.source.toolkit.fluxcd.io",
+				"get pods/log in flux-system",
+			}
+			for _, w := range want {
+				if !got[w] {
+					t.Errorf("missing expected permission %q in %v", w, perms)
+				}
+			}
+		})
 	}
 }
 
@@ -257,5 +268,43 @@ func TestProbeSSARErrorStopsAndReportsUnreachable(t *testing.T) {
 				t.Errorf("SSAR calls = %d, want 2 (should stop at first error)", calls)
 			}
 		})
+	}
+}
+
+func TestProbeRespectsContextCancellation(t *testing.T) {
+	t.Parallel()
+
+	unblock := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-unblock:
+		}
+	}))
+	t.Cleanup(func() {
+		close(unblock)
+		srv.Close()
+	})
+
+	cs, err := kubernetes.NewForConfig(&rest.Config{Host: srv.URL})
+	if err != nil {
+		t.Fatalf("kubernetes.NewForConfig() error = %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	res := Probe(ctx, cs, "slow-cluster", RequiredPermissions("flux", nil))
+	elapsed := time.Since(start)
+
+	if res.Reachable {
+		t.Errorf("Reachable = true, want false")
+	}
+	if !errors.Is(res.Err, context.DeadlineExceeded) {
+		t.Errorf("Err = %v, want context.DeadlineExceeded", res.Err)
+	}
+	if elapsed > 2*time.Second {
+		t.Errorf("Probe took %v, expected prompt cancellation after 50ms timeout", elapsed)
 	}
 }

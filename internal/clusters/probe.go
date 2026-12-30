@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package clusters
 
 import (
@@ -65,7 +67,7 @@ func RequiredPermissions(engine string, podLogNamespaces []string) []Permission 
 	}
 
 	switch strings.ToLower(strings.TrimSpace(engine)) {
-	case "flux":
+	case "", "flux":
 		perms = append(perms,
 			Permission{Verb: "watch", Group: "kustomize.toolkit.fluxcd.io", Resource: "kustomizations"},
 			Permission{Verb: "watch", Group: "helm.toolkit.fluxcd.io", Resource: "helmreleases"},

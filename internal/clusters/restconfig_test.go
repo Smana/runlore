@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package clusters
 
 import (
@@ -386,6 +388,80 @@ users:
 	}
 	if !strings.Contains(err.Error(), "insecure-skip-tls-verify") || !strings.Contains(err.Error(), "insecure-cluster") {
 		t.Errorf("error = %q, want mention of insecure-skip-tls-verify and cluster name", err.Error())
+	}
+}
+
+func TestRestConfigRefusesNonHTTPSKubeconfigServer(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		server  string
+		wantSub string
+	}{
+		{
+			name:    "cleartext http",
+			server:  "http://127.0.0.1:6443",
+			wantSub: "must be https",
+		},
+		{
+			name:    "empty server",
+			server:  "",
+			wantSub: "must be https",
+		},
+		{
+			name:    "empty host",
+			server:  "https://:6443",
+			wantSub: "host must not be empty",
+		},
+		{
+			name:    "non-ASCII host",
+			server:  "https://api.münchen.example.net:6443",
+			wantSub: "must be ASCII",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			kc := fmt.Sprintf(`apiVersion: v1
+kind: Config
+current-context: ctx
+clusters:
+- name: c
+  cluster:
+    server: %q
+contexts:
+- name: ctx
+  context:
+    cluster: c
+    user: u
+users:
+- name: u
+  user:
+    token: secret-token
+`, tc.server)
+			path := writeTempFile(t, "kubeconfig", kc)
+
+			cfg, err := RestConfig(config.ClusterEntry{
+				Name: "prod-a",
+				Auth: config.ClusterAuth{
+					Type:       config.ClusterAuthKubeconfig,
+					Kubeconfig: config.ClusterKubeconfig{Path: path},
+				},
+			}, Sources{})
+
+			if err == nil {
+				t.Fatalf("RestConfig() error = nil, want refusal containing %q", tc.wantSub)
+			}
+			if cfg != nil {
+				t.Fatalf("RestConfig() returned non-nil config %+v on error", cfg)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Errorf("error = %q, want substring %q", err.Error(), tc.wantSub)
+			}
+		})
 	}
 }
 

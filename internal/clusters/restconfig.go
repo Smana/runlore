@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package clusters
 
 import (
@@ -135,12 +137,35 @@ func restConfigFromKubeconfig(e config.ClusterEntry) (*rest.Config, error) {
 	if clusterObj.InsecureSkipTLSVerify {
 		return nil, fmt.Errorf("cluster %q: kubeconfig context %q (cluster %q) sets insecure-skip-tls-verify, which is refused", e.Name, ctxName, ctxObj.Cluster)
 	}
+	if err := validateKubeconfigServerURL(e.Name, ctxName, ctxObj.Cluster, clusterObj.Server); err != nil {
+		return nil, err
+	}
 
 	cfg, err := clientcmd.NewNonInteractiveClientConfig(*raw, ctxName, &clientcmd.ConfigOverrides{}, nil).ClientConfig()
 	if err != nil {
 		return nil, fmt.Errorf("cluster %q: build client config for context %q: %w", e.Name, ctxName, err)
 	}
 	return cfg, nil
+}
+
+func validateKubeconfigServerURL(cluster, ctxName, kcCluster, raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("cluster %q: kubeconfig context %q (cluster %q) has invalid server URL: %w", cluster, ctxName, kcCluster, err)
+	}
+	if u.Scheme != "https" {
+		return fmt.Errorf("cluster %q: kubeconfig context %q (cluster %q) server scheme must be https, got %q", cluster, ctxName, kcCluster, u.Scheme)
+	}
+	host := u.Hostname()
+	if host == "" {
+		return fmt.Errorf("cluster %q: kubeconfig context %q (cluster %q) server host must not be empty", cluster, ctxName, kcCluster)
+	}
+	for i := 0; i < len(host); i++ {
+		if host[i] >= 0x80 {
+			return fmt.Errorf("cluster %q: kubeconfig context %q (cluster %q) server host %q must be ASCII", cluster, ctxName, kcCluster, host)
+		}
+	}
+	return nil
 }
 
 func restConfigEKS(e config.ClusterEntry, s Sources) (*rest.Config, error) {

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package clusters
 
 import (
@@ -106,6 +108,39 @@ func TestRoleCacheSeparatesRegions(t *testing.T) {
 	}
 	if len(fake.regions) != 2 || fake.regions[0] != "eu-central-1" || fake.regions[1] != "eu-west-1" {
 		t.Errorf("STS client regions = %v, want [eu-central-1 eu-west-1]", fake.regions)
+	}
+}
+
+func TestRoleCacheEmptyRegionInheritsBase(t *testing.T) {
+	t.Parallel()
+
+	const roleARN = "arn:aws:iam::111122223333:role/r"
+	fake := &fakeSTS{}
+	cache := NewRoleCache(aws.Config{Region: "us-east-1"}, SessionName("pod-0"), fake.factory)
+
+	cfgEmpty := cache.Config(roleARN, "")
+	cfgExplicit := cache.Config(roleARN, "us-east-1")
+
+	if cfgEmpty.Region != "us-east-1" {
+		t.Errorf("cfgEmpty.Region = %q, want %q", cfgEmpty.Region, "us-east-1")
+	}
+	if cfgExplicit.Region != "us-east-1" {
+		t.Errorf("cfgExplicit.Region = %q, want %q", cfgExplicit.Region, "us-east-1")
+	}
+
+	ctx := context.Background()
+	if _, err := cfgEmpty.Credentials.Retrieve(ctx); err != nil {
+		t.Fatalf("cfgEmpty.Credentials.Retrieve: %v", err)
+	}
+	if _, err := cfgExplicit.Credentials.Retrieve(ctx); err != nil {
+		t.Fatalf("cfgExplicit.Credentials.Retrieve: %v", err)
+	}
+
+	if got := len(fake.calls); got != 1 {
+		t.Fatalf("AssumeRole calls = %d, want 1 (empty region must share cache with explicit base.Region)", got)
+	}
+	if len(fake.regions) != 1 || fake.regions[0] != "us-east-1" {
+		t.Errorf("STS client regions = %v, want [us-east-1]", fake.regions)
 	}
 }
 
