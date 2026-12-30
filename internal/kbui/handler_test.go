@@ -302,3 +302,79 @@ func TestHandlerBearerAuth(t *testing.T) {
 		})
 	}
 }
+
+func TestKBUIShowsClusterBreakdown(t *testing.T) {
+	cat, _, now := setupTestCatalogAndLedger(t)
+
+	ledgerPath := filepath.Join(t.TempDir(), "cluster-outcomes.jsonl")
+	ledger, err := outcome.New(ledgerPath)
+	if err != nil {
+		t.Fatalf("outcome.New: %v", err)
+	}
+
+	// Open prod-b before prod-a to verify deterministic alphabetical ordering.
+	if err := ledger.Open(outcome.Event{
+		Fingerprint: "fp-b",
+		Kind:        "recall",
+		Entry:       "incidents/oom-worker.md",
+		Cluster:     "prod-b",
+		At:          now.Add(-4 * time.Hour),
+	}); err != nil {
+		t.Fatalf("open prod-b: %v", err)
+	}
+	if err := ledger.Open(outcome.Event{
+		Fingerprint: "fp-a",
+		Kind:        "recall",
+		Entry:       "incidents/oom-worker.md",
+		Cluster:     "prod-a",
+		At:          now.Add(-3 * time.Hour),
+	}); err != nil {
+		t.Fatalf("open prod-a: %v", err)
+	}
+	if _, _, err := ledger.Resolve("fp-a", now.Add(-2*time.Hour)); err != nil {
+		t.Fatalf("resolve prod-a: %v", err)
+	}
+
+	// Record a recall without Cluster on a second entry so ByCluster stays empty.
+	if err := ledger.Open(outcome.Event{
+		Fingerprint: "fp-nocluster",
+		Kind:        "recall",
+		Entry:       "playbooks/stale-cert.md",
+		At:          now.Add(-1 * time.Hour),
+	}); err != nil {
+		t.Fatalf("open nocluster: %v", err)
+	}
+
+	h := New(Options{
+		Catalog: cat,
+		Ledger:  ledger,
+		Now:     func() time.Time { return now },
+	})
+
+	t.Run("renders deterministic per-cluster breakdown", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/kb/entry/incidents/oom-worker.md", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		assertSecurityHeaders(t, rec)
+		body := rec.Body.String()
+		want := "<dt>By Cluster</dt><dd>prod-a 1/1 · prod-b 0/1</dd>"
+		if !strings.Contains(body, want) {
+			t.Errorf("entry page missing %q:\n%s", want, body)
+		}
+	})
+
+	t.Run("omits By Cluster when ByCluster is empty", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/kb/entry/playbooks/stale-cert.md", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		assertSecurityHeaders(t, rec)
+		body := rec.Body.String()
+		if strings.Contains(body, "By Cluster") {
+			t.Errorf("entry page unexpectedly contains By Cluster:\n%s", body)
+		}
+	})
+}

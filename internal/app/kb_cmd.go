@@ -355,16 +355,17 @@ func shortFP(fp string) string {
 // kbHit is the machine-readable search result (the CLI counterpart of the
 // kb_search MCP tool's hit shape, plus the optional ledger track record).
 type kbHit struct {
-	Path        string   `json:"path"`
-	Type        string   `json:"type,omitempty"`
-	Title       string   `json:"title"`
-	Description string   `json:"description,omitempty"`
-	Resource    string   `json:"resource,omitempty"`
-	Tags        []string `json:"tags,omitempty"`
-	Score       float64  `json:"score"`
-	LastSeen    string   `json:"last_seen,omitempty"` // frontmatter timestamp, RFC3339
-	Recalls     int      `json:"recalls,omitempty"`
-	Resolved    int      `json:"resolved,omitempty"`
+	Path        string                           `json:"path"`
+	Type        string                           `json:"type,omitempty"`
+	Title       string                           `json:"title"`
+	Description string                           `json:"description,omitempty"`
+	Resource    string                           `json:"resource,omitempty"`
+	Tags        []string                         `json:"tags,omitempty"`
+	Score       float64                          `json:"score"`
+	LastSeen    string                           `json:"last_seen,omitempty"` // frontmatter timestamp, RFC3339
+	Recalls     int                              `json:"recalls,omitempty"`
+	Resolved    int                              `json:"resolved,omitempty"`
+	ByCluster   map[string]outcome.ClusterCounts `json:"by_cluster,omitempty"`
 }
 
 func writeHitsJSON(w io.Writer, hits []catalog.ScoredEntry, counts map[string]outcome.Aggregate) error {
@@ -375,7 +376,7 @@ func writeHitsJSON(w io.Writer, hits []catalog.ScoredEntry, counts map[string]ou
 			Path: h.Entry.Path, Type: h.Entry.Type, Title: h.Entry.Title,
 			Description: h.Entry.Description, Resource: h.Entry.Resource, Tags: h.Entry.Tags,
 			Score: h.Score, LastSeen: h.Entry.Timestamp,
-			Recalls: agg.Recalls, Resolved: agg.Resolved,
+			Recalls: agg.Recalls, Resolved: agg.Resolved, ByCluster: agg.ByCluster,
 		})
 	}
 	enc := json.NewEncoder(w)
