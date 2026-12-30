@@ -131,7 +131,8 @@ func TestBuildGitOpsForEngineWithWatchState(t *testing.T) {
 			}
 			defer func() {
 				cancel()
-				for range events {
+				for ev := range events {
+					_ = ev
 				}
 			}()
 
