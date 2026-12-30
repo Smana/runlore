@@ -477,6 +477,25 @@ config:
   #   allow:
   #     - github.com/acme/*                  # every repo under the org
   #     # - gitlab.com/acme/infra-modules    # or an exact host/org/repo
+  # Multi-cluster registry (optional). Empty/unset keeps single-cluster mode.
+  # Each remote entry names its API server, optional proxy_url, TLS SNI override
+  # (tls_server_name) and auth/cloud config; see docs/configuration/multi-cluster.md.
+  # clusters:
+  #   cluster_labels: [cluster]
+  #   registry:
+  #     - name: prod-a
+  #       environment: production
+  #       server: https://api.prod-a.example.net
+  #       proxy_url: http://egress-proxy.platform.svc:3128   # optional http/https/socks5 proxy
+  #       tls_server_name: api.prod-a.example.net            # optional SNI override
+  #       ca_file: /etc/runlore-cluster-cas/prod-a.crt
+  #       auth:
+  #         type: eks
+  #       cloud:
+  #         provider: aws
+  #         region: eu-central-1
+  #         cluster_name: prod-a-eks
+  #         role_arn: arn:aws:iam::111122223333:role/runlore-reader
 
 # Secret-backed env vars (model API key, Slack webhook, Matrix token, GitHub key).
 # Reference an existing Secret — RunLore never inlines credentials.
@@ -768,7 +787,24 @@ networkPolicy:
     allowedCIDRs: []        # off-cluster endpoints on 443 (model API, git forge, observability), e.g. ["203.0.113.10/32"]
     namespaceSelectors: []  # in-cluster backends on 443, e.g. [{ matchLabels: { kubernetes.io/metadata.name: monitoring } }]
     apiServerCIDRs: []      # the Kubernetes API server endpoint(s) on 6443, e.g. ["10.0.0.1/32"]
-  extraEgress: []   # appended verbatim in BOTH modes — the escape hatch for anything custom
+  # Appended verbatim in BOTH modes — the escape hatch for anything custom.
+  # In strict mode (`networkPolicy.strict: true`), nothing opens automatically for
+  # `config.clusters.registry` (neither API servers nor proxy_url); declare explicit
+  # rules here. Note that `awsPodIdentity` only opens Cilium host :80 for
+  # 169.254.170.23, not AWS STS :443 (which needs its own egress rule in strict mode).
+  # Example — allow egress to an in-cluster proxy for remote cluster APIs:
+  #   extraEgress:
+  #     - to:
+  #         - namespaceSelector:
+  #             matchLabels:
+  #               kubernetes.io/metadata.name: platform
+  #           podSelector:
+  #             matchLabels:
+  #               app.kubernetes.io/name: egress-proxy
+  #       ports:
+  #         - protocol: TCP
+  #           port: 3128
+  extraEgress: []
   # Scope ingress to the webhook port. Empty (default) leaves it permissive
   # (no `from:` ⇒ all sources allowed) so installs don't break on upgrade.
   #
