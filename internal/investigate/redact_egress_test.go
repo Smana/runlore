@@ -89,6 +89,7 @@ var egressVerbatim = map[string]bool{
 	"Investigation.Fingerprint":    true, // deterministic alert dedup id
 	"Investigation.Fingerprints":   true, // coalesced batch dedup ids
 	"Investigation.TriggerKey":     true, // deterministic incident-identity dedup key
+	"Investigation.KnowledgeKey":   true, // deterministic knowledge-base dedup key
 	// Catalog paths and links of matched/prior entries.
 	"Investigation.Prior.EntryPath":                true,
 	"Investigation.MatchedKnowledge.Path":          true,
@@ -101,6 +102,7 @@ var egressVerbatim = map[string]bool{
 	"Investigation.RootCauses.Provenance.Kind":  true,
 	// Server-controlled action vocabulary, approval token, and server-derived revert target identifiers.
 	"Investigation.Actions.Op":                   true,
+	"Investigation.Actions.Cluster":              true,
 	"Investigation.Actions.ApprovalID":           true,
 	"Investigation.Actions.Revert.Repo":          true,
 	"Investigation.Actions.Revert.RepoURL":       true,

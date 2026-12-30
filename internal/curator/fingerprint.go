@@ -3,6 +3,7 @@
 package curator
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -196,9 +197,9 @@ func DupFingerprint(inv providers.Investigation) string {
 	if account := strings.TrimSpace(res.Account); account != "" && ref != "" {
 		ref += "@" + strings.ToLower(account)
 	}
-	if tk := strings.ToLower(strings.TrimSpace(inv.TriggerKey)); tk != "" {
-		// "trigger:" namespaces the key so a trigger value can never collide with a
-		// prose causeKey from the fallback path below.
+	if tk := strings.ToLower(strings.TrimSpace(cmp.Or(inv.KnowledgeKey, inv.TriggerKey))); tk != "" {
+		// "trigger:" namespaces the key so a trigger/knowledge key can never collide
+		// with a prose causeKey from the fallback path below.
 		sum := sha256.Sum256([]byte(ref + "|trigger:" + tk))
 		return hex.EncodeToString(sum[:])
 	}

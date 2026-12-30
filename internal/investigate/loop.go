@@ -943,6 +943,9 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 			}
 			resolveRevertTargets(&inv, observedChangesFrom(ctx), li.HostStyles, li.Log)
 			inv.Actions = li.reviewActions(ctx, inv.Actions)
+			for i := range inv.Actions {
+				inv.Actions[i].Cluster = req.Cluster
+			}
 			attachProvenance(&inv, observedChangesFrom(ctx), li.HostStyles)
 			// A submission produced only because the final step asked for it is a
 			// degraded verdict, not a genuine resolution — label it distinctly (mirrors
@@ -1669,6 +1672,7 @@ var redactionSkipTypes = map[reflect.Type]bool{
 var redactionSkipField = map[string]bool{
 	"Investigation.Verdict":        true, // server-controlled classification enum
 	"Action.Op":                    true, // server-controlled executable-operation enum
+	"Action.Cluster":               true, // server-stamped resolved cluster registry name
 	"Action.ApprovalID":            true, // server-generated approval token
 	"RevertTarget.Repo":            true, // server-derived allowlisted repo path
 	"RevertTarget.RepoURL":         true, // server-derived normalized HTTPS repo URL
@@ -1691,6 +1695,7 @@ var redactionSkipField = map[string]bool{
 	"Investigation.Fingerprint":    true, // deterministic alert dedup id
 	"Investigation.Fingerprints":   true, // coalesced batch dedup ids
 	"Investigation.TriggerKey":     true, // deterministic incident-identity dedup key
+	"Investigation.KnowledgeKey":   true, // deterministic knowledge-base dedup key
 }
 
 // redactStrings recursively walks v and applies redact.Secrets to every settable
@@ -1776,6 +1781,7 @@ func stampRequestFacts(inv *providers.Investigation, req Request) {
 	inv.Fingerprint = req.Fingerprint   // originating alert id, for outcome-ledger attribution
 	inv.Fingerprints = req.Fingerprints // coalesced batch ids; one open per constituent alert
 	inv.TriggerKey = req.TriggerKey     // deterministic dedup key stamped at trigger time (#137)
+	inv.KnowledgeKey = cmp.Or(req.KnowledgeKey, req.TriggerKey)
 	inv.Severity = req.Severity
 	inv.Environment = req.Environment
 	inv.Cluster = cmp.Or(req.Cluster, req.Labels["cluster"])
@@ -1787,6 +1793,9 @@ func stampRequestFacts(inv *providers.Investigation, req Request) {
 	// what makes a correctly-investigated entry unrecallable from its own alert.
 	inv.AlertResource = req.Workload
 	inv.StartedAt = req.At
+	for i := range inv.Actions {
+		inv.Actions[i].Cluster = req.Cluster
+	}
 }
 
 // stampMatchedKnowledge records, on a completed full-loop investigation, the strongest
