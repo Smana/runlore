@@ -134,10 +134,11 @@ func (s Scope) HintLine() string {
 }
 
 // Flag returns a warning note when seen contains non-empty values for key that
-// differ from want. It ignores empty elements in seen and returns "" when want
-// is empty, no non-empty values remain, or the only remaining value is want.
+// differ from want. It ignores empty elements in seen and returns "" when key
+// or want is empty, no non-empty values remain, or the only remaining value is
+// want.
 func Flag(key string, seen []string, want string) string {
-	if want == "" {
+	if key == "" || want == "" {
 		return ""
 	}
 	vals := make([]string, 0, len(seen))

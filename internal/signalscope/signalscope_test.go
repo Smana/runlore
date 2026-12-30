@@ -249,6 +249,13 @@ func TestFlag(t *testing.T) {
 			want: "",
 			exp:  "",
 		},
+		{
+			name: "empty key",
+			key:  "",
+			seen: []string{"prod-us"},
+			want: "prod-eu",
+			exp:  "",
+		},
 	}
 
 	for _, tc := range tests {

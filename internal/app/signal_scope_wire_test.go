@@ -20,7 +20,7 @@ import (
 	"github.com/Smana/runlore/internal/signalscope"
 )
 
-func findTool(t *testing.T, tools []investigate.Tool, name string) investigate.Tool {
+func findSignalTool(t *testing.T, tools []investigate.Tool, name string) investigate.Tool {
 	t.Helper()
 	for _, tool := range tools {
 		if tool.Name() == name {
@@ -69,7 +69,7 @@ func TestSignalScopeWiring(t *testing.T) {
 				cfg.Metrics.Scope = tc.scope
 
 				tools, _, _ := buildSharedTools(context.Background(), cfg, nil, nil, slog.New(slog.DiscardHandler))
-				tool := findTool(t, tools, "query_metrics")
+				tool := findSignalTool(t, tools, "query_metrics")
 
 				ctx := signalscope.With(context.Background(), signalscope.Scope{
 					Cluster: "prod-a",
@@ -132,7 +132,7 @@ func TestSignalScopeWiring(t *testing.T) {
 				cfg.Logs.Scope = tc.scope
 
 				tools, _, _ := buildSharedTools(context.Background(), cfg, nil, nil, slog.New(slog.DiscardHandler))
-				tool := findTool(t, tools, "query_logs")
+				tool := findSignalTool(t, tools, "query_logs")
 
 				ctx := signalscope.With(context.Background(), signalscope.Scope{
 					Cluster: "prod-a",
@@ -189,7 +189,7 @@ func TestSignalScopeWiring(t *testing.T) {
 				cfg.Logs.Scope = tc.scope
 
 				tools, _, _ := buildSharedTools(context.Background(), cfg, nil, nil, slog.New(slog.DiscardHandler))
-				tool := findTool(t, tools, "query_logs")
+				tool := findSignalTool(t, tools, "query_logs")
 
 				ctx := signalscope.With(context.Background(), signalscope.Scope{
 					Cluster: "prod-a",
@@ -263,7 +263,7 @@ func TestSignalScopeWiring(t *testing.T) {
 				cfg.Logs.Scope = tc.scope
 
 				tools, _, _ := buildSharedTools(context.Background(), cfg, nil, nil, slog.New(slog.DiscardHandler))
-				tool := findTool(t, tools, "query_logs")
+				tool := findSignalTool(t, tools, "query_logs")
 
 				ctx := signalscope.With(context.Background(), signalscope.Scope{
 					Cluster: "prod-a",

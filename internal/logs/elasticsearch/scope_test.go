@@ -162,6 +162,32 @@ func TestElasticsearchScopeKeywordSubfield(t *testing.T) {
 			t.Errorf("_search calls = %d, want 0", st.searchCalls)
 		}
 	})
+
+	t.Run("cluster-scope-only refusal does not mention namespace limit when nsField matches", func(t *testing.T) {
+		caps := `{"fields":{"cluster":{"text":{}}}}`
+		st, srv := newScopeTestServer(t, caps)
+
+		c := New(srv.URL, "logs-*").
+			WithNamespaceLimit("cluster", nil).
+			WithScopeEnforcement(true)
+		ctx := signalscope.With(context.Background(), signalscope.Scope{
+			Cluster: "prod-a",
+			Logs:    map[string]string{"cluster": "prod-a"},
+		})
+		_, err := c.Query(ctx, "error", providers.TimeWindow{})
+		if err == nil {
+			t.Fatal("expected refusal error for text-only scope field, got nil")
+		}
+		if strings.Contains(err.Error(), "namespace limit") {
+			t.Errorf("cluster-scope-only refusal unexpectedly mentioned namespace limit: %v", err)
+		}
+		if !strings.Contains(err.Error(), "exact filtering cannot be enforced") {
+			t.Errorf("unexpected error: %v", err)
+		}
+		if st.searchCalls != 0 {
+			t.Errorf("_search calls = %d, want 0", st.searchCalls)
+		}
+	})
 }
 
 func TestElasticsearchScopeQuoting(t *testing.T) {
@@ -242,4 +268,67 @@ func TestElasticsearchNoScopeOrEnforcementUnchanged(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestElasticsearchFieldNamesRefusedUnderClusterScope(t *testing.T) {
+	caps := `{"fields":{"cluster":{"keyword":{}},"message":{"text":{}}}}`
+
+	t.Run("refused when enforceScope active with logs scope", func(t *testing.T) {
+		st, srv := newScopeTestServer(t, caps)
+		c := New(srv.URL, "logs-*").WithScopeEnforcement(true)
+		ctx := signalscope.With(context.Background(), signalscope.Scope{
+			Cluster: "prod-a",
+			Logs:    map[string]string{"cluster": "prod-a"},
+		})
+
+		_, err := c.FieldNames(ctx, "", providers.TimeWindow{})
+		if err == nil {
+			t.Fatal("FieldNames() = nil, want refusal error")
+		}
+		if !strings.Contains(err.Error(), "field discovery is disabled under a cluster scope (use query_logs directly)") {
+			t.Errorf("unexpected error: %v", err)
+		}
+		if st.fieldCapsCalls != 0 {
+			t.Errorf("_field_caps calls = %d, want 0", st.fieldCapsCalls)
+		}
+	})
+
+	t.Run("allowed when enforceScope is false", func(t *testing.T) {
+		st, srv := newScopeTestServer(t, caps)
+		c := New(srv.URL, "logs-*").WithScopeEnforcement(false)
+		ctx := signalscope.With(context.Background(), signalscope.Scope{
+			Cluster: "prod-a",
+			Logs:    map[string]string{"cluster": "prod-a"},
+		})
+
+		fields, err := c.FieldNames(ctx, "", providers.TimeWindow{})
+		if err != nil {
+			t.Fatalf("FieldNames() unexpected error: %v", err)
+		}
+		if len(fields) == 0 {
+			t.Fatal("FieldNames() returned no fields")
+		}
+		if st.fieldCapsCalls != 1 {
+			t.Errorf("_field_caps calls = %d, want 1", st.fieldCapsCalls)
+		}
+	})
+
+	t.Run("allowed when enforceScope active without logs scope", func(t *testing.T) {
+		st, srv := newScopeTestServer(t, caps)
+		c := New(srv.URL, "logs-*").WithScopeEnforcement(true)
+		ctx := signalscope.With(context.Background(), signalscope.Scope{
+			Cluster: "prod-a",
+		})
+
+		fields, err := c.FieldNames(ctx, "", providers.TimeWindow{})
+		if err != nil {
+			t.Fatalf("FieldNames() unexpected error: %v", err)
+		}
+		if len(fields) == 0 {
+			t.Fatal("FieldNames() returned no fields")
+		}
+		if st.fieldCapsCalls != 1 {
+			t.Errorf("_field_caps calls = %d, want 1", st.fieldCapsCalls)
+		}
+	})
 }

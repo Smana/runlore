@@ -42,7 +42,9 @@ func (c *Client) limit(ctx context.Context, body map[string]any) (map[string]any
 	}
 
 	var fields []string
+	var nsField string
 	if limited {
+		nsField = c.nsField
 		fields = append(fields, c.nsField)
 	}
 	var scopeKeys []string
@@ -51,7 +53,7 @@ func (c *Client) limit(ctx context.Context, body map[string]any) (map[string]any
 		fields = append(fields, scopeKeys...)
 	}
 
-	resolved, err := c.exactFields(ctx, fields)
+	resolved, err := c.exactFields(ctx, fields, nsField)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +81,7 @@ func (c *Client) limit(ctx context.Context, body map[string]any) (map[string]any
 // values, querying _field_caps in a single batched round-trip. On analysed
 // text, a filter for "apps" would also match "team-apps". It asks on every
 // search, because a new index may bring a new mapping.
-func (c *Client) exactFields(ctx context.Context, fields []string) (map[string]string, error) {
+func (c *Client) exactFields(ctx context.Context, fields []string, nsField string) (map[string]string, error) {
 	if len(fields) == 0 {
 		return map[string]string{}, nil
 	}
@@ -118,7 +120,7 @@ func (c *Client) exactFields(ctx context.Context, fields []string) (map[string]s
 		case len(fc.Fields[keyword]) > 0 && exact(keyword):
 			resolved[f] = keyword
 		default:
-			if c.nsField != "" && f == c.nsField {
+			if nsField != "" && f == nsField {
 				return nil, fmt.Errorf("log search refused: field %q is not a keyword field, so the namespace limit cannot be enforced on it", f)
 			}
 			return nil, fmt.Errorf("log search refused: field %q is not a keyword field, so exact filtering cannot be enforced on it", f)

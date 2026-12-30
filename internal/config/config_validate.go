@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"path/filepath"
@@ -1124,10 +1125,25 @@ func (c *Config) validateCurate() error {
 	return nil
 }
 
+// promLabelName matches a valid Prometheus/VictoriaMetrics label name.
+var promLabelName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+
 // validateMetrics checks the metrics backend settings.
 func (c *Config) validateMetrics() error {
 	if c.Metrics.Scope == ScopeEnforce && c.Metrics.Flavor != MetricsFlavorVictoriaMetric {
 		return errors.New("metrics.scope: enforce needs metrics.flavor: victoriametrics (Prometheus ignores extra_label, so the scope would not apply)")
+	}
+	if c.Metrics.Scope == ScopeEnforce {
+		for i, e := range c.Clusters.Registry {
+			for _, k := range slices.Sorted(maps.Keys(e.Scope.Metrics)) {
+				if strings.TrimSpace(k) == "" {
+					continue
+				}
+				if !promLabelName.MatchString(k) {
+					return fmt.Errorf("clusters.registry[%d].scope.metrics: label key %q is not a valid Prometheus label name (must match ^[a-zA-Z_][a-zA-Z0-9_]*$)", i, k)
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -1144,6 +1160,18 @@ func (c *Config) validateLogs() error {
 	}
 	if err := c.validateLogNamespaces(); err != nil {
 		return err
+	}
+	if c.Logs.Scope == ScopeEnforce && c.Logs.Provider == LogsProviderLoki {
+		for i, e := range c.Clusters.Registry {
+			for _, k := range slices.Sorted(maps.Keys(e.Scope.Logs)) {
+				if strings.TrimSpace(k) == "" {
+					continue
+				}
+				if !lokiLabelName.MatchString(k) {
+					return fmt.Errorf("clusters.registry[%d].scope.logs: label key %q is not a valid Loki label name (must match ^[a-zA-Z_][a-zA-Z0-9_]*$)", i, k)
+				}
+			}
+		}
 	}
 	// logs.index goes straight into the request PATH
 	// (internal/logs/elasticsearch.Client.indexPath). The client escapes it, so a

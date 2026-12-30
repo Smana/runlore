@@ -29,6 +29,7 @@ import (
 	"github.com/Smana/runlore/internal/httpx"
 	"github.com/Smana/runlore/internal/logs"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/signalscope"
 )
 
 // Client queries an Elasticsearch or OpenSearch backend over the classic
@@ -718,11 +719,17 @@ func collapseNums(msg string) string { return reNumToken.ReplaceAllString(msg, "
 // documented as a parity caveat on the docs page. Results are sorted
 // alphabetically for determinism (field_caps has no frequency signal to order
 // by).
-// Refused under a namespace limit: the mapping covers every namespace's documents.
+// Refused under a namespace limit or enforced cluster scope: the mapping covers
+// every namespace's and cluster's documents.
 func (c *Client) FieldNames(ctx context.Context, _ string, _ providers.TimeWindow) ([]providers.FieldCount, error) {
 	if _, limited := logs.Allowed(ctx, c.namespaces); limited {
 		return nil, errors.New("field discovery is refused under a namespace limit, because the index mapping cannot be filtered; " +
 			"run query_logs and read the fields of the returned lines")
+	}
+	if c.enforceScope {
+		if sc, ok := signalscope.From(ctx); ok && len(sc.Logs) > 0 {
+			return nil, errors.New("field discovery is disabled under a cluster scope (use query_logs directly)")
+		}
 	}
 	body, err := c.fieldCaps(ctx, "*")
 	if err != nil {
