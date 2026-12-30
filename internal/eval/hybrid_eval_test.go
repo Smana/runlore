@@ -129,7 +129,7 @@ Upstream TLS certificate expired.
 	}
 }
 
-// TestExamplesEvalCasesLoad validates that all 17 hermetic replay cases under
+// TestExamplesEvalCasesLoad validates that all 18 hermetic replay cases under
 // examples/eval/ load cleanly, declare valid source groups when ground_truth is
 // present, and build any referenced catalog fixtures without error.
 func TestExamplesEvalCasesLoad(t *testing.T) {
@@ -137,8 +137,8 @@ func TestExamplesEvalCasesLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load examples/eval: %v", err)
 	}
-	if len(cases) != 17 {
-		t.Fatalf("expected 17 replay cases in examples/eval, got %d", len(cases))
+	if len(cases) != 18 {
+		t.Fatalf("expected 18 replay cases in examples/eval, got %d", len(cases))
 	}
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {

@@ -84,16 +84,26 @@ func (cr *ComparisonRunner) RunCases(ctx context.Context, cases []Case, n int) [
 
 func (cr *ComparisonRunner) runOnce(ctx context.Context, c Case) ComparedRun {
 	rec := &Recorder{}
-	tools := make([]investigate.Tool, 0, len(c.Tools))
+	caseTools := make([]investigate.Tool, 0, len(c.Tools))
 	for name, output := range c.Tools {
-		tools = append(tools, staticTool{name: name, output: output})
+		caseTools = append(caseTools, staticTool{name: name, output: output})
+	}
+	wrappedTools := wrap(caseTools, rec)
+	req, scopes, err := c.routeAndScope(wrappedTools)
+	if err != nil {
+		return ComparedRun{Result: Result{Name: c.Name, Missing: []string{noteInvestigationError + err.Error()}}}
+	}
+	var sharedTools []investigate.Tool
+	if scopes == nil {
+		sharedTools = wrappedTools
 	}
 	var got providers.Investigation
 	done := false
 	li := &investigate.LoopInvestigator{
-		Model: cr.Model,
-		Tools: wrap(tools, rec),
-		Log:   cr.Log,
+		Model:  cr.Model,
+		Tools:  sharedTools,
+		Scopes: scopes,
+		Log:    cr.Log,
 		// Identical ceilings for every entry — see ComparisonRunner.Spend.
 		MaxTokensPerInvestigation: cr.Spend.MaxTokensPerInvestigation,
 		MaxCostPerInvestigation:   cr.Spend.MaxCostPerInvestigation,
@@ -103,7 +113,6 @@ func (cr *ComparisonRunner) runOnce(ctx context.Context, c Case) ComparedRun {
 			got, done = inv, true
 		},
 	}
-	req := investigate.Request{Source: investigate.SourceAlert, Title: c.DisplayName(), Message: c.Prompt}
 	if err := li.Investigate(ctx, req); err != nil {
 		return ComparedRun{Result: Result{Name: c.Name, Missing: []string{noteInvestigationError + err.Error()}}}
 	}
@@ -111,7 +120,9 @@ func (cr *ComparisonRunner) runOnce(ctx context.Context, c Case) ComparedRun {
 		return ComparedRun{Result: Result{Name: c.Name, Missing: []string{"no findings (loop did not submit)"}}}
 	}
 
-	run := ComparedRun{Result: Score(c.Name, got, c.Expected)}
+	res := Score(c.Name, got, c.Expected)
+	res.finding = &got
+	run := ComparedRun{Result: res}
 	if c.GroundTruth != nil && len(c.GroundTruth.ExpectedSources) > 0 {
 		run.HasCoverage = true
 		run.Coverage = ScoreCoverage(c.GroundTruth.ExpectedSources, c.GroundTruth.OptionalSources, rec.Calls())

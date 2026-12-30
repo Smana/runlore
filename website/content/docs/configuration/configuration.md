@@ -1520,11 +1520,9 @@ source_repos:
 ### Clusters
 
 The `clusters:` block registers Kubernetes clusters RunLore can connect to. When `clusters.registry`
-is unset (default), RunLore operates in single-cluster mode against the local cluster.
-
-> **Status:** `lore serve` (and `lore config check`) refuses `clusters.registry` until multi-cluster
-> alert routing lands. `lore investigate --cluster`, `lore status --cluster`, and `lore clusters`
-> read it now.
+is unset (default), RunLore operates in single-cluster mode against the local cluster. See
+[Multi-Cluster]({{< relref "multi-cluster.md" >}}) for alert routing, remote RBAC, egress, signal
+scoping, and knowledge scoping.
 
 ```yaml
 clusters:

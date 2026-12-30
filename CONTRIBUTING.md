@@ -309,12 +309,12 @@ is not on `main`, because the chart workflow refuses a tag that differs from the
 ```bash
 V=0.21.0-rc.1
 git fetch origin && git switch -c release/v$V origin/main
-sed -i -E "s/^(version|appVersion): .*/\1: $V/" deploy/helm/runlore/Chart.yaml
+sed -i -E "s/^(version|appVersion): .*/\1: $V/" deploy/helm/runlore/Chart.yaml deploy/helm/runlore-reader/Chart.yaml
 git commit -am "chore(release): v$V"
 git tag v$V && git push origin release/v$V v$V
 ```
 
-The candidate gets a signed image, a signed chart and a GitHub **pre-release**. The `latest` and
+The candidate gets a signed image, signed charts and a GitHub **pre-release**. The `latest` and
 `{major}.{minor}` image tags do not move, and release-please ignores it. Do not merge the branch.
 
 ### One-time setup (required): the `RELEASE_PLEASE_TOKEN` PAT

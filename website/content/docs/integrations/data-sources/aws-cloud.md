@@ -15,8 +15,38 @@ keys.
 cloud:
   provider: aws
   region: eu-west-3
-  cluster_name: my-eks-cluster   # scopes nodegroup/ASG queries
+  cluster_name: prod-a-eks   # scopes nodegroup/ASG queries
 ```
+
+## Cross-account / multi-cluster config
+
+In multi-cluster mode, each entry in `clusters.registry` carries its own `cloud:` block with a
+`role_arn` for cross-account EKS and AWS reads:
+
+```yaml
+clusters:
+  registry:
+    - name: prod-a
+      environment: production
+      server: https://prod-a.example.net
+      ca_file: /etc/runlore/clusters/prod-a.crt
+      auth:
+        type: eks
+      cloud:
+        provider: aws
+        region: eu-central-1
+        cluster_name: prod-a-eks
+        role_arn: arn:aws:iam::111122223333:role/runlore-reader
+```
+
+One AWS identity per entry serves both the in-process EKS Kubernetes token and the `cloud_*` AWS
+reads. Assumed-role credentials are cached per `(role_arn, region)` with session name
+`runlore-<pod name>`, and CloudTrail queries read the reader role's account and region rather than
+the central cluster's.
+
+**Cross-account IAM:** The base role needs `sts:AssumeRole` and `sts:TagSession` on each reader
+role, and each reader role's trust policy allows both. (EKS Pod Identity sessions carry tags, so
+`AssumeRole` without `sts:TagSession` is denied.)
 
 ## Verify it locally
 
@@ -72,6 +102,8 @@ kubectl -n runlore logs deploy/runlore | grep -E 'tool=cloud_'
 
 ## Reference
 
+- [Multi-cluster]({{< relref "/docs/configuration/multi-cluster.md" >}}) — configuring
+  `clusters.registry`, `auth.type: eks`, and cross-account `cloud.role_arn`.
 - [Configuration → Other top-level keys]({{< relref "/docs/configuration/configuration.md#other-top-level-keys" >}})
   for the full `cloud` key reference.
 - [Data sources]({{< relref "/docs/concepts/data-sources.md" >}}) — the provider table across every

@@ -61,6 +61,15 @@ func (sc *servedClusters) MarkWatchesActive() {
 	}
 }
 
+// MarkWatchesInactive clears watched state when leadership stops so a demoted
+// replica stops emitting runlore_cluster_watch_up while on standby.
+func (sc *servedClusters) MarkWatchesInactive() {
+	if sc == nil || sc.Health == nil {
+		return
+	}
+	sc.Health.ClearWatches()
+}
+
 func buildServedClusters(ctx context.Context, cfg *config.Config, metrics *telemetry.Metrics, log *slog.Logger) (*servedClusters, error) {
 	return buildServedClustersWith(ctx, cfg, clusters.Sources{UserAgent: clusterUserAgent()}, metrics, log)
 }

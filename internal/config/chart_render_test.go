@@ -166,13 +166,14 @@ var chartAddressSettings = map[string]string{
 	"catalog.git.url":                         gitAddress,
 	"catalog.commons.url":                     gitAddress,
 	"mcp.servers.*.url":                       urlAddress,
+	"clusters.registry.*.server":              urlAddress,
+	"clusters.registry.*.proxy_url":           urlAddress,
 	"source_repos.allow":                      repoAddress,
 }
 
 // addressesNotRead are the address settings the chart opens nothing for, and why.
 var addressesNotRead = map[string]string{
-	"clusters.registry.*.proxy_url":           "wired into runlore.addresses and chartAddressSettings in Plan 5",
-	"forge.git_host":                          "a bare host name, always cloned over 443",
+	"forge.git_host": "a bare host name, always cloned over 443",
 	"actions.revert_pr.forge.gitlab.git_host": "a bare host name, always cloned over 443",
 	"notify.slack.webhook_url_env":            "the address is in an environment variable, which the chart cannot read",
 	"notify.webhook.url_env":                  "the address is in an environment variable, which the chart cannot read",
@@ -197,6 +198,15 @@ func configWith(path, value string) string {
 	cfg := v.(map[string]any)
 	if path == "catalog.commons.url" {
 		cfg["catalog"].(map[string]any)["commons"].(map[string]any)["dir"] = "/var/lib/runlore/commons"
+	}
+	if strings.HasPrefix(path, "clusters.registry.*.") {
+		entry := cfg["clusters"].(map[string]any)["registry"].([]any)[0].(map[string]any)
+		entry["name"] = "prod-a"
+		entry["environment"] = "production"
+		entry["auth"] = map[string]any{"type": "eks"}
+		if path == "clusters.registry.*.proxy_url" {
+			entry["server"] = "https://a.example.net"
+		}
 	}
 	b, err := yaml.Marshal(map[string]any{"config": cfg})
 	if err != nil {
@@ -248,6 +258,33 @@ func TestPortsFollowTheConfig(t *testing.T) {
 	})
 }
 
+func TestRegistryPortsOpenInPermissiveMode(t *testing.T) {
+	values := `
+config:
+  clusters:
+    registry:
+      - name: prod-a
+        environment: production
+        server: https://a.example.net
+        auth: {type: eks}
+      - name: prod-b
+        environment: production
+        server: https://b.example.net:6443
+        proxy_url: http://proxy.example.net:3128
+        auth: {type: eks}
+      - name: prod-c
+        environment: staging
+        server: https://c.example.net
+        proxy_url: socks5://socks.example.net
+        auth: {type: eks}
+`
+	got := openPorts(t, renderChart(t, values))
+	want := []int{443, 1080, 3128, 6443}
+	if !slices.Equal(got, want) {
+		t.Errorf("open ports = %v, want %v", got, want)
+	}
+}
+
 // An address the chart cannot read opens nothing and is named, never printed:
 // it can hold a credential.
 func TestUnreadableAddressIsNamedNotPrinted(t *testing.T) {
@@ -285,6 +322,17 @@ config:
   metrics: {url: 'http://vm.svc:8429'}
   logs: {url: 'http://vl.svc:9428'}
   notify: {webhook: {url_env: HOOK}}
+  clusters:
+    registry:
+      - name: prod-a
+        environment: production
+        server: https://a.example.net
+        auth: {type: eks}
+      - name: prod-b
+        environment: production
+        server: https://b.example.net:6443
+        proxy_url: http://proxy.example.net:3128
+        auth: {type: eks}
 `
 	var open []int
 	for _, p := range openPorts(t, renderChart(t, values)) {
@@ -322,7 +370,7 @@ func TestHubbleRelayServicePortIsExplained(t *testing.T) {
 }
 
 func TestEveryAddressIsConsidered(t *testing.T) {
-	addressName := regexp.MustCompile(`(^|_)(url|url_env|endpoint|homeserver|host|addr|address|allow)$`)
+	addressName := regexp.MustCompile(`(^|_)(url|url_env|endpoint|homeserver|host|addr|address|allow|server)$`)
 	var found []string
 	var walk func(typ reflect.Type, prefix string)
 	walk = func(typ reflect.Type, prefix string) {

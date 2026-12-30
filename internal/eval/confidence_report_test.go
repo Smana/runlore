@@ -112,8 +112,8 @@ func TestConfidenceRunsCoverTheRecordedCases(t *testing.T) {
 	}
 	r := &Runner{Model: proofModel{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	runs := r.ConfidenceRuns(context.Background(), cases, 2, 0.75)
-	if len(cases) != 17 || len(runs) != 34 {
-		t.Fatalf("%d cases, %d runs, want 17 and 34", len(cases), len(runs))
+	if len(cases) != 18 || len(runs) != 36 {
+		t.Fatalf("%d cases, %d runs, want 18 and 36", len(cases), len(runs))
 	}
 	for _, run := range runs {
 		if !run.Scored {

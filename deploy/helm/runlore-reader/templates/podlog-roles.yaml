@@ -1,0 +1,31 @@
+{{- range .Values.podLogNamespaces }}
+{{- if or (not $.Values.skipMissingPodLogNamespaces) (lookup "v1" "Namespace" "" .) }}
+---
+# Namespaced pod-log access (pods/log) for GitOps controllers — never cluster-wide.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "runlore-reader.fullname" $ }}-pod-logs
+  namespace: {{ . }}
+  labels:
+    {{- include "runlore-reader.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "runlore-reader.fullname" $ }}-pod-logs
+  namespace: {{ . }}
+  labels:
+    {{- include "runlore-reader.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "runlore-reader.fullname" $ }}-pod-logs
+subjects:
+  {{- toYaml $.Values.subjects | nindent 2 }}
+{{- end }}
+{{- end }}

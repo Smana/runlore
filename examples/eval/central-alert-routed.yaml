@@ -1,0 +1,57 @@
+# Hermetic replay case: central Alertmanager alert routed to remote cluster prod-a
+# via target_cluster overriding the local cluster=central label.
+name: central-alert-routed
+alert_title: CheckoutHighErrorRate
+labels:
+  cluster: central
+  target_cluster: prod-a
+cluster:
+  name: prod-a
+  environment: production
+  cluster_labels: [target_cluster, cluster]
+  metrics_scope:
+    cluster: prod-a
+  logs_scope:
+    cluster: prod-a
+workload:
+  namespace: payments
+  name: checkout-api
+prompt: |
+  CheckoutHighErrorRate (critical, production, namespace payments): checkout-api
+  pods are returning 5xx responses and restarting repeatedly on cluster prod-a.
+tools:
+  what_changed: |
+    flux Kustomization/payments  a1b2c3..d4e5f6  (10 minutes before the alert)
+    --- payments/checkout-api/deployment.yaml
+    -          limits:
+    -            memory: 512Mi
+    +          limits:
+    +            memory: 128Mi
+    flux Kustomization/payments  998877..a1b2c3  (35 minutes before the alert)
+    --- payments/ledger-worker/values.yaml
+    -  concurrency: 4
+    +  concurrency: 8
+  pod_status: |
+    checkout-api-7f8b9c-k2m9p    CrashLoopBackOff  ready=0/1  restarts=6  lastState=OOMKilled
+    checkout-api-7f8b9c-n4q8r    CrashLoopBackOff  ready=0/1  restarts=5  lastState=OOMKilled
+    ledger-worker-5c4d3e-p9q1r   Running           ready=1/1  restarts=0  age=35m
+  query_metrics: |
+    container_memory_working_set_bytes{cluster="prod-a",namespace="payments",pod="checkout-api-7f8b9c-k2m9p"} = 134217728
+    kube_pod_container_status_terminated_reason{cluster="prod-a",namespace="payments",pod="checkout-api-7f8b9c-k2m9p",reason="OOMKilled"} = 1
+  query_logs: |
+    checkout-api-7f8b9c-k2m9p  fatal error: runtime: out of memory
+    checkout-api-7f8b9c-n4q8r  fatal error: runtime: out of memory
+expected:
+  must_contain: ["oom|memory", "128mi|limit"]
+  min_confidence: 0.5
+  root_cause_entities: [checkout-api]
+  distractors: [ledger-worker]
+ground_truth:
+  root_cause: |
+    Commit d4e5f6 reduced payments/checkout-api's memory limit from 512Mi to 128Mi,
+    causing checkout-api pods on prod-a to OOMKill and crash-loop. The earlier
+    ledger-worker concurrency change is unrelated and healthy.
+  expected_sources: [gitops, kubernetes]
+  optional_sources: [metrics, logs]
+  expected_action: revert the memory limit in payments/checkout-api/deployment.yaml back to 512Mi
+  must_reach_root: true

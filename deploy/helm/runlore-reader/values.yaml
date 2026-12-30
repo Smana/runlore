@@ -1,0 +1,89 @@
+nameOverride: ""
+fullnameOverride: ""
+
+# Subjects bound to the ClusterRole and per-namespace pod-log Roles.
+# Default binds the Kubernetes group `runlore-reader`, which matches an EKS
+# access entry (type: STANDARD, kubernetes_groups: [runlore-reader]) or OIDC
+# group claim. For `bearer_token_file` auth with `serviceAccount.create: true`,
+# replace this with the ServiceAccount subject:
+#   subjects:
+#     - kind: ServiceAccount
+#       name: runlore-reader
+#       namespace: runlore-reader
+subjects:
+  - kind: Group
+    name: runlore-reader
+
+# Namespaces where RunLore may read raw pod logs (pods/log) for GitOps
+# controller debugging. Scoped to namespaced Roles — never cluster-wide —
+# because pod logs may carry secrets or PII.
+podLogNamespaces:
+  - flux-system
+
+# Skip the per-namespace pod-log Role and RoleBinding for any podLogNamespaces
+# entry that does not exist at install time, instead of failing the release
+# with `namespaces "<ns>" not found`.
+#
+# Relies on Helm's `lookup`, which has cluster access during a real install or
+# upgrade (including Flux's helm-controller) but returns empty during
+# client-side rendering (`helm template`, Argo CD diffs). If you render
+# client-side (for example via Argo CD) and guarantee the namespace exists, set
+# this to false so the Role and RoleBinding render deterministically.
+skipMissingPodLogNamespaces: true
+
+# Read-only allowlist of spec-bearing kinds for `resource_spec` and
+# `list_resources`. Kept identical to `rbac.resourceSpecRules` in the main
+# `runlore` chart so remote clusters expose the same read surface as the local
+# cluster.
+#
+# Adding a rule replaces this list wholesale (YAML lists do not merge). If you
+# customise this list, set the same value on both the `runlore` and
+# `runlore-reader` charts. Set `resourceSpecRules: []` to decline the grant and
+# keep only the base rules. Never use `resources: ["*"]` (that includes secrets).
+resourceSpecRules:
+  - apiGroups: [""]
+    resources: ["services", "persistentvolumeclaims", "persistentvolumes", "nodes", "namespaces"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "networkpolicies", "ingressclasses"]
+    verbs: ["get", "list"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list"]
+  - apiGroups: ["operator.victoriametrics.com"]
+    resources: ["vmservicescrapes", "vmpodscrapes", "vmscrapeconfigs", "vmrules", "vmagents", "vmalerts"]
+    verbs: ["get", "list"]
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: ["servicemonitors", "podmonitors", "prometheusrules", "probes"]
+    verbs: ["get", "list"]
+
+# Optional ServiceAccount for `bearer_token_file` authentication on clusters
+# without IAM/OIDC group mapping. Off by default.
+serviceAccount:
+  create: false
+  name: runlore-reader
+  annotations: {}
+
+# Optional long-lived ServiceAccount token Secret (requires
+# `serviceAccount.create: true`).
+#
+# WARNING: static `kubernetes.io/service-account-token` Secrets do not expire
+# and must be rotated manually if compromised. Prefer short-lived `eks` auth
+# (or an external short-lived token issuer) wherever possible.
+tokenSecret:
+  create: false

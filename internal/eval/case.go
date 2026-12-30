@@ -9,6 +9,7 @@ package eval
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,12 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/Smana/runlore/internal/catalog"
+	"github.com/Smana/runlore/internal/clusters"
+	"github.com/Smana/runlore/internal/config"
+	"github.com/Smana/runlore/internal/investigate"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/signalscope"
+	"github.com/Smana/runlore/internal/source"
 )
 
 // Case is one replayable incident.
@@ -45,6 +51,14 @@ type Case struct {
 	// request and — when a catalog fixture is present — drives the recall structural
 	// gate (resource agreement). Optional; zero for alerts without a workload.
 	Workload *CaseWorkload `yaml:"workload,omitempty"`
+	// Labels are alert labels carried by a recorded incident (e.g. Alertmanager
+	// labels such as cluster or target_cluster) used to route the replay through
+	// the multi-cluster resolver when Cluster is also set.
+	Labels map[string]string `yaml:"labels,omitempty"`
+	// Cluster optionally declares a single-entry cluster registry stub for
+	// replaying multi-cluster routing and signal scoping hermetically. Absent ⇒
+	// the case replays without cluster routing, unchanged.
+	Cluster *CaseCluster `yaml:"cluster,omitempty"`
 	// CatalogDir, when set, points at a directory of knowledge-base markdown entries
 	// RELATIVE to the case file. Its presence seeds an instant-recall catalog for this
 	// case and wires Recall + the adversarial verify pass into the replay loop exactly
@@ -113,6 +127,15 @@ type Case struct {
 type CaseWorkload struct {
 	Namespace string `yaml:"namespace"`
 	Name      string `yaml:"name"`
+}
+
+// CaseCluster declares a single-entry cluster registry stub for a replay case.
+type CaseCluster struct {
+	Name        string            `yaml:"name"`
+	Environment string            `yaml:"environment"`
+	Labels      []string          `yaml:"cluster_labels,omitempty"`
+	Metrics     map[string]string `yaml:"metrics_scope,omitempty"`
+	Logs        map[string]string `yaml:"logs_scope,omitempty"`
 }
 
 // CaseRecall tunes the recall gates for a replay case. A zero field takes the same
@@ -266,6 +289,63 @@ func (c Case) workload() providers.Workload {
 		return providers.Workload{}
 	}
 	return providers.Workload{Namespace: c.Workload.Namespace, Name: c.Workload.Name}
+}
+
+// routeAndScope builds the investigation Request and optional per-cluster scope
+// for a replay case. Cases without a Cluster stub return nil scopes so legacy
+// single-cluster fixtures replay byte-identically.
+func (c Case) routeAndScope(tools []investigate.Tool) (investigate.Request, investigate.ClusterScopes, error) {
+	// DisplayName, never Name: the slug is a file name, and one that names the answer
+	// ("hpa-ceiling-saturation") would open the seed prompt with it before a single
+	// tool is called. Production seeds the alert's own title, so replay does too.
+	req := investigate.Request{
+		Source:   investigate.SourceAlert,
+		Title:    c.DisplayName(),
+		Message:  c.Prompt,
+		Workload: c.workload(),
+		Labels:   maps.Clone(c.Labels),
+	}
+	if c.Cluster == nil {
+		return req, nil, nil
+	}
+	cfg := config.Clusters{
+		ClusterLabels: c.Cluster.Labels,
+		Registry: []config.ClusterEntry{{
+			Name:        c.Cluster.Name,
+			Environment: c.Cluster.Environment,
+			Scope: config.ClusterScopeLabels{
+				Metrics: c.Cluster.Metrics,
+				Logs:    c.Cluster.Logs,
+			},
+		}},
+	}
+	entry, val, why := clusters.Resolve(cfg, c.Labels)
+	switch why {
+	case clusters.UnroutedNone:
+	case clusters.UnroutedNoLabel:
+		return investigate.Request{}, nil, fmt.Errorf("the alert carries none of the cluster labels (%s)", strings.Join(cfg.Labels(), ", "))
+	case clusters.UnroutedNotConfigured:
+		return investigate.Request{}, nil, fmt.Errorf("cluster %q is not configured", val)
+	default:
+		return investigate.Request{}, nil, fmt.Errorf("alert could not be routed (%s)", why)
+	}
+	req.Cluster = entry.Name
+	req.Environment = entry.Environment
+	source.RouteKeys(&req)
+	scopes := investigate.ClusterScopes{
+		entry.Name: {
+			Name:        entry.Name,
+			Environment: entry.Environment,
+			Tools:       tools,
+			Signals: signalscope.Scope{
+				Cluster:     entry.Name,
+				Environment: entry.Environment,
+				Metrics:     entry.MetricsScope(),
+				Logs:        entry.LogsScope(),
+			},
+		},
+	}
+	return req, scopes, nil
 }
 
 // recallConfig returns the case's recall gates with production defaults filled in for

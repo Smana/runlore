@@ -291,7 +291,7 @@ because urlParse fails the whole render on a bad URL.
 {{-     $out = "" -}}
 {{-   else if and (regexMatch $hostPort $hp) (not $split) -}}
 {{-     $port = regexFind ":[0-9]+$" $hp -}}
-{{-     $default = get (dict "http" "80" "https" "443" "ssh" "22" "git" "9418") $scheme -}}
+{{-     $default = get (dict "http" "80" "https" "443" "ssh" "22" "git" "9418" "socks5" "1080") $scheme -}}
 {{-   end -}}
 {{- else if eq .kind "grpc" -}}
 {{-   if regexMatch $hostPort $a -}}
@@ -350,6 +350,11 @@ A new address setting belongs here (TestEveryAddressIsConsidered).
 -}}
 {{- range $i, $s := ($c.mcp | default dict).servers -}}
 {{-   $all = append $all (list (printf "mcp.servers[%d].url" $i) ($s | default dict).url "url") -}}
+{{- end -}}
+{{- range $i, $e := ($c.clusters | default dict).registry -}}
+{{-   $entry := $e | default dict -}}
+{{-   $all = append $all (list (printf "clusters.registry[%d].server" $i) $entry.server "url") -}}
+{{-   $all = append $all (list (printf "clusters.registry[%d].proxy_url" $i) $entry.proxy_url "url") -}}
 {{- end -}}
 {{- range ($c.source_repos | default dict).allow -}}
 {{-   $all = append $all (list "source_repos.allow" . "repo") -}}

@@ -26,7 +26,6 @@ permissions:
   contents: read
 
 env:
-  CHART: deploy/helm/runlore
   # Pinned kubeconform release. The binary is fetched from the GitHub release and
   # verified against this SHA-256 before use (see the install step), so the download
   # is pinned just as tightly as a commit-pinned action.
@@ -35,8 +34,14 @@ env:
 
 jobs:
   lint:
-    name: Lint and validate
+    name: Lint and validate (${{ matrix.chart }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chart: [runlore, runlore-reader]
+    env:
+      CHART: deploy/helm/${{ matrix.chart }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,7 +49,7 @@ jobs:
       - name: Install Helm
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
 
-      # helm lint also validates values.yaml against deploy/helm/runlore/values.schema.json.
+      # helm lint also validates values.yaml against $CHART/values.schema.json.
       - name: helm lint
         run: helm lint "$CHART"
 
@@ -56,6 +61,7 @@ jobs:
       - name: helm lint (values profiles)
         run: |
           set -euo pipefail
+          shopt -s nullglob
           for profile in "$CHART"/values-*.yaml; do
             echo "== $profile"
             helm lint "$CHART" -f "$profile"
@@ -82,3 +88,10 @@ jobs:
           set -euo pipefail
           helm template "$CHART" \
             | kubeconform -strict -ignore-missing-schemas -summary
+          if [[ "${{ matrix.chart }}" == "runlore-reader" ]]; then
+            helm template "$CHART" \
+              --set skipMissingPodLogNamespaces=false \
+              --set serviceAccount.create=true \
+              --set tokenSecret.create=true \
+              | kubeconform -strict -ignore-missing-schemas -summary
+          fi

@@ -11,10 +11,17 @@ client-go. The same clientset backs `workload_ownership` and the Kubernetes even
 
 ## How it's enabled
 
-There is no config key for this one. RunLore builds a read-only clientset automatically —
-`rest.InClusterConfig()` first, falling back to the local kubeconfig (`$KUBECONFIG`, then
-`~/.kube/config`) — and registers the cluster tools whenever that succeeds. No cluster reachable (a
-local run with no kubeconfig) simply leaves them unregistered; nothing else changes.
+There is no config key for single-cluster installs. RunLore builds a read-only clientset
+automatically — `rest.InClusterConfig()` first, falling back to the local kubeconfig (`$KUBECONFIG`,
+then `~/.kube/config`) — and registers the cluster tools whenever that succeeds. No cluster
+reachable (a local run with no kubeconfig) simply leaves them unregistered; nothing else changes.
+
+For a **multi-cluster** install, configure `clusters.registry` instead: each entry declares a
+cluster's endpoint, CA, and auth (`in_cluster`, `eks`, `bearer_token_file`, or `kubeconfig`), and
+RunLore builds an isolated set of cluster tools per entry. Without `clusters.registry`, behaviour is
+unchanged; with it, only listed clusters are ever read (fail-closed). See
+[Multi-cluster]({{< relref "/docs/configuration/multi-cluster.md" >}}) for the registry schema,
+routing rules, and per-auth setup.
 
 `controller_logs` is additionally gated on `gitops.engine: flux` — it exists to surface why a Flux
 controller failed to reconcile, so it isn't registered under `argocd`.
@@ -75,6 +82,12 @@ kubectl -n runlore logs deploy/runlore | grep 'clientset unavailable'
   request for any other namespace is rejected at the app layer, not just denied by RBAC. The chart
   auto-defaults the app-layer allowlist to the RBAC namespace list, so the two stay in sync unless you
   override one.
+- **Remote-cluster RBAC uses the `runlore-reader` Helm chart** (`deploy/helm/runlore-reader`). It
+  installs the same read-only `ClusterRole` rules as the main chart (no `secrets`, no `configmaps`),
+  a `ClusterRoleBinding` (default subject: `Group` `runlore-reader`), namespaced `pods/log` `Role`s
+  over `podLogNamespaces` (default `[flux-system]`), and an optional `ServiceAccount` + token Secret
+  for `bearer_token_file` auth. If you customise `rbac.resourceSpecRules` on the main chart, set the
+  same `resourceSpecRules` on `runlore-reader` so remote `resource_spec` reads match.
 - **`resource_spec` reads one object's `.spec`/`.status` for any kind the cluster serves**, CRDs
   included, resolving a bare `Kind` through discovery rather than a compiled-in table. Its **six**
   endings are kept apart deliberately — `found`, `absent`, `forbidden`, `kind_unknown`, `refused`
@@ -122,6 +135,8 @@ kubectl -n runlore logs deploy/runlore | grep 'clientset unavailable'
 
 ## Reference
 
+- [Multi-cluster]({{< relref "/docs/configuration/multi-cluster.md" >}}) — configuring
+  `clusters.registry`, per-cluster auth, and remote RBAC with `runlore-reader`.
 - [Security model → Least-privilege RBAC]({{< relref "/docs/security/security-model.md#least-privilege-rbac" >}})
   for the full RBAC rules and the namespace-scoping model.
 - [Data sources]({{< relref "/docs/concepts/data-sources.md" >}}) — the provider table across every

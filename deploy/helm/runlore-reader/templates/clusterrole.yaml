@@ -1,0 +1,47 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "runlore-reader.fullname" . }}
+  labels:
+    {{- include "runlore-reader.labels" . | nindent 4 }}
+rules:
+  # React + what-changed: watch Flux Kustomizations, read GitRepositories.
+  - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+    resources: ["kustomizations"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["source.toolkit.fluxcd.io"]
+    resources: ["gitrepositories"]
+    verbs: ["get", "list", "watch"]
+  # Deep read-only introspection (gitops_resource_status / gitops_tree): HelmReleases,
+  # the other Flux source kinds, and Events.
+  - apiGroups: ["helm.toolkit.fluxcd.io"]
+    resources: ["helmreleases"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["source.toolkit.fluxcd.io"]
+    resources: ["ocirepositories", "helmrepositories", "helmcharts", "buckets", "externalartifacts"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+  # Pod status/metadata only — raw pods/log is granted per namespace in podlog-roles.yaml.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  # Node list for cloud-identity fallback.
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list"]
+  # Argo CD engine introspection.
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications", "applicationsets", "appprojects"]
+    verbs: ["get", "list", "watch"]
+  # workload_ownership: walk ownerReferences from Pod/Job to top controller.
+  - apiGroups: ["apps"]
+    resources: ["replicasets", "deployments", "statefulsets", "daemonsets"]
+    verbs: ["get"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get"]
+  {{- with .Values.resourceSpecRules }}
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
