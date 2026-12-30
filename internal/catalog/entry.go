@@ -4,7 +4,10 @@
 // markdown files with YAML frontmatter) — the read half of RunLore's Learn pillar.
 package catalog
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // ParseEntryDate parses an OKF entry date: RFC3339 or bare date (2006-01-02).
 // Empty input returns the zero time and ok=false, distinct from malformed. It is
@@ -37,9 +40,17 @@ type Entry struct {
 	// AffectedResources is frontmatter: affected_resources — further resources the
 	// same cause affects. Indexed for search; recall's structural gate does not read it.
 	AffectedResources []string
-	Tags              []string // frontmatter: tags
-	Timestamp         string   // frontmatter: timestamp (OKF-recommended, RFC3339; "" when absent)
-	Fingerprint       string   // frontmatter: fingerprint (curator.DupFingerprint identity; "" on hand-written entries)
+	// Environments is frontmatter: environments — optional scope filter restricting
+	// the entry to clusters whose registry environment matches one of these values
+	// (exact, case-sensitive). Empty means all environments.
+	Environments []string
+	// Clusters is frontmatter: clusters — optional scope filter restricting the
+	// entry to clusters whose registry name matches one of these values (exact,
+	// case-sensitive). Empty means all clusters.
+	Clusters    []string
+	Tags        []string // frontmatter: tags
+	Timestamp   string   // frontmatter: timestamp (OKF-recommended, RFC3339; "" when absent)
+	Fingerprint string   // frontmatter: fingerprint (curator.DupFingerprint identity; "" on hand-written entries)
 	// Status is frontmatter: status — the entry's lifecycle state ("", "active",
 	// "retired", "draft", or any foreign value). Recall treats anything other than
 	// retired/draft as active (OKF §9: consumers tolerate unknown vocabulary), so
@@ -63,4 +74,18 @@ type Entry struct {
 	// False for every entry loaded the original way, so a deployment without a
 	// commons root behaves exactly as before.
 	Commons bool
+}
+
+// InScope reports whether the entry applies to the given environment and
+// cluster. An empty Environments or Clusters list imposes no restriction on
+// that dimension; a non-empty list requires an exact, case-sensitive match
+// against a non-empty value.
+func (e Entry) InScope(environment, cluster string) bool {
+	if len(e.Environments) > 0 && (environment == "" || !slices.Contains(e.Environments, environment)) {
+		return false
+	}
+	if len(e.Clusters) > 0 && (cluster == "" || !slices.Contains(e.Clusters, cluster)) {
+		return false
+	}
+	return true
 }

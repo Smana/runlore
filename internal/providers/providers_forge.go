@@ -317,7 +317,13 @@ type KBEntry struct {
 	// AffectedResources are further `namespace/name` resources the same cause
 	// affects, besides Resource and AlertResource.
 	AffectedResources []string
-	Tags              []string
+	// Environments restricts recall to clusters whose registry environment matches
+	// one of these values (exact, case-sensitive). Empty means all environments.
+	Environments []string
+	// Clusters restricts recall to clusters whose registry name matches one of
+	// these values (exact, case-sensitive). Empty means all clusters.
+	Clusters []string
+	Tags     []string
 	// ExtraLabels are additional FORGE labels (GitHub/GitLab issue/PR labels)
 	// OpenPR appends to its standard lifecycle labels ("runlore", "triggered").
 	// Unlike Tags above — which renders into the committed OKF entry's

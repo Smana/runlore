@@ -36,6 +36,8 @@ type frontmatter struct {
 	AlertResource string `yaml:"alert_resource,omitempty"`
 	// AffectedResources follows alert_resource, as in catalog.entryMeta.
 	AffectedResources []string      `yaml:"affected_resources,omitempty"`
+	Environments      []string      `yaml:"environments,omitempty"`
+	Clusters          []string      `yaml:"clusters,omitempty"`
 	Tags              []string      `yaml:"tags,omitempty"`
 	Timestamp         string        `yaml:"timestamp,omitempty"`
 	Status            string        `yaml:"status,omitempty"`
@@ -66,7 +68,8 @@ func Render(e providers.KBEntry, m Meta) string {
 	}
 	fm, _ := yaml.Marshal(frontmatter{
 		Type: e.Type, Title: e.Title, Description: e.Description, Resource: e.Resource,
-		AlertResource: e.AlertResource, AffectedResources: e.AffectedResources, Tags: e.Tags,
+		AlertResource: e.AlertResource, AffectedResources: e.AffectedResources,
+		Environments: e.Environments, Clusters: e.Clusters, Tags: e.Tags,
 		Timestamp: m.Timestamp, Status: m.Status, LastValidated: m.LastValidated,
 		Fingerprint: e.Fingerprint, Confidence: e.Confidence, Provenance: e.Provenance,
 		Origin: e.Origin, Resolution: res,
@@ -102,7 +105,8 @@ func AsEntry(e providers.KBEntry, m Meta, path string) catalog.Entry {
 		Type: e.Type, Title: e.Title, Description: e.Description,
 		Resource: e.Resource, AlertResource: e.AlertResource, Tags: e.Tags,
 		AffectedResources: e.AffectedResources,
-		Timestamp:         m.Timestamp, Status: m.Status, LastValidated: m.LastValidated,
+		Environments:      e.Environments, Clusters: e.Clusters,
+		Timestamp: m.Timestamp, Status: m.Status, LastValidated: m.LastValidated,
 		Fingerprint: e.Fingerprint, Body: e.Body, Path: path,
 	}
 }

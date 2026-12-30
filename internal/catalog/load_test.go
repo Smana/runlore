@@ -368,3 +368,202 @@ func TestSplitFrontmatterExported(t *testing.T) {
 		t.Fatalf("frontmatterless input must pass through, got fm=%q body=%q", fm, body)
 	}
 }
+
+func TestLoaderReadsScopeLists(t *testing.T) {
+	dir := t.TempDir()
+	writeEntry(t, dir, "scoped.md", `---
+type: Incident
+title: Scoped entry
+description: applies to prod eu-west
+resource: apps/api
+environments:
+  - production
+  - staging
+clusters: [prod-eu-west]
+---
+body
+`)
+	writeEntry(t, dir, "null-scope.md", `---
+type: Playbook
+title: Null scope
+description: explicit null scope lists
+environments: null
+clusters:
+---
+body
+`)
+	writeEntry(t, dir, "unscoped.md", `---
+type: Playbook
+title: Unscoped entry
+description: applies everywhere
+---
+body
+`)
+
+	entries, skipped, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(skipped) != 0 {
+		t.Fatalf("unexpected skipped entries: %v", skipped)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("want 3 entries, got %d", len(entries))
+	}
+	byTitle := map[string]Entry{}
+	for _, e := range entries {
+		byTitle[e.Title] = e
+	}
+
+	scoped := byTitle["Scoped entry"]
+	if !slices.Equal(scoped.Environments, []string{"production", "staging"}) {
+		t.Errorf("Environments = %q, want [production staging]", scoped.Environments)
+	}
+	if !slices.Equal(scoped.Clusters, []string{"prod-eu-west"}) {
+		t.Errorf("Clusters = %q, want [prod-eu-west]", scoped.Clusters)
+	}
+
+	for _, title := range []string{"Null scope", "Unscoped entry"} {
+		e := byTitle[title]
+		if len(e.Environments) != 0 || len(e.Clusters) != 0 {
+			t.Errorf("%q scope lists should be empty, got envs=%q clusters=%q", title, e.Environments, e.Clusters)
+		}
+	}
+}
+
+func TestLoaderRejectsScalarScopeFields(t *testing.T) {
+	tests := []struct {
+		name    string
+		fm      string
+		wantErr string
+	}{
+		{
+			name:    "scalar environments",
+			fm:      "type: Playbook\ntitle: Bad env\nenvironments: production\n",
+			wantErr: "environments must be a list",
+		},
+		{
+			name:    "scalar clusters",
+			fm:      "type: Playbook\ntitle: Bad cluster\nclusters: prod-eu-west\n",
+			wantErr: "clusters must be a list",
+		},
+		{
+			name:    "mapping environments",
+			fm:      "type: Playbook\ntitle: Map env\nenvironments:\n  prod: true\n",
+			wantErr: "environments must be a list",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeEntry(t, dir, "bad.md", "---\n"+tc.fm+"---\nbody\n")
+			entries, skipped, err := Load(dir)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if len(entries) != 0 {
+				t.Fatalf("malformed scope entry must not load: %+v", entries)
+			}
+			if len(skipped) != 1 || !contains(skipped[0], tc.wantErr) {
+				t.Fatalf("skipped = %v, want message containing %q", skipped, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestEntryInScope(t *testing.T) {
+	tests := []struct {
+		name        string
+		entry       Entry
+		environment string
+		cluster     string
+		want        bool
+	}{
+		{
+			name:        "unscoped matches anything",
+			entry:       Entry{},
+			environment: "production",
+			cluster:     "prod-eu-west",
+			want:        true,
+		},
+		{
+			name:        "unscoped matches empty context",
+			entry:       Entry{},
+			environment: "",
+			cluster:     "",
+			want:        true,
+		},
+		{
+			name:        "env list matches exact environment",
+			entry:       Entry{Environments: []string{"production", "staging"}},
+			environment: "production",
+			cluster:     "any-cluster",
+			want:        true,
+		},
+		{
+			name:        "env list is case-sensitive",
+			entry:       Entry{Environments: []string{"production"}},
+			environment: "Production",
+			cluster:     "prod-eu-west",
+			want:        false,
+		},
+		{
+			name:        "env list rejects empty environment",
+			entry:       Entry{Environments: []string{"production"}},
+			environment: "",
+			cluster:     "prod-eu-west",
+			want:        false,
+		},
+		{
+			name:        "cluster list matches exact cluster",
+			entry:       Entry{Clusters: []string{"prod-eu-west"}},
+			environment: "",
+			cluster:     "prod-eu-west",
+			want:        true,
+		},
+		{
+			name:        "cluster list rejects empty cluster",
+			entry:       Entry{Clusters: []string{"prod-eu-west"}},
+			environment: "production",
+			cluster:     "",
+			want:        false,
+		},
+		{
+			name:        "cluster list is case-sensitive",
+			entry:       Entry{Clusters: []string{"prod-eu-west"}},
+			environment: "production",
+			cluster:     "Prod-EU-West",
+			want:        false,
+		},
+		{
+			name:        "both lists require both to match",
+			entry:       Entry{Environments: []string{"production"}, Clusters: []string{"prod-eu-west"}},
+			environment: "production",
+			cluster:     "prod-eu-west",
+			want:        true,
+		},
+		{
+			name:        "both lists reject when cluster misses",
+			entry:       Entry{Environments: []string{"production"}, Clusters: []string{"prod-eu-west"}},
+			environment: "production",
+			cluster:     "prod-us-east",
+			want:        false,
+		},
+		{
+			name:        "both lists reject when environment misses",
+			entry:       Entry{Environments: []string{"production"}, Clusters: []string{"prod-eu-west"}},
+			environment: "staging",
+			cluster:     "prod-eu-west",
+			want:        false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.entry.InScope(tc.environment, tc.cluster); got != tc.want {
+				t.Errorf("InScope(%q, %q) = %v, want %v", tc.environment, tc.cluster, got, tc.want)
+			}
+		})
+	}
+}

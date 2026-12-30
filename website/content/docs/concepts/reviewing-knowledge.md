@@ -234,6 +234,19 @@ another conflict. [`index.md` and `log.md`](#indexmd-and-logmd) are generated se
 > [`okf-format.md`](https://github.com/Smana/runlore/blob/main/plugins/kb-steward/skills/kb-steward/references/okf-format.md),
 > shipped as part of the [kb-steward skill]({{< relref "kb-steward.md" >}}) but useful on its own.
 
+**Scoping an entry to environments or clusters.** Two optional YAML list fields in frontmatter
+narrow where an entry applies in multi-cluster deployments:
+
+- `environments: [production]` — restricts the entry to clusters whose registry `environment`
+  matches one of the listed values.
+- `clusters: [prod-eu-west]` — restricts the entry to clusters whose registry `name` matches one
+  of the listed values.
+
+Omit either field (or leave it empty) to apply across all environments or clusters. Matching is
+**exact and case-sensitive** against the cluster registry's `environment` and `name` fields
+(`Production` does not match `production`). When both lists are set, an incident must match both.
+`lore validate-kb` rejects scalar values or empty list entries and warns on surrounding whitespace.
+
 ---
 
 ### Related knowledge in the PR
