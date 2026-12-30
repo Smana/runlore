@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Package signalscope carries the active cluster's observability filter scope
 // through investigation contexts and formats prompt hints and cross-cluster
 // result warnings.
