@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -42,6 +43,15 @@ import (
 	"github.com/Smana/runlore/internal/trigger"
 )
 
+// checkServeClusters refuses a non-empty clusters.registry in `lore serve` (and
+// `lore config check`) until multi-cluster alert routing lands.
+func checkServeClusters(cfg *config.Config) error {
+	if cfg == nil || !cfg.Clusters.Enabled() {
+		return nil
+	}
+	return errors.New("clusters.registry is set, but lore serve does not route alerts across clusters yet: it would read only the local cluster. Remove clusters: from the serve config; lore investigate --cluster and lore clusters read it")
+}
+
 // RunServe runs the in-cluster agent: it loads config, builds the investigation
 // pipeline (kube/GitOps/model/catalog/actions), runs leader election, and serves
 // the webhook + readiness endpoints until SIGTERM, then drains gracefully. version
@@ -56,6 +66,9 @@ func RunServe(version string, args []string) error {
 	}
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
+		return err
+	}
+	if err := checkServeClusters(cfg); err != nil {
 		return err
 	}
 	log := logging.FromConfig(os.Stdout, cfg.Logging.Format, cfg.Logging.Level)
