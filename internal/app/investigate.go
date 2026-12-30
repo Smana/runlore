@@ -31,9 +31,6 @@ import (
 	"github.com/Smana/runlore/internal/logs/victorialogs"
 	"github.com/Smana/runlore/internal/mcp"
 	"github.com/Smana/runlore/internal/metrics/prometheus"
-	"github.com/Smana/runlore/internal/network/awsvpc"
-	"github.com/Smana/runlore/internal/network/gcpfirewall"
-	"github.com/Smana/runlore/internal/network/hubble"
 	"github.com/Smana/runlore/internal/notify"
 	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/providers"
@@ -50,37 +47,27 @@ import (
 // BuildModelAndTools assembles the model, investigation tools, and the instant-recall
 // short-circuit from config + the GitOps provider. Shared by serve and investigate.
 func BuildModelAndTools(ctx context.Context, cfg *config.Config, gp providers.GitOpsProvider, metrics *telemetry.Metrics, log *slog.Logger) (providers.ModelProvider, []investigate.Tool, *investigate.Recall, *catalog.Catalog) {
-	kubeContext := kubeContextFrom(ctx)
 	apiKey := ""
 	if cfg.Model.APIKeyEnv != "" {
 		apiKey = os.Getenv(cfg.Model.APIKeyEnv)
 	}
 	model := BuildModel(cfg, apiKey)
+	shared, recall, cat := buildSharedTools(ctx, cfg, model, metrics, log)
+	restCfg, _ := RestConfigForContext(kubeContextFrom(ctx))
+	scope, _ := BuildClusterScope(ctx, cfg, singleClusterTarget(restCfg, gp), nil, metrics, log)
+	if recall != nil {
+		recall.Culprit = scope.Culprit
+	}
+	return model, mergeLegacyToolOrder(shared, scope.Tools), recall, cat
+}
+
+// buildSharedTools assembles the cluster-independent tools (catalog/kb_search, metrics,
+// logs, source_diff, MCP) along with the shared instant-recall configuration and catalog.
+func buildSharedTools(ctx context.Context, cfg *config.Config, model providers.ModelProvider, metrics *telemetry.Metrics, log *slog.Logger) ([]investigate.Tool, *investigate.Recall, *catalog.Catalog) {
 	// Catalog sync reads the KB repo, so it follows forge.provider — not the
 	// GitHub-App-only source the curate/sweep paths talk to the API with.
 	forgeTok := BuildCloneTokenSource(cfg, log)
 	var tools []investigate.Tool
-	if gp != nil {
-		tools = append(tools, investigate.WhatChangedTool{GitOps: gp})
-		// Deep read-only GitOps introspection (status/events + dependency tree), when
-		// the GitOps provider supports it (both Flux and Argo CD do).
-		//
-		// Engine is passed so each tool advertises ONLY the kinds that engine can own.
-		// Same reasoning as clusterTools gating controller_logs on Flux: a kind the engine
-		// cannot own is answerable only with a MISLEADING negative, and a model reads
-		// "HelmRelease not found" on an Argo CD cluster as "the workload is not deployed"
-		// rather than "that question has no possible answer here". See
-		// investigate.GitOpsKinds for the live case this comes from.
-		//
-		// It comes from the PROVIDER, not the config — see WiredGitopsEngine.
-		if insp, ok := gp.(providers.GitOpsInspector); ok {
-			engine := WiredGitopsEngine(gp, cfg)
-			tools = append(tools,
-				investigate.GitOpsStatusTool{Inspector: insp, Engine: engine},
-				investigate.GitOpsTreeTool{Inspector: insp, Engine: engine},
-			)
-		}
-	}
 	var recall *investigate.Recall
 	cat := BuildCatalog(ctx, cfg, forgeTok, metrics, log)
 	if cat != nil {
@@ -237,104 +224,11 @@ func BuildModelAndTools(ctx context.Context, cfg *config.Config, gp providers.Gi
 			investigate.DiscoverLogFieldsTool{Logs: lg, Fields: flds, Namespaces: limit},
 		)
 	}
-	// Network-flow data source (the network_drops tool). Pluggable and CNI-agnostic:
-	// no provider is enabled by default. The selected provider must match the cluster's
-	// environment (Cilium Hubble, AWS VPC Flow Logs, or GCP Firewall Logs).
-	switch cfg.Network.Provider {
-	case config.NetworkHubble:
-		if cfg.Network.Hubble.URL != "" {
-			tools = append(tools, investigate.NetworkDropsTool{Network: hubble.New(cfg.Network.Hubble.URL, cfg.Network.Hubble.TLS)})
-			log.Info("network provider enabled", "provider", config.NetworkHubble, "url", cfg.Network.Hubble.URL, "tls", cfg.Network.Hubble.TLS)
-		}
-	case config.NetworkAWSVPCFlowLogs:
-		// Resolve the optional custom field-index map: nil → v2 default layout.
-		var flowFieldIndex map[string]int
-		if cfg.Network.AWS.FlowFormat == "custom" && len(cfg.Network.AWS.FlowFields) > 0 {
-			flowFieldIndex = cfg.Network.AWS.FlowFields
-		}
-		if nw, err := awsvpc.New(ctx, cfg.Network.AWS.Region, cfg.Network.AWS.LogGroup, flowFieldIndex); err != nil {
-			log.Warn("aws-vpc-flow-logs network provider unavailable; network_drops disabled", "err", err)
-		} else {
-			tools = append(tools, investigate.NetworkDropsTool{Network: nw})
-			log.Info("network provider enabled", "provider", config.NetworkAWSVPCFlowLogs, "log_group", cfg.Network.AWS.LogGroup, "flow_format", cfg.Network.AWS.FlowFormat)
-		}
-	case config.NetworkGCPFirewallLogs:
-		if nw, err := gcpfirewall.New(ctx, cfg.Network.GCP.Project); err != nil {
-			log.Warn("gcp-firewall-logs network provider unavailable; network_drops disabled", "err", err)
-		} else {
-			tools = append(tools, investigate.NetworkDropsTool{Network: nw})
-			log.Info("network provider enabled", "provider", config.NetworkGCPFirewallLogs, "project", cfg.Network.GCP.Project)
-		}
-	case "":
-		// network signal disabled (default)
-	default:
-		log.Warn("unknown network provider; network_drops disabled", "provider", cfg.Network.Provider)
-	}
-	// Read-only cluster access (Flux controller logs + pod status + events), when a
-	// cluster is reachable. The same reader backs all three tools — and, when present,
-	// the fused incident_timeline below (as its KubeReader/EventWindower source).
-	var kubeReader providers.KubeReader
-	// Kept as the concrete type as well: the GCP cloud identity fallback needs a node
-	// read, which is not part of the providers.KubeReader interface (and should not be —
-	// no tool consumes it).
-	var clusterReader *cluster.Reader
-	if cs := KubeClientsetForContext(kubeContext, log); cs != nil {
-		cr := cluster.New(cs)
-		kubeReader = cr
-		clusterReader = cr
-		tools = append(tools, clusterTools(cr, cfg)...)
-		// Recall answers for a resource an entry's cause only affects once the blamed
-		// one shows the fault. Set from the concrete reader, so a typed nil never
-		// reaches the interface; without a cluster such alerts are investigated.
-		if recall != nil {
-			recall.Culprit = investigate.KubeCulprit{Kube: cr}
-		}
-	}
-	// resource_spec: read an arbitrary object's .spec/.status. Registered separately from
-	// clusterTools because it needs a DYNAMIC client plus discovery (the typed clientset
-	// cannot read a CRD), and it is absent rather than broken when either is unavailable —
-	// a tool that cannot answer must not exist, per the same reasoning that gates
-	// controller_logs on the engine.
-	// list_resources rides the SAME reader: enumerating a kind needs exactly the dynamic
-	// client and discovery that resource_spec needs, and pairing them is deliberate —
-	// registering the by-name reader without the lister is what forces a model to guess
-	// names, which it does badly and expensively (32 wasted calls in one real
-	// investigation, and a card that could not name the policy it had proven was denying
-	// traffic).
-	if sr := BuildResourceSpecReaderForContext(kubeContext, log); sr != nil {
-		tools = append(tools, investigate.ResourceSpecTool{Reader: sr}, investigate.ResourceListTool{Lister: sr})
-	}
-	// Cloud context: the control-plane "what changed" and node-health lenses. Opt-in.
-	cloudProvider := wireCloudProvider(ctx, cfg, &tools, log, clusterReader)
 	// source_diff (source-repo whitelist): read the code change behind an image
 	// or module version bump. Registered only when the operator listed repos.
 	tools = appendSourceDiffTool(cfg, tools, log)
-	// incident_timeline (P1) fuses the timestamped facts from the providers above into
-	// ONE chronologically-sorted view. Register it only when at least one contributing
-	// source is wired (GitOps changes, cloud control-plane changes, or kube events) —
-	// with none, the tool would have nothing to correlate. It fans out to whichever of
-	// its (optional) sources are present and skips the rest gracefully.
-	if gp != nil || cloudProvider != nil || kubeReader != nil {
-		tools = append(tools, investigate.IncidentTimelineTool{GitOps: gp, Kube: kubeReader, Cloud: cloudProvider})
-		log.Info("incident_timeline enabled", "gitops", gp != nil, "cloud", cloudProvider != nil, "kube", kubeReader != nil)
-	}
-	// workload_ownership (G4) walks a failing pod's ownerReferences to its top
-	// controller and names the owning GitOps object from its tracking labels, then
-	// surfaces live-vs-GitOps drift (the "someone kubectl-edited it" cause what_changed
-	// can't see). It needs BOTH an OwnerWalker (the cluster reader supports it) AND a
-	// GitOpsInspector for the authoritative engine drift verdict — the inspector is
-	// optional (nil ⇒ the tool degrades to the last-applied fallback), but the walker is
-	// required, so registration is gated on the walker being present.
-	if ow, ok := kubeReader.(providers.OwnerWalker); ok {
-		var insp providers.GitOpsInspector
-		if gp != nil {
-			insp, _ = gp.(providers.GitOpsInspector)
-		}
-		tools = append(tools, investigate.WorkloadOwnershipTool{Kube: ow, Inspector: insp})
-		log.Info("workload_ownership enabled", "inspector", insp != nil)
-	}
 	tools = appendMCPTools(ctx, cfg, log, tools)
-	return model, tools, recall, cat
+	return tools, recall, cat
 }
 
 // clusterReader is the read-only cluster capability backing the cluster tools: it is
@@ -347,14 +241,17 @@ type clusterReader interface {
 }
 
 // clusterTools assembles the read-only cluster tools (controller_logs + pod_logs +
-// pod_status + kube_events) from a cluster reader. controller_logs enumerates the Flux
-// controllers in flux-system, so it is a dead/misleading tool on an ArgoCD deployment:
-// it is registered ONLY when the configured GitOps engine is Flux (the default). Making
-// registration a function of the known engine capability keeps the gate in one testable
-// place. See GitopsEngine.
+// pod_status + kube_events) from a cluster reader using the top-level GitOps engine.
 func clusterTools(reader clusterReader, cfg *config.Config) []investigate.Tool {
+	return clusterToolsForEngine(reader, cfg, GitopsEngine(cfg))
+}
+
+// clusterToolsForEngine assembles the read-only cluster tools for a specific GitOps
+// engine. controller_logs enumerates Flux controllers in flux-system, so it is
+// registered ONLY when engine resolves to flux.
+func clusterToolsForEngine(reader clusterReader, cfg *config.Config, engine string) []investigate.Tool {
 	var tools []investigate.Tool
-	if GitopsEngine(cfg) == "flux" {
+	if effectiveEngine(engine) == "flux" {
 		tools = append(tools, investigate.ControllerLogsTool{Logs: reader})
 	}
 	tools = append(tools,
@@ -586,9 +483,10 @@ func wireRecall(r *investigate.Recall, metrics *telemetry.Metrics, ledger *outco
 // investigator, so a freshly curated entry was visible to one and not the other.
 type Deps struct {
 	Model   providers.ModelProvider
-	Tools   []investigate.Tool
-	Recall  *investigate.Recall // nil when instant recall is disabled
-	Catalog *catalog.Catalog    // nil when no catalog is configured
+	Tools   []investigate.Tool        // shared (cluster-independent) tools
+	Scopes  investigate.ClusterScopes // per-cluster tools, culprit checker, and kind scoper
+	Recall  *investigate.Recall       // nil when instant recall is disabled
+	Catalog *catalog.Catalog          // nil when no catalog is configured
 }
 
 // BuildDeps assembles the shared dependencies, or nil when no model is configured
@@ -599,9 +497,22 @@ func BuildDeps(ctx context.Context, cfg *config.Config, gp providers.GitOpsProvi
 		warnDatasourcesWithoutModel(cfg, log)
 		return nil
 	}
-	model, tools, recall, cat := BuildModelAndTools(ctx, cfg, gp, metrics, log)
+	apiKey := ""
+	if cfg.Model.APIKeyEnv != "" {
+		apiKey = os.Getenv(cfg.Model.APIKeyEnv)
+	}
+	model := BuildModel(cfg, apiKey)
+	shared, recall, cat := buildSharedTools(ctx, cfg, model, metrics, log)
 	wireRecall(recall, metrics, ledger, log)
-	return &Deps{Model: model, Tools: tools, Recall: recall, Catalog: cat}
+	restCfg, _ := RestConfigForContext(kubeContextFrom(ctx))
+	scope, _ := BuildClusterScope(ctx, cfg, singleClusterTarget(restCfg, gp), nil, metrics, log)
+	return &Deps{
+		Model:   model,
+		Tools:   shared,
+		Scopes:  investigate.SingleScope(scope),
+		Recall:  recall,
+		Catalog: cat,
+	}
 }
 
 // warnDatasourcesWithoutModel warns when a datasource is configured but no model is, so
@@ -794,11 +705,8 @@ func BuildInvestigator(ctx context.Context, cfg *config.Config, deps *Deps, appr
 		Recall:     recall,
 		Recurrence: recurrence,
 		Lines:      notifier,
-		// The cluster's own answer for the delivered resource's kind, taken from the
-		// resource_spec tool's reader so the process keeps one memoised discovery
-		// client. nil when no cluster is reachable, which leaves every workload at
-		// ScopeUnknown and every consumer on its prior behaviour.
-		KindScope: kindScoperFromTools(tools),
+		// Per-cluster tools, culprit checker, and discovery-backed kind scoper.
+		Scopes: deps.Scopes,
 		// Unconditional, unlike the opt-in cooldown above: the seed's known-recurrence
 		// block needs a trigger's history whether or not suppression is on. A disabled
 		// ledger answers with zero values (as with cur.Confirmations).
@@ -1138,18 +1046,18 @@ func BuildFailureDebouncer(cfg *config.Config, gp providers.GitOpsProvider, metr
 // strange outcome for a lens whose every failure path is already non-fatal.
 const cloudPreflightTimeout = 10 * time.Second
 
-// newGCPCloud resolves the GKE scope and builds the provider.
+// newGCPCloudConfig resolves the GKE scope and builds the provider.
 //
 // nodes is the tier-3 identity fallback and may be nil; see gcp/identity.go. Resolution
 // is deadlined for the same reason the preflight below is: the metadata client dials a
 // link-local address that, on a misconfigured network policy, simply never answers.
-func newGCPCloud(ctx context.Context, cfg *config.Config, nodes gcpcloud.NodeLookup, log *slog.Logger) (providers.CloudProvider, error) {
+func newGCPCloudConfig(ctx context.Context, cloud config.Cloud, nodes gcpcloud.NodeLookup, log *slog.Logger) (providers.CloudProvider, error) {
 	rctx, cancel := context.WithTimeout(ctx, cloudPreflightTimeout)
 	defer cancel()
 	id := gcpcloud.ResolveIdentity(rctx, gcpcloud.Identity{
-		Project:     cfg.Cloud.GCP.Project,
-		Location:    cfg.Cloud.GCP.Location,
-		ClusterName: cfg.Cloud.GCP.ClusterName,
+		Project:     cloud.GCP.Project,
+		Location:    cloud.GCP.Location,
+		ClusterName: cloud.GCP.ClusterName,
 		// Pod identity comes from the layer that owns the question, rather than the
 		// provider reading the environment for itself: PodNamespace falls back to the
 		// service-account mount, which exists in every pod even where the chart's
@@ -1190,31 +1098,35 @@ func nodeLookupFor(cr *cluster.Reader) gcpcloud.NodeLookup {
 // its IRSA role produces the identical mid-investigation 403 that the preflight exists to
 // pre-empt. A third cloud now adds one map entry and nothing else.
 func wireCloudProvider(ctx context.Context, cfg *config.Config, tools *[]investigate.Tool, log *slog.Logger, cr *cluster.Reader) providers.CloudProvider {
-	if cfg.Cloud.Provider == "" {
+	return wireCloudProviderFor(ctx, &cfg.Cloud, tools, log, cr)
+}
+
+func wireCloudProviderFor(ctx context.Context, cloud *config.Cloud, tools *[]investigate.Tool, log *slog.Logger, cr *cluster.Reader) providers.CloudProvider {
+	if cloud == nil || cloud.Provider == "" {
 		// Cloud context is opt-in; saying nothing is correct here.
 		return nil
 	}
 	factories := map[string]func() (providers.CloudProvider, error){
 		config.CloudAWS: func() (providers.CloudProvider, error) {
-			return awscloud.New(ctx, cfg.Cloud.Region, cfg.Cloud.ClusterName)
+			return awscloud.New(ctx, cloud.Region, cloud.ClusterName)
 		},
 		config.CloudGCP: func() (providers.CloudProvider, error) {
-			return newGCPCloud(ctx, cfg, nodeLookupFor(cr), log)
+			return newGCPCloudConfig(ctx, *cloud, nodeLookupFor(cr), log)
 		},
 	}
-	build, ok := factories[cfg.Cloud.Provider]
+	build, ok := factories[cloud.Provider]
 	if !ok {
 		log.Warn("unknown cloud.provider; cloud tools disabled",
-			"provider", cfg.Cloud.Provider, "supported", sortedKeys(factories))
+			"provider", cloud.Provider, "supported", sortedKeys(factories))
 		return nil
 	}
 	cl, err := build()
 	if err != nil {
 		log.Warn("cloud provider unavailable; cloud tools disabled",
-			"provider", cfg.Cloud.Provider, "err", err)
+			"provider", cloud.Provider, "err", err)
 		return nil
 	}
-	return enableCloudProvider(ctx, cfg.Cloud.Provider, cl, tools, log)
+	return enableCloudProvider(ctx, cloud.Provider, cl, tools, log)
 }
 
 // enableCloudProvider probes an already-built provider and, if the verdict allows it,

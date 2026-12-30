@@ -23,8 +23,14 @@ import (
 // on the source repo). A nil token source (no App configured) means public/local
 // repos only.
 func BuildGitOps(cfg *config.Config, dc dynamic.Interface, log *slog.Logger) providers.GitOpsProvider {
+	return BuildGitOpsForEngine(cfg, GitopsEngine(cfg), dc, log)
+}
+
+// BuildGitOpsForEngine builds the GitOps provider for engine ("argocd" or "flux",
+// defaulting any other value to "flux") using dc and cfg's forge/mirror settings.
+func BuildGitOpsForEngine(cfg *config.Config, engine string, dc dynamic.Interface, log *slog.Logger) providers.GitOpsProvider {
 	differ := buildGitOpsDiffer(cfg, log)
-	if GitopsEngine(cfg) == "argocd" {
+	if effectiveEngine(engine) == "argocd" {
 		log.Info("gitops engine", "engine", "argocd")
 		return argocd.New(argocd.NewDynamicReader(dc), differ)
 	}

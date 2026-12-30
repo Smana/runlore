@@ -38,7 +38,7 @@ func scopeLoop(t *testing.T, ks providers.KindScoper, findings string, origin pr
 	var got *providers.Investigation
 	li := &LoopInvestigator{
 		Model:      model,
-		KindScope:  ks,
+		Scopes:     SingleScope(ClusterScope{KindScope: ks}),
 		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		OnComplete: func(inv providers.Investigation) { got = &inv },
 	}

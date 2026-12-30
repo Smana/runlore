@@ -198,13 +198,16 @@ func RunInvestigate(args []string) error {
 	ctx := context.Background()
 
 	gp := GitOpsFromKubeContext(cfg, opts.kubeContext, log)
-	model, tools, recall, _ := BuildModelAndTools(withKubeContext(ctx, opts.kubeContext), cfg, gp, nil, log)
+	deps := BuildDeps(withKubeContext(ctx, opts.kubeContext), cfg, gp, nil, nil, log)
+	if deps == nil {
+		return fmt.Errorf("investigate requires a configured model (set config.model)")
+	}
 	// The one-shot CLI bills the operator's model exactly as the server does, so it
 	// gets the same spend ceilings.
 	loopPricing, verifyPricing := investigationPricing(cfg)
 	var result *providers.Investigation
 	li := &investigate.LoopInvestigator{
-		Model: model, Tools: tools, Recall: recall, Actions: action.New(cfg.Actions), Log: log, Verify: true,
+		Model: deps.Model, Tools: deps.Tools, Scopes: deps.Scopes, Recall: deps.Recall, Actions: action.New(cfg.Actions), Log: log, Verify: true,
 		RulesConfidence:           cfg.Investigation.Confidence == config.ConfidenceRules,
 		ModelProvider:             cfg.Model.Provider,
 		Pricing:                   loopPricing,
@@ -214,9 +217,8 @@ func RunInvestigate(args []string) error {
 		MaxTokensPerInvestigation: cfg.Investigation.MaxTokensPerInvestigation,
 		MaxCostPerInvestigation:   cfg.Investigation.MaxCostPerInvestigation,
 		Timeout:                   cfg.Investigation.Timeout.Std(),
-		KBMatchScore:              kbMatchScore(recall),       // visibility bar tracks the configured recall floor
-		HostStyles:                provenanceHostStyles(cfg),  // server-derived Git provenance permalinks
-		KindScope:                 kindScoperFromTools(tools), // discovery decides namespaced-ness, not a kind list
+		KBMatchScore:              kbMatchScore(deps.Recall), // visibility bar tracks the configured recall floor
+		HostStyles:                provenanceHostStyles(cfg), // server-derived Git provenance permalinks
 		OnComplete:                func(inv providers.Investigation) { result = &inv },
 	}
 	if verboseStderr {

@@ -289,9 +289,9 @@ func reinvestigateRun(cfg *config.Config, deps *Deps, metrics *telemetry.Metrics
 			MaxTokensPerInvestigation: cfg.Investigation.MaxTokensPerInvestigation,
 			MaxCostPerInvestigation:   cfg.Investigation.MaxCostPerInvestigation,
 			Timeout:                   cfg.Investigation.Timeout.Std(),
-			KBMatchScore:              kbMatchScore(recall),       // visibility bar tracks the configured recall floor
-			HostStyles:                provenanceHostStyles(cfg),  // server-derived Git provenance permalinks
-			KindScope:                 kindScoperFromTools(tools), // discovery decides namespaced-ness, not a kind list
+			KBMatchScore:              kbMatchScore(recall),      // visibility bar tracks the configured recall floor
+			HostStyles:                provenanceHostStyles(cfg), // server-derived Git provenance permalinks
+			Scopes:                    deps.Scopes,               // per-cluster tools, culprit checker, and discovery kind scoper
 			OnComplete:                func(inv providers.Investigation) { res, got = inv, true },
 		}
 		if err := li.Investigate(ctx, req); err != nil {

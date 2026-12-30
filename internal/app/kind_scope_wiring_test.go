@@ -4,7 +4,6 @@ package app
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/Smana/runlore/internal/config"
@@ -79,7 +78,7 @@ func TestKindScoperFromToolsReusesTheOneSpecReader(t *testing.T) {
 // the carried scope — and the feature still be a complete no-op if the field is never
 // set on the investigator that runs.
 func TestBuildInvestigatorWiresTheKindScoper(t *testing.T) {
-	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "nonexistent-kubeconfig"))
+	t.Setenv("KUBECONFIG", writeLoopbackKubeconfig(t))
 	log := discardLog()
 	cfg := &config.Config{Model: config.Model{
 		Provider: "openai", BaseURL: "http://vllm:8000/v1", Model: "test-model",
@@ -88,11 +87,6 @@ func TestBuildInvestigatorWiresTheKindScoper(t *testing.T) {
 	if deps == nil {
 		t.Fatal("BuildDeps returned nil for a configured model")
 	}
-	// No cluster here (the kubeconfig above does not exist), so resource_spec is not
-	// registered and there is nothing to scope with — the ordinary degraded case. Stand
-	// one in, exactly as the production wiring would have.
-	reader := cluster.NewSpecReader(nil, nil)
-	deps.Tools = append(deps.Tools, investigate.ResourceSpecTool{Reader: reader})
 
 	inv, _, _, err := BuildInvestigator(context.Background(), cfg, deps, nil, nil, nil, nil, nil, log)
 	if err != nil {
@@ -102,8 +96,8 @@ func TestBuildInvestigatorWiresTheKindScoper(t *testing.T) {
 	if !ok {
 		t.Fatalf("want *LoopInvestigator, got %T", inv)
 	}
-	if li.KindScope == nil {
-		t.Fatal("the investigator carries no KindScope: every delivered resource falls back to " +
+	if li.Scopes[""].KindScope == nil {
+		t.Fatal("the investigator carries no KindScope on its single-cluster scope: every delivered resource falls back to " +
 			"ScopeUnknown and the card guesses from kind names again")
 	}
 }

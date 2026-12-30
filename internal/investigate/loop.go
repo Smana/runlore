@@ -3,6 +3,7 @@
 package investigate
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -215,18 +216,15 @@ type LoopInvestigator struct {
 	// either way, and automatic actions use the lower one.
 	RulesConfidence bool
 
-	// KindScope asks the cluster's own discovery whether the delivered resource's kind
-	// is namespaced, so the answer travels with the workload (providers.Workload.Scope)
-	// instead of being re-guessed from the kind's NAME by whoever renders it. No list of
-	// names can be right for arbitrary CRDs — ACK and Crossplane v2 ship namespaced CRDs
-	// spelled like cluster-scoped and cloud things — and this process already reads the
-	// discovery that settles it.
+	// Scopes holds per-cluster tools, culprit checkers, and discovery kind scopers,
+	// keyed by the resolved cluster registry name ("" in single-cluster mode).
 	//
-	// Optional, and its absence is ordinary rather than exceptional: no cluster access,
-	// an eval replay, the demo. nil (and any lookup that fails or does not resolve)
-	// leaves Scope at ScopeUnknown, which every consumer reads as "keep doing what you
-	// did before" — never as "cluster-scoped".
-	KindScope providers.KindScoper
+	// When non-empty, Investigate resolves req.Cluster against Scopes before recall or
+	// any model call (failing with ErrClusterNotConfigured if absent) and merges
+	// li.Tools (shared) with the resolved scope's Tools. When empty (eval, demo, unit
+	// tests), req.Cluster == "" runs with li.Tools alone while a non-empty req.Cluster
+	// still fails with ErrClusterNotConfigured.
+	Scopes ClusterScopes
 
 	// TriggerHistory reads the outcome ledger's per-TriggerKey index: how often this
 	// incident has been investigated and what the last CONCLUSIVE run concluded. Read
@@ -341,15 +339,22 @@ type LoopInvestigator struct {
 	HostStyles provenance.HostStyles
 }
 
-// system returns the system prompt, extended with action proposals when the policy is
-// enabled, with an MCP-tools note when external MCP tools (name contains "__") are
-// present, and with each tool-gated instruction fragment whose tool is registered.
+// system returns the system prompt for li.Tools (single-slice convenience wrapper
+// over systemFor).
 func (li *LoopInvestigator) system() string {
-	s := systemPrompt(engineFromTools(li.Tools))
+	return li.systemFor(li.Tools)
+}
+
+// systemFor returns the system prompt for the given per-request tool set, extended
+// with action proposals when the policy is enabled, with an MCP-tools note when
+// external MCP tools (name contains "__") are present, and with each tool-gated
+// instruction fragment whose tool is registered.
+func (li *LoopInvestigator) systemFor(tools []Tool) string {
+	s := systemPrompt(engineFromTools(tools))
 	if li.Actions != nil && li.Actions.Enabled() {
 		s += "\n\n" + actionsPrompt
 	}
-	for _, t := range li.Tools {
+	for _, t := range tools {
 		if strings.Contains(t.Name(), "__") {
 			s += "\n\n" + mcpToolsPrompt
 			break
@@ -358,19 +363,19 @@ func (li *LoopInvestigator) system() string {
 	// Tool-gated fragments: each instruction is added only when the tool it names is
 	// registered, so the prompt never sends the model at a tool that does not exist
 	// (alert_rule needs a metrics backend, source_diff a source-repo allowlist).
-	if li.hasTool("source_diff") {
+	if hasTool(tools, "source_diff") {
 		s += "\n\n" + sourceDiffPrompt
 	}
-	if li.hasTool("alert_rule") {
+	if hasTool(tools, "alert_rule") {
 		s += "\n\n" + alertRulePrompt
 	}
 	return s
 }
 
-// hasTool reports whether a tool with this exact name is registered on this
-// investigator, so the tool-gated prompt fragments above share one lookup.
-func (li *LoopInvestigator) hasTool(name string) bool {
-	for _, t := range li.Tools {
+// hasTool reports whether a tool with this exact name is present in tools, so the
+// tool-gated prompt fragments above share one lookup.
+func hasTool(tools []Tool, name string) bool {
+	for _, t := range tools {
 		if t.Name() == name {
 			return true
 		}
@@ -378,8 +383,33 @@ func (li *LoopInvestigator) hasTool(name string) bool {
 	return false
 }
 
+// resolveScope returns the ClusterScope for cluster, or ErrClusterNotConfigured when
+// no matching scope exists. An empty Scopes map keeps backward compatibility for
+// callers (eval, demo, unit tests) that supply all tools via li.Tools and leave
+// Request.Cluster empty.
+func (li *LoopInvestigator) resolveScope(cluster string) (ClusterScope, error) {
+	if len(li.Scopes) > 0 {
+		sc, ok := li.Scopes.For(cluster)
+		if !ok {
+			return ClusterScope{}, fmt.Errorf("%w: %q", ErrClusterNotConfigured, cluster)
+		}
+		return sc, nil
+	}
+	if cluster != "" {
+		return ClusterScope{}, fmt.Errorf("%w: %q", ErrClusterNotConfigured, cluster)
+	}
+	return ClusterScope{}, nil
+}
+
 // Investigate runs the loop for a request. It implements Investigator.
 func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error {
+	// Resolve the cluster scope BEFORE recall or any model call so an unconfigured
+	// cluster fails fast without spending tokens or querying the wrong cluster.
+	scope, err := li.resolveScope(req.Cluster)
+	if err != nil {
+		return err
+	}
+	mergedTools := mergeTools(li.Tools, scope.Tools)
 	// Per-investigation deadline: bound the whole body (recall + every model/tool
 	// call, incl. a hung git clone/patch) so one stuck investigation can't starve the
 	// single-worker queue. 0 ⇒ disabled (behaviour unchanged).
@@ -453,7 +483,7 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 		// chokepoint, so the recall short-circuit and every synthetic result carry the
 		// fact too — and a card rendered from a recalled answer would otherwise be the
 		// one place still guessing.
-		inv.Resource = li.scopeResource(ctx, inv.Resource)
+		inv.Resource = li.scopeResource(ctx, scope.KindScope, inv.Resource)
 		// Every caller sets `result` BEFORE calling finish, so the usage histograms carry
 		// the same completion label the deferred completion metric records — which is what
 		// lets a dashboard read a recall's cost and a full loop's off the same instrument
@@ -551,15 +581,16 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 	// reconstruction of it. nearMiss is the top structurally-agreeing catalog candidate
 	// surfaced when recall is consulted but does NOT fire — folded into the seed prompt
 	// as an UNVERIFIED lead (C2).
-	nearMiss, done := li.tryRecall(ctx, req, &result, &loopTotals, &verifyTotals, finish)
+	nearMiss, done := li.tryRecallInScope(ctx, req, scope, mergedTools, &result, &loopTotals, &verifyTotals, finish)
 	if done {
 		return nil
 	}
 	// Bind incident-scoped tools (pod_logs) to THIS investigation's namespace before
 	// use: a single LoopInvestigator serves many requests, so the namespace allowlist
 	// that includes the incident's own namespace must be set per request, not at
-	// construction. scopeTools copies into a fresh slice (li.Tools is never mutated).
-	tools := scopeTools(li.Tools, req.Workload.Namespace)
+	// construction. scopeTools copies into a fresh slice (li.Tools and scope.Tools are
+	// never mutated).
+	tools := scopeTools(mergedTools, req.Workload.Namespace)
 	// Per-investigation kb_search hit tracker: rebind each kb_search tool to a copy
 	// that records its strongest clear-match hit here, so the loop can surface it on
 	// the delivered finding (Investigation.MatchedKnowledge) as visible proof RunLore
@@ -613,7 +644,7 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 	compactionLogged := false  // set when the one-time compaction log has fired
 	used := map[string]int{}   // tool-call counts, logged so investigation breadth is observable
 	var shown []changeResult   // results of the tools that show changes, kept whole: compaction may elide them from messages
-	sys := li.system()         // constant for the investigation; build once, not per step
+	sys := li.systemFor(tools) // constant for the investigation; build once, not per step
 	var calib tokenCalibration // anchors the chars/4 heuristic to provider-reported usage
 	findingsSchema := submitFindingsSpec().Schema
 	for step := 0; step < maxSteps || askAgain; step++ {
@@ -953,8 +984,19 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 // inside this block — so a poisoned KB entry can shape neither an auto-executed action
 // (instant recall) nor even the prompt under auto.
 func (li *LoopInvestigator) tryRecall(ctx context.Context, req Request, result *string, loopTotals, verifyTotals *providers.UsageTotals, finish func(providers.Investigation)) (nearMiss *catalog.Entry, done bool) {
+	return li.tryRecallInScope(ctx, req, ClusterScope{}, li.Tools, result, loopTotals, verifyTotals, finish)
+}
+
+func (li *LoopInvestigator) tryRecallInScope(ctx context.Context, req Request, scope ClusterScope, tools []Tool, result *string, loopTotals, verifyTotals *providers.UsageTotals, finish func(providers.Investigation)) (nearMiss *catalog.Entry, done bool) {
 	if li.Recall == nil || li.autoExecuting() {
 		return nil, false
+	}
+	// Shallow copy so this request binds Culprit from its resolved ClusterScope without
+	// mutating the shared li.Recall. When li.Scopes is empty (legacy callers/tests),
+	// preserve li.Recall.Culprit as configured.
+	recall := *li.Recall
+	if len(li.Scopes) > 0 {
+		recall.Culprit = scope.Culprit
 	}
 	// The recall path's spend channel: BOTH halves of check-then-spend-then-account in
 	// one value. `totals` is verifyTotals so the reranker's tokens fold into the
@@ -968,7 +1010,7 @@ func (li *LoopInvestigator) tryRecall(ctx context.Context, req Request, result *
 			return li.budgetTrip(est, li.aggregateUsage(*loopTotals, *verifyTotals, embedSpend(ctx)))
 		},
 	}
-	entry, conf, outcomeRejected := li.Recall.lookupWithUsage(ctx, req, spend)
+	entry, conf, outcomeRejected := recall.lookupWithUsage(ctx, req, spend)
 	if entry == nil {
 		// Recall was consulted but no gate cleared: report the non-fire so a caller
 		// can distinguish it from a recall that fired and was later withdrawn.
@@ -982,7 +1024,7 @@ func (li *LoopInvestigator) tryRecall(ctx context.Context, req Request, result *
 		// under auto exactly like instant recall. Every path the outcome gate just
 		// rejected is excluded — a decayed entry must not resurface as a
 		// "possibly-related lead".
-		nearMiss = li.Recall.nearMissExcluding(ctx, req, outcomeRejected...)
+		nearMiss = recall.nearMissExcluding(ctx, req, outcomeRejected...)
 		if nearMiss != nil {
 			li.Log.Info("recall near-miss: surfacing an unverified related entry in the seed",
 				"title", req.Title, "entry", nearMiss.Path)
@@ -993,12 +1035,12 @@ func (li *LoopInvestigator) tryRecall(ctx context.Context, req Request, result *
 	// that may be failing for another reason, so the blamed resource must show the
 	// fault now. Otherwise the entry only leads a full investigation.
 	blamed, signs := entry.Resource, ""
-	if !entryAgreement(req.Workload, *entry, li.Recall.RequireWorkloadMatch).culprit {
+	if !entryAgreement(req.Workload, *entry, recall.RequireWorkloadMatch).culprit {
 		var err error
-		if signs, err = li.culpritSigns(ctx, blamed); signs == "" {
-			li.Recall.reject(ctx, "culprit_quiet")
+		if signs, err = li.culpritSigns(ctx, recall.Culprit, blamed); signs == "" {
+			recall.reject(ctx, "culprit_quiet")
 			li.Log.Info("recall: nothing shows the blamed resource failing; running a full investigation with the entry as a lead",
-				"title", req.Title, "entry", entry.Path, "blamed", blamed, "checker", li.Recall.Culprit != nil, "err", err)
+				"title", req.Title, "entry", entry.Path, "blamed", blamed, "checker", recall.Culprit != nil, "err", err)
 			li.emitRecall(RecallDecision{CulpritQuiet: true})
 			return entry, false
 		}
@@ -1006,7 +1048,7 @@ func (li *LoopInvestigator) tryRecall(ctx context.Context, req Request, result *
 	li.Log.Info("instant recall (catalog hit; skipping the loop)",
 		"title", req.Title, "entry", entry.Path, "confidence", fmt.Sprintf("%.2f", conf))
 	rec := recalledInvestigation(req, *entry, conf)
-	rec, confirmTranscript := li.confirmRecall(ctx, req, rec)
+	rec, confirmTranscript := li.confirmRecallWith(ctx, req, rec, tools)
 	if signs != "" {
 		rec, confirmTranscript = addCulpritSigns(rec, confirmTranscript, blamed, signs)
 	}
@@ -1045,7 +1087,7 @@ func (li *LoopInvestigator) tryRecall(ctx context.Context, req Request, result *
 		// same disambiguation carried on RecallDecision, for callers (the eval harness)
 		// that consume the struct instead of log lines.
 		li.emitRecall(RecallDecision{Fired: true, Entry: entry.Path, VerifyUnavailable: true})
-		if m := li.Recall.Metrics; m != nil {
+		if m := recall.Metrics; m != nil {
 			// OnRecall is eval-only (its sole production consumer is internal/eval), and
 			// this Warn is the only other production signal, so recall_hits_total is the
 			// SOLE PRODUCTION METRIC for this path. Without a distinguishing label an
@@ -1061,7 +1103,7 @@ func (li *LoopInvestigator) tryRecall(ctx context.Context, req Request, result *
 		// gets (see its comment for why this matters): an entry that fired but could not
 		// be reviewed is excluded from resurfacing as a "possibly-related" lead, same as
 		// a refuted one — it was never confirmed innocent, just unreviewed.
-		nearMiss = li.Recall.nearMissExcluding(ctx, req, append(outcomeRejected, entry.Path)...)
+		nearMiss = recall.nearMissExcluding(ctx, req, append(outcomeRejected, entry.Path)...)
 		if nearMiss != nil {
 			li.Log.Info("recall near-miss after verify unavailable: surfacing an unverified related entry in the seed",
 				"title", req.Title, "unverified", entry.Path, "entry", nearMiss.Path)
@@ -1069,7 +1111,7 @@ func (li *LoopInvestigator) tryRecall(ctx context.Context, req Request, result *
 		return nearMiss, false
 	}
 	// Instrument the recall result by verify outcome.
-	if m := li.Recall.Metrics; m != nil {
+	if m := recall.Metrics; m != nil {
 		recallResult := "verified"
 		switch {
 		case len(rec.RootCauses) == 0:
@@ -1116,7 +1158,7 @@ func (li *LoopInvestigator) tryRecall(ctx context.Context, req Request, result *
 	// WRONG entry suppresses the lead that a merely-weak one would have surfaced, so
 	// the loop restarts from zero next to a catalog that may still hold something
 	// relevant. The refuted entry itself is excluded — verify just disproved it.
-	nearMiss = li.Recall.nearMissExcluding(ctx, req, append(outcomeRejected, entry.Path)...)
+	nearMiss = recall.nearMissExcluding(ctx, req, append(outcomeRejected, entry.Path)...)
 	if nearMiss != nil {
 		li.Log.Info("recall near-miss after verify rejection: surfacing an unverified related entry in the seed",
 			"title", req.Title, "rejected", entry.Path, "entry", nearMiss.Path)
@@ -1730,7 +1772,7 @@ func stampRequestFacts(inv *providers.Investigation, req Request) {
 	inv.TriggerKey = req.TriggerKey     // deterministic dedup key stamped at trigger time (#137)
 	inv.Severity = req.Severity
 	inv.Environment = req.Environment
-	inv.Cluster = req.Labels["cluster"]
+	inv.Cluster = cmp.Or(req.Cluster, req.Labels["cluster"])
 	inv.Tenant = req.Labels["tenant"]
 	inv.AlertName = req.Labels["alertname"]
 	// The workload the ALERT fired on. Distinct from inv.Resource, which the loop
@@ -1779,12 +1821,12 @@ func stampMatchedKnowledge(inv *providers.Investigation, best *providers.Matched
 // and arrives padded — " Node " must resolve like "Node". The workload's own Kind is
 // left exactly as written: it is what the card prints, and rewriting it here would be a
 // silent second change riding along with this one.
-func (li *LoopInvestigator) scopeResource(ctx context.Context, w providers.Workload) providers.Workload {
+func (li *LoopInvestigator) scopeResource(ctx context.Context, ks providers.KindScoper, w providers.Workload) providers.Workload {
 	kind := strings.TrimSpace(w.Kind)
-	if li.KindScope == nil || kind == "" {
+	if ks == nil || kind == "" {
 		return w
 	}
-	scope, err := li.KindScope.KindScope(ctx, kind)
+	scope, err := ks.KindScope(ctx, kind)
 	if err != nil {
 		// Debug, not Warn: on a cluster RunLore cannot reach this fires on every
 		// investigation, and the consequence is that a card renders exactly as it did

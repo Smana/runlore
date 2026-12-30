@@ -11,6 +11,7 @@ package investigate
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -45,14 +46,20 @@ const (
 // behind Request.IsCritical; nothing else should compare Severity to a literal.
 const SeverityCritical = "critical"
 
+// ErrClusterNotConfigured is returned when an investigation Request targets a
+// cluster name that has no matching entry in LoopInvestigator.Scopes.
+var ErrClusterNotConfigured = errors.New("cluster not configured")
+
 // Request is a normalized investigation trigger.
 type Request struct {
-	Source       Source
-	Title        string
-	Workload     providers.Workload // optional; zero for alerts without a workload
-	Reason       string
-	Severity     string // alert severity (alert-like sources); shapes prompt + notification
-	Environment  string // deployment environment (prod/staging/…)
+	Source      Source
+	Title       string
+	Workload    providers.Workload // optional; zero for alerts without a workload
+	Reason      string
+	Severity    string // alert severity (alert-like sources); shapes prompt + notification
+	Environment string // deployment environment (prod/staging/…)
+	// Cluster is the resolved cluster registry name, or "" in single-cluster mode.
+	Cluster      string
 	Message      string
 	Labels       map[string]string
 	Annotations  map[string]string // alert annotations (runbook_url, dashboards, …); surfaced in the seed prompt
