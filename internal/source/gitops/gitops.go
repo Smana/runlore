@@ -13,7 +13,18 @@ import (
 
 // Source is a WatcherSource that forwards GitOps failure events as investigation
 // requests, dropping cascade symptoms.
-type Source struct{ gp providers.GitOpsProvider }
+type Source struct {
+	gp      providers.GitOpsProvider
+	cluster string
+	env     string
+}
+
+// New constructs a GitOps watcher Source bound to gp. In multi-cluster mode
+// cluster and env name the target cluster entry and its environment; both are
+// empty in single-cluster mode.
+func New(gp providers.GitOpsProvider, cluster, env string) *Source {
+	return &Source{gp: gp, cluster: cluster, env: env}
+}
 
 // Watch starts consuming failure events from the GitOps provider and emits
 // investigate.Request values on the returned channel, skipping cascade failures.
@@ -37,8 +48,14 @@ func (s *Source) Watch(ctx context.Context) (<-chan investigate.Request, error) 
 				if investigate.IsCascadeFailure(fe) {
 					continue
 				}
+				r := investigate.FromFailureEvent(fe)
+				if s.cluster != "" {
+					r.Cluster = s.cluster
+					r.Environment = s.env
+					source.RouteKeys(&r)
+				}
 				select {
-				case out <- investigate.FromFailureEvent(fe):
+				case out <- r:
 				case <-ctx.Done():
 					return
 				}
@@ -68,7 +85,7 @@ func init() {
 			if !s.Enabled || d.GitOps == nil {
 				return nil, nil
 			}
-			return &Source{gp: d.GitOps}, nil
+			return New(d.GitOps, d.Cluster, d.Environment), nil
 		},
 	})
 }

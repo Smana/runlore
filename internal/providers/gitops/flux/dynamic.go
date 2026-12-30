@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -23,6 +24,10 @@ import (
 // fluxSystemNamespace is where Flux objects conventionally live, regardless of the
 // namespace a workload they manage runs in.
 const fluxSystemNamespace = "flux-system"
+
+// lastAppliedAnnotation is stripped from cached watch objects to keep informer
+// memory bounded across many clusters.
+const lastAppliedAnnotation = "kubectl.kubernetes.io/last-applied-configuration"
 
 // Flux CRD resources (v1).
 var (
@@ -65,14 +70,65 @@ func GitOpsResources() []string {
 	return out
 }
 
+// WatchState reports whether a cluster's GitOps watch is healthy.
+type WatchState func(up bool)
+
 // dynamicReader reads Flux CRDs as unstructured objects via the dynamic client.
 type dynamicReader struct {
-	client dynamic.Interface
+	client  dynamic.Interface
+	onState WatchState
+
+	watchMu    sync.Mutex
+	watchSlots map[string]bool
 }
 
 // NewDynamicReader builds a Reader backed by a client-go dynamic client.
 func NewDynamicReader(client dynamic.Interface) Reader {
-	return &dynamicReader{client: client}
+	return NewDynamicReaderWithWatchState(client, nil)
+}
+
+// NewDynamicReaderWithWatchState builds a Reader backed by a client-go dynamic
+// client and reports watch health changes to onState. When multiple resource
+// watches run on the same reader (Kustomizations and HelmReleases), onState
+// receives true only when every active watch is healthy.
+func NewDynamicReaderWithWatchState(client dynamic.Interface, onState WatchState) Reader {
+	return &dynamicReader{
+		client:  client,
+		onState: onState,
+	}
+}
+
+func (r *dynamicReader) registerWatchSlot(slot string) {
+	if r.onState == nil {
+		return
+	}
+	r.watchMu.Lock()
+	defer r.watchMu.Unlock()
+	if r.watchSlots == nil {
+		r.watchSlots = make(map[string]bool)
+	}
+	r.watchSlots[slot] = false
+	r.onState(false)
+}
+
+func (r *dynamicReader) reportWatch(slot string, up bool) {
+	if r.onState == nil {
+		return
+	}
+	r.watchMu.Lock()
+	defer r.watchMu.Unlock()
+	if r.watchSlots == nil {
+		r.watchSlots = make(map[string]bool)
+	}
+	r.watchSlots[slot] = up
+	allUp := true
+	for _, ok := range r.watchSlots {
+		if !ok {
+			allUp = false
+			break
+		}
+	}
+	r.onState(allUp)
 }
 
 // ListKustomizations lists all Flux Kustomizations across all namespaces.
@@ -319,20 +375,132 @@ func readyTransitionTime(u *unstructured.Unstructured) time.Time {
 	return time.Time{}
 }
 
+// trimForCache strips large, unused fields from watch objects before the
+// informer stores them in memory: metadata.managedFields, the
+// kubectl.kubernetes.io/last-applied-configuration annotation, and spec.values.
+func trimForCache(obj any) (any, error) {
+	switch v := obj.(type) {
+	case *unstructured.Unstructured:
+		return trimUnstructured(v), nil
+	case cache.DeletedFinalStateUnknown:
+		trimmed, err := trimForCache(v.Obj)
+		if err != nil {
+			return nil, err
+		}
+		v.Obj = trimmed
+		return v, nil
+	case *cache.DeletedFinalStateUnknown:
+		if v == nil {
+			return nil, nil
+		}
+		trimmed, err := trimForCache(v.Obj)
+		if err != nil {
+			return nil, err
+		}
+		cp := *v
+		cp.Obj = trimmed
+		return &cp, nil
+	default:
+		return obj, nil
+	}
+}
+
+func trimUnstructured(u *unstructured.Unstructured) *unstructured.Unstructured {
+	if u == nil || u.Object == nil {
+		return u
+	}
+	root := maps.Clone(u.Object)
+	if meta, ok := root["metadata"].(map[string]any); ok {
+		metaCopy := maps.Clone(meta)
+		delete(metaCopy, "managedFields")
+		if anns, ok := metaCopy["annotations"].(map[string]any); ok {
+			if _, has := anns[lastAppliedAnnotation]; has {
+				annsCopy := maps.Clone(anns)
+				delete(annsCopy, lastAppliedAnnotation)
+				if len(annsCopy) == 0 {
+					delete(metaCopy, "annotations")
+				} else {
+					metaCopy["annotations"] = annsCopy
+				}
+			}
+		}
+		root["metadata"] = metaCopy
+	}
+	if spec, ok := root["spec"].(map[string]any); ok {
+		if _, has := spec["values"]; has {
+			specCopy := maps.Clone(spec)
+			delete(specCopy, "values")
+			root["spec"] = specCopy
+		}
+	}
+	return &unstructured.Unstructured{Object: root}
+}
+
+// resourceVersionChanged reports whether oldObj and newObj are unstructured
+// objects with different resource versions. client-go's periodic resync invokes
+// UpdateFunc with the same cached object (identical ResourceVersion), which must
+// not be treated as proof that the watch stream is alive.
+func resourceVersionChanged(oldObj, newObj any) bool {
+	oldU, okOld := oldObj.(*unstructured.Unstructured)
+	newU, okNew := newObj.(*unstructured.Unstructured)
+	return okOld && okNew && oldU != nil && newU != nil && oldU.GetResourceVersion() != newU.GetResourceVersion()
+}
+
 // watchResource watches a Flux GVR via a dynamic informer (list-watch with
 // reconnection + periodic resync) and forwards each add/update, mapped by conv,
 // on the returned buffered channel. Sends never block the informer (dropped under
 // backpressure); the channel closes when ctx is done. Shared by the Kustomization
 // and HelmRelease failure watchers so both get identical watch semantics.
-func watchResource[T any](ctx context.Context, client dynamic.Interface, gvr schema.GroupVersionResource, conv func(*unstructured.Unstructured) T) (<-chan T, error) {
+func watchResource[T any](
+	ctx context.Context,
+	client dynamic.Interface,
+	gvr schema.GroupVersionResource,
+	conv func(*unstructured.Unstructured) T,
+	register func(),
+	report func(up bool),
+) (<-chan T, error) {
 	factory := dynamicinformer.NewDynamicSharedInformerFactory(client, 10*time.Minute)
 	informer := factory.ForResource(gvr).Informer()
 
+	if err := informer.SetTransform(trimForCache); err != nil {
+		return nil, fmt.Errorf("set cache transform: %w", err)
+	}
+
+	var (
+		stateMu      sync.Mutex
+		errAfterSync bool
+	)
+	if err := informer.SetWatchErrorHandlerWithContext(func(wctx context.Context, ref *cache.Reflector, err error) {
+		stateMu.Lock()
+		if ctx.Err() == nil {
+			if informer.HasSynced() {
+				errAfterSync = true
+			}
+			if report != nil {
+				report(false)
+			}
+		}
+		stateMu.Unlock()
+		cache.DefaultWatchErrorHandler(wctx, ref, err)
+	}); err != nil {
+		return nil, fmt.Errorf("set watch error handler: %w", err)
+	}
+
 	out := make(chan T, 128)
-	send := func(obj any) {
+	send := func(obj any, markHealthy bool) {
 		u, ok := obj.(*unstructured.Unstructured)
 		if !ok {
 			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if markHealthy && report != nil {
+			stateMu.Lock()
+			if ctx.Err() == nil {
+				report(true)
+			}
+			stateMu.Unlock()
 		}
 		select {
 		case out <- conv(u):
@@ -341,16 +509,32 @@ func watchResource[T any](ctx context.Context, client dynamic.Interface, gvr sch
 		}
 	}
 	if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    func(obj any) { send(obj) },
-		UpdateFunc: func(_, obj any) { send(obj) },
+		AddFunc: func(obj any) { send(obj, true) },
+		UpdateFunc: func(oldObj, newObj any) {
+			send(newObj, resourceVersionChanged(oldObj, newObj))
+		},
 	}); err != nil {
 		return nil, fmt.Errorf("add event handler: %w", err)
+	}
+
+	if register != nil {
+		register()
 	}
 
 	go func() {
 		defer close(out)
 		factory.Start(ctx.Done())
+		go func() {
+			if cache.WaitForCacheSync(ctx.Done(), informer.HasSynced) {
+				stateMu.Lock()
+				if ctx.Err() == nil && !errAfterSync && report != nil {
+					report(true)
+				}
+				stateMu.Unlock()
+			}
+		}()
 		<-ctx.Done()
+		factory.Shutdown()
 	}()
 	return out, nil
 }
@@ -358,9 +542,16 @@ func watchResource[T any](ctx context.Context, client dynamic.Interface, gvr sch
 // WatchKustomizations watches all Kustomizations and forwards each add/update as a
 // KustomizationEvent. The channel closes when ctx is done.
 func (r *dynamicReader) WatchKustomizations(ctx context.Context) (<-chan KustomizationEvent, error) {
-	return watchResource(ctx, r.client, kustomizationGVR, func(u *unstructured.Unstructured) KustomizationEvent {
-		return KustomizationEvent{Kustomization: kustomizationFromUnstructured(u)}
-	})
+	return watchResource(
+		ctx,
+		r.client,
+		kustomizationGVR,
+		func(u *unstructured.Unstructured) KustomizationEvent {
+			return KustomizationEvent{Kustomization: kustomizationFromUnstructured(u)}
+		},
+		func() { r.registerWatchSlot(kustomizationGVR.Resource) },
+		func(up bool) { r.reportWatch(kustomizationGVR.Resource, up) },
+	)
 }
 
 // WatchHelmReleases watches all HelmReleases and forwards each add/update as a
@@ -369,9 +560,16 @@ func (r *dynamicReader) WatchKustomizations(ctx context.Context) (<-chan Kustomi
 // Ready=False without any Kustomization flipping, so it is invisible to the
 // Kustomization watch — this closes that gap (runlore#306).
 func (r *dynamicReader) WatchHelmReleases(ctx context.Context) (<-chan HelmReleaseEvent, error) {
-	return watchResource(ctx, r.client, helmReleaseGVR, func(u *unstructured.Unstructured) HelmReleaseEvent {
-		return HelmReleaseEvent{HelmRelease: helmReleaseFromUnstructured(u)}
-	})
+	return watchResource(
+		ctx,
+		r.client,
+		helmReleaseGVR,
+		func(u *unstructured.Unstructured) HelmReleaseEvent {
+			return HelmReleaseEvent{HelmRelease: helmReleaseFromUnstructured(u)}
+		},
+		func() { r.registerWatchSlot(helmReleaseGVR.Resource) },
+		func(up bool) { r.reportWatch(helmReleaseGVR.Resource, up) },
+	)
 }
 
 // kustomizationFromUnstructured maps an unstructured Kustomization object to the
