@@ -4,7 +4,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -17,8 +16,6 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/kubernetes"
 
 	"github.com/Smana/runlore/internal/action"
 	"github.com/Smana/runlore/internal/catalog"
@@ -35,22 +32,13 @@ import (
 	"github.com/Smana/runlore/internal/source"
 	_ "github.com/Smana/runlore/internal/source/alertmanager" // self-registers the alertmanager webhook source
 	_ "github.com/Smana/runlore/internal/source/custom"       // self-registers the config-mapped generic webhook source
-	_ "github.com/Smana/runlore/internal/source/gitops"       // self-registers the gitops-failure watcher source
-	_ "github.com/Smana/runlore/internal/source/grafana"      // self-registers the Grafana Alerting webhook source
+	gitopssrc "github.com/Smana/runlore/internal/source/gitops"
+	_ "github.com/Smana/runlore/internal/source/grafana" // self-registers the Grafana Alerting webhook source
 	"github.com/Smana/runlore/internal/source/pagerduty"
 	"github.com/Smana/runlore/internal/telemetry"
 	"github.com/Smana/runlore/internal/thread"
 	"github.com/Smana/runlore/internal/trigger"
 )
-
-// checkServeClusters refuses a non-empty clusters.registry in `lore serve` (and
-// `lore config check`) until multi-cluster alert routing lands.
-func checkServeClusters(cfg *config.Config) error {
-	if cfg == nil || !cfg.Clusters.Enabled() {
-		return nil
-	}
-	return errors.New("clusters.registry is set, but lore serve does not route alerts across clusters yet: it would read only the local cluster. Remove clusters: from the serve config; lore investigate --cluster and lore clusters read it")
-}
 
 // RunServe runs the in-cluster agent: it loads config, builds the investigation
 // pipeline (kube/GitOps/model/catalog/actions), runs leader election, and serves
@@ -66,9 +54,6 @@ func RunServe(version string, args []string) error {
 	}
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
-		return err
-	}
-	if err := checkServeClusters(cfg); err != nil {
 		return err
 	}
 	log := logging.FromConfig(os.Stdout, cfg.Logging.Format, cfg.Logging.Level)
@@ -108,29 +93,6 @@ func RunServe(version string, args []string) error {
 	// LE-derived context and aborts promptly.
 	workCtx, stopWork := context.WithCancel(context.Background())
 	defer stopWork()
-
-	// Build kube clients once (best-effort): the dynamic client backs the
-	// GitOps-failure watch + what-changed tool; the clientset backs leader election.
-	var (
-		gitops    providers.GitOpsProvider
-		clientset *kubernetes.Clientset
-		executor  action.Executor // rung-2/3 action executor for the configured GitOps engine, when a cluster is reachable
-	)
-	if restCfg, err := RestConfig(); err != nil {
-		log.Warn("no kube client; GitOps features + leader election disabled", "err", err)
-	} else {
-		if dc, derr := dynamic.NewForConfig(restCfg); derr != nil {
-			log.Warn("dynamic client unavailable; GitOps features disabled", "err", derr)
-		} else {
-			gitops = BuildGitOps(cfg, dc, log)
-			executor = BuildExecutor(cfg, dc)
-		}
-		if cs, cerr := kubernetes.NewForConfig(restCfg); cerr != nil {
-			log.Warn("clientset unavailable; leader election disabled", "err", cerr)
-		} else {
-			clientset = cs
-		}
-	}
 
 	// Rung-2 (approve) and rung-3 (auto) execution — mutually exclusive by mode, both
 	// requiring a reachable cluster. Token + Slack secret gate the control endpoints.
@@ -205,11 +167,22 @@ func RunServe(version string, args []string) error {
 	}
 	metrics := telemetry.NewMetrics() // bound to global provider (no-op when disabled)
 
+	sc, err := buildServedClusters(ctx, cfg, metrics, log)
+	if err != nil {
+		return fmt.Errorf("build clusters: %w", err)
+	}
+	clientset := sc.LocalKube
+
 	revertExec, err := BuildRevertExecutor(cfg, aud, onRevertOpened, log)
 	if err != nil {
 		return err
 	}
-	executor = CombineExecutors(executor, revertExec)
+	executor := CombineExecutors(sc.Executor, revertExec)
+	if cfg.Clusters.Enabled() && executor != nil {
+		// Wrap before NewAuditedExecutor so refused remote actions are audited
+		// and Preflighter stays intact.
+		executor = action.NewClusterGuard(executor, sc.ActionsCluster)
+	}
 	execForActions := executor
 	if executor != nil {
 		execForActions = action.NewAuditedExecutor(executor, aud,
@@ -217,6 +190,14 @@ func RunServe(version string, args []string) error {
 	}
 	approvals := BuildApprovals(cfg, execForActions, aud, log)
 	auto := BuildAuto(cfg, execForActions, aud, log)
+	if cfg.Clusters.Enabled() {
+		if approvals != nil {
+			approvals.SetClusterAllowed(sc.ActionsAllowed)
+		}
+		if auto != nil {
+			auto.SetClusterAllowed(sc.ActionsAllowed)
+		}
+	}
 
 	ledger, setAside := openLedger(cfg.Outcome, log)
 	// The silence cap lives on the ledger so there is ONE place the invariant
@@ -226,7 +207,7 @@ func RunServe(version string, args []string) error {
 	ledger.SetMaxSilenceWindow(cfg.Notify.Silence.MaxWindow.Std())
 	// Built ONCE and shared: a second Deps means a second catalog, hence a second
 	// git-sync goroutine racing the first on the same on-disk checkout.
-	deps := BuildDeps(ctx, cfg, gitops, metrics, ledger, log)
+	deps := BuildDeps(ctx, cfg, sc.WatchGitOps[""], metrics, ledger, log, WithClusterScopes(sc.Scopes))
 	threadRegistry, err := BuildThreadRegistry(cfg)
 	if err != nil {
 		return fmt.Errorf("thread registry: %w", err)
@@ -320,6 +301,21 @@ func RunServe(version string, args []string) error {
 	// Always wire metrics into the Queue so InvestigationsStarted emits even when
 	// rate-limiting is unconfigured (max_per_window == 0).
 	queue.ConfigureRateLimit(rlStarts, maxWait, metrics)
+	if cfg.Clusters.Enabled() {
+		clusterWin := rl.Window.Std()
+		if clusterWin <= 0 {
+			clusterWin = time.Hour
+		}
+		perCluster := make(map[string]*ratelimit.Window)
+		for _, entry := range cfg.Clusters.Registry {
+			if limit := entry.Cap(cfg.Clusters); limit > 0 {
+				perCluster[entry.Name] = ratelimit.New(limit, clusterWin)
+			}
+		}
+		if len(perCluster) > 0 {
+			queue.ConfigureClusterLimits(perCluster)
+		}
+	}
 
 	// Coalescer: fold correlated incidents into one investigation per group key.
 	// out is the flush sink — converts a batch into a single Request and enqueues it.
@@ -345,7 +341,7 @@ func RunServe(version string, args []string) error {
 	}
 
 	// Set before queue.Run.
-	missed := newMissedReporter(missedSinkOf(notifier), log)
+	missed := newMissedReporter(missedSinkOf(notifier), log).withClusterLabels(cfg.Clusters.Labels())
 	queue.OnGiveUp = onGiveUp(cz, missed)
 
 	reinv := BuildReinvestigator(cfg, deps, metrics, log)
@@ -377,7 +373,7 @@ func RunServe(version string, args []string) error {
 			}
 		}
 	}
-	built, err := source.BuildEnabled(source.Deps{Cfg: cfg, GitOps: gitops, Log: log, Raw: cfg.Sources})
+	built, err := source.BuildEnabled(source.Deps{Cfg: cfg, GitOps: sc.WatchGitOps[""], Log: log, Raw: cfg.Sources})
 	if err != nil {
 		return fmt.Errorf("build sources: %w", err)
 	}
@@ -413,6 +409,9 @@ func RunServe(version string, args []string) error {
 	// triggers.incidents.cancel_queued_on_resolve is on.
 	pipe := source.NewPipeline(cfg, alertEnq, resolve, log).
 		WithMetrics(metrics).WithContext(workCtx).WithCanceller(queue).WithFiring(ledger.Firing)
+	if cfg.Clusters.Enabled() {
+		pipe.WithClusters(cfg.Clusters).WithUnrouted(missed.Add)
+	}
 	if cz != nil { // a nil *Coalescer must not become a non-nil Group
 		pipe.WithGroup(cz)
 	}
@@ -463,9 +462,28 @@ func RunServe(version string, args []string) error {
 		if firing != nil {
 			go catchUp(workCtx, firing, ledger, pipe, time.Minute, log)
 		}
-		// The gitops watcher source is built only when sources.gitops.enabled, so
-		// RunWatchers no-ops when no watcher source is present.
-		if gitops != nil {
+		if sc.Health != nil {
+			sc.MarkWatchesActive()
+			go runProbes(workCtx, sc, clusterProbeInterval, log)
+		}
+		// In multi-cluster mode each watched entry gets its own debouncer and
+		// cluster-tagged GitOps watcher; in single-cluster mode RunWatchers
+		// drives the single global watcher source unchanged.
+		if cfg.Clusters.Enabled() {
+			for _, entry := range sc.WatchEntries {
+				gp := sc.WatchGitOps[entry.Name]
+				if gp == nil {
+					continue
+				}
+				deb := BuildFailureDebouncer(cfg, gp, metrics, log)
+				src := gitopssrc.New(gp, entry.Name, entry.Environment)
+				log.Info("watching gitops failures",
+					"cluster", entry.Name,
+					"engine", effectiveEngine(entry.Engine(cfg.GitOps)),
+					"debounce", cfg.Triggers.GitOpsFailures.DebounceWindow())
+				go source.RunWatcher(workCtx, "gitops/"+entry.Name, src, queue, failureDedup, deb, log)
+			}
+		} else if gitops := sc.WatchGitOps[""]; gitops != nil {
 			deb := BuildFailureDebouncer(cfg, gitops, metrics, log)
 			for _, b := range built {
 				if b.Desc.Kind == source.Watcher {
@@ -530,6 +548,11 @@ func RunServe(version string, args []string) error {
 		if actions.log != nil {
 			if err := telemetry.RegisterAuditHealthGauge(actions.log.Health); err != nil {
 				log.Warn("audit health gauge registration failed", "err", err)
+			}
+		}
+		if sc.Health != nil {
+			if err := telemetry.RegisterClusterGauges(sc.Health.Snapshot); err != nil {
+				log.Warn("cluster gauges registration failed", "err", err)
 			}
 		}
 	}

@@ -224,7 +224,7 @@ func RunInvestigate(args []string) error {
 			UserAgent: clusterUserAgent(),
 		})
 		if err != nil {
-			return fmt.Errorf("cluster %q: %w", targetEntry.Name, err)
+			return err
 		}
 		apiKey := ""
 		if cfg.Model.APIKeyEnv != "" {

@@ -492,10 +492,29 @@ type Deps struct {
 	Catalog *catalog.Catalog          // nil when no catalog is configured
 }
 
+// DepsOption adjusts BuildDeps.
+type DepsOption func(*depsOptions)
+
+type depsOptions struct {
+	scopes investigate.ClusterScopes
+}
+
+// WithClusterScopes supplies pre-built per-cluster scopes to BuildDeps instead of
+// constructing a single-cluster scope from the default kubeconfig and GitOps provider.
+func WithClusterScopes(scopes investigate.ClusterScopes) DepsOption {
+	return func(o *depsOptions) { o.scopes = scopes }
+}
+
 // BuildDeps assembles the shared dependencies, or nil when no model is configured
 // (in which case there is nothing to investigate WITH, and callers fall back to
 // their read-only paths). Call it once; pass the result everywhere.
-func BuildDeps(ctx context.Context, cfg *config.Config, gp providers.GitOpsProvider, metrics *telemetry.Metrics, ledger *outcome.Ledger, log *slog.Logger) *Deps {
+func BuildDeps(ctx context.Context, cfg *config.Config, gp providers.GitOpsProvider, metrics *telemetry.Metrics, ledger *outcome.Ledger, log *slog.Logger, opts ...DepsOption) *Deps {
+	var o depsOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&o)
+		}
+	}
 	if !ModelConfigured(cfg) {
 		warnDatasourcesWithoutModel(cfg, log)
 		return nil
@@ -507,12 +526,16 @@ func BuildDeps(ctx context.Context, cfg *config.Config, gp providers.GitOpsProvi
 	model := BuildModel(cfg, apiKey)
 	shared, recall, cat := buildSharedTools(ctx, cfg, model, metrics, log)
 	wireRecall(recall, metrics, ledger, log)
-	restCfg, _ := RestConfigForContext(kubeContextFrom(ctx))
-	scope, _ := BuildClusterScope(ctx, cfg, singleClusterTarget(restCfg, gp), nil, metrics, log)
+	scopes := o.scopes
+	if len(scopes) == 0 {
+		restCfg, _ := RestConfigForContext(kubeContextFrom(ctx))
+		scope, _ := BuildClusterScope(ctx, cfg, singleClusterTarget(restCfg, gp), nil, metrics, log)
+		scopes = investigate.SingleScope(scope)
+	}
 	return &Deps{
 		Model:   model,
 		Tools:   shared,
-		Scopes:  investigate.SingleScope(scope),
+		Scopes:  scopes,
 		Recall:  recall,
 		Catalog: cat,
 	}
@@ -1033,6 +1056,12 @@ func offerActions(ctx context.Context, approvals *action.Approvals, actions []pr
 		a := &actions[i]
 		a.ApprovalID, a.NotOffered = "", ""
 		if a.Op == "" {
+			continue
+		}
+		// Cluster-mutating actions on a cluster where actions are not enabled stay
+		// plain suggestions (no Approve button, no preflight error); Git-only
+		// revert_pr is still offered.
+		if a.Op != "revert_pr" && !approvals.ClusterAllowed(a.Cluster) {
 			continue
 		}
 		// The investigation's deadline may be spent; the preflight has its own.

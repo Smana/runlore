@@ -40,9 +40,6 @@ func CheckConfig(path string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := checkServeClusters(cfg); err != nil {
-		return err
-	}
 	log := slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{
 		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
 			if a.Key == slog.TimeKey {
