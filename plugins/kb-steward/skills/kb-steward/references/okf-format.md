@@ -12,8 +12,8 @@ ignored — OKF consumers must accept unknown keys):
 
 <!-- parsed-fields:start -->
 `type` · `title` · `description` · `resource` · `alert_resource` ·
-`affected_resources` · `tags` · `timestamp` · `fingerprint` · `status` ·
-`last_validated`
+`affected_resources` · `environments` · `clusters` · `tags` · `timestamp` ·
+`fingerprint` · `status` · `last_validated`
 <!-- parsed-fields:end -->
 
 | Field | Required | Why it matters |
@@ -24,6 +24,8 @@ ignored — OKF consumers must accept unknown keys):
 | `resource` | Incident: yes (gate) | `namespace/name` of the affected workload, no whitespace. Drives recall's structural workload filter. The gate checks only that it is present (Incident) and whitespace-free — the `namespace/name` shape is what recall *matching* needs, not what the gate enforces. Think hard before omitting it: a resource-less ("scopeless") entry can only be recalled by an incident that itself carries no workload at all, so any namespaced Kubernetes alert will never match it. It stays findable via `kb_search` inside an investigation. |
 | `alert_resource` | no | Set when the alert fired on a different resource than the fault (symptom pod vs faulty config). An additional way for recall to match, never a replacement. An alert matching only this way is answered from the entry only if `resource` shows a fault at that moment (a Warning event or unhealthy pod), else it is investigated. |
 | `affected_resources` | no | List of further `namespace/name` resources the same cause affects, besides `resource` and `alert_resource`. Indexed for search, and recall matches them exactly; such a match is answered from the entry only if `resource` shows a fault at that moment, so name a `resource` that is a real `namespace/name` workload. |
+| `environments` | no | YAML list of environment names this entry applies to (e.g. `[production]`). Matched exact and case-sensitive against the cluster registry's `environment` field. Omit or leave empty to apply to all environments. Must be a list, not a scalar; empty elements fail the merge gate and surrounding whitespace warns. |
+| `clusters` | no | YAML list of cluster names this entry applies to (e.g. `[prod-eu-west]`). Matched exact and case-sensitive against the cluster registry's `name` field. Omit or leave empty to apply to all clusters. Must be a list, not a scalar; empty elements fail the merge gate and surrounding whitespace warns. |
 | `tags` | no (warned if empty) | Include the workload kind and namespace at minimum; reuse the platform's tag vocabulary. Lexical + vector signal, not a hard filter. |
 | `timestamp` | no | RFC3339 or `YYYY-MM-DD`. Fallback freshness date when `last_validated` is absent. |
 | `fingerprint` | no | Opaque dedup identity on agent-drafted entries. Omit on hand-written entries. |

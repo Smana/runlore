@@ -388,3 +388,175 @@ func TestSectionsAndCatalogSectionAgreeOnHeadings(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateScopeLists(t *testing.T) {
+	t.Run("frontmatter rejects scalar scope values", func(t *testing.T) {
+		tests := []struct {
+			name      string
+			raw       string
+			wantField string
+			wantMsg   string
+		}{
+			{
+				name:      "scalar environments",
+				raw:       "---\ntype: Playbook\ntitle: T\ndescription: d\nenvironments: production\n---\nbody\n",
+				wantField: "environments",
+				wantMsg:   "environments must be a list",
+			},
+			{
+				name:      "scalar clusters",
+				raw:       "---\ntype: Playbook\ntitle: T\ndescription: d\nclusters: prod-eu-west\n---\nbody\n",
+				wantField: "clusters",
+				wantMsg:   "clusters must be a list",
+			},
+			{
+				name:      "mapping environments",
+				raw:       "---\ntype: Playbook\ntitle: T\ndescription: d\nenvironments:\n  prod: true\n---\nbody\n",
+				wantField: "environments",
+				wantMsg:   "environments must be a list",
+			},
+			{
+				name:      "mapping element in environments list",
+				raw:       "---\ntype: Playbook\ntitle: T\ndescription: d\nenvironments:\n  - name: production\n---\nbody\n",
+				wantField: "environments",
+				wantMsg:   "environments entries must be strings",
+			},
+			{
+				name:      "nested sequence element in clusters list",
+				raw:       "---\ntype: Playbook\ntitle: T\ndescription: d\nclusters:\n  - [prod-eu]\n---\nbody\n",
+				wantField: "clusters",
+				wantMsg:   "clusters entries must be strings",
+			},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				issues := ValidateFrontmatter([]byte(tc.raw))
+				if !HasErrors(issues) {
+					t.Fatalf("expected error issue, got %+v", issues)
+				}
+				found := false
+				for _, iss := range issues {
+					if iss.Severity == SeverityError && iss.Field == tc.wantField && iss.Message == tc.wantMsg {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("want Error on %q with %q, got %+v", tc.wantField, tc.wantMsg, issues)
+				}
+			})
+		}
+	})
+
+	t.Run("frontmatter accepts valid lists, null, and absent scope keys", func(t *testing.T) {
+		for _, raw := range []string{
+			"---\ntype: Playbook\ntitle: T\nenvironments: [production]\nclusters:\n  - prod-eu\n---\nbody\n",
+			"---\ntype: Playbook\ntitle: T\nenvironments: null\nclusters:\n---\nbody\n",
+			"---\ntype: Playbook\ntitle: T\n---\nbody\n",
+			"no frontmatter\n",
+		} {
+			if issues := ValidateFrontmatter([]byte(raw)); len(issues) != 0 {
+				t.Errorf("ValidateFrontmatter(%q) = %+v, want none", raw, issues)
+			}
+		}
+	})
+
+	t.Run("structural rejects empty or whitespace-only elements", func(t *testing.T) {
+		tests := []struct {
+			name      string
+			mutate    func(*catalog.Entry)
+			wantField string
+			wantMsg   string
+		}{
+			{
+				name:      "empty cluster string",
+				mutate:    func(e *catalog.Entry) { e.Clusters = []string{""} },
+				wantField: "clusters",
+				wantMsg:   "clusters must not contain empty entries",
+			},
+			{
+				name:      "whitespace-only cluster string",
+				mutate:    func(e *catalog.Entry) { e.Clusters = []string{"   "} },
+				wantField: "clusters",
+				wantMsg:   "clusters must not contain empty entries",
+			},
+			{
+				name:      "empty environment string",
+				mutate:    func(e *catalog.Entry) { e.Environments = []string{""} },
+				wantField: "environments",
+				wantMsg:   "environments must not contain empty entries",
+			},
+			{
+				name:      "whitespace-only environment string",
+				mutate:    func(e *catalog.Entry) { e.Environments = []string{"\t "} },
+				wantField: "environments",
+				wantMsg:   "environments must not contain empty entries",
+			},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				e := validIncident()
+				tc.mutate(&e)
+				issues := ValidateStructural(e)
+				if !HasErrors(issues) {
+					t.Fatalf("expected error, got %+v", issues)
+				}
+				found := false
+				for _, iss := range issues {
+					if iss.Severity == SeverityError && iss.Field == tc.wantField && iss.Message == tc.wantMsg {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("want Error on %q with %q, got %+v", tc.wantField, tc.wantMsg, issues)
+				}
+			})
+		}
+	})
+
+	t.Run("structural warns on surrounding whitespace", func(t *testing.T) {
+		tests := []struct {
+			name      string
+			mutate    func(*catalog.Entry)
+			wantField string
+		}{
+			{
+				name:      "leading space in environments",
+				mutate:    func(e *catalog.Entry) { e.Environments = []string{" production"} },
+				wantField: "environments",
+			},
+			{
+				name:      "trailing space in clusters",
+				mutate:    func(e *catalog.Entry) { e.Clusters = []string{"prod-eu "} },
+				wantField: "clusters",
+			},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				e := validIncident()
+				tc.mutate(&e)
+				issues := ValidateStructural(e)
+				if HasErrors(issues) {
+					t.Fatalf("surrounding whitespace must warn, not error: %+v", issues)
+				}
+				found := false
+				for _, iss := range issues {
+					if iss.Severity == SeverityWarning && iss.Field == tc.wantField && strings.Contains(iss.Message, "surrounding whitespace") {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("want Warning on %q containing \"surrounding whitespace\", got %+v", tc.wantField, issues)
+				}
+			})
+		}
+	})
+
+	t.Run("structural passes clean scope lists", func(t *testing.T) {
+		e := validIncident()
+		e.Environments = []string{"production", "staging"}
+		e.Clusters = []string{"prod-eu-west"}
+		if issues := ValidateStructural(e); len(issues) != 0 {
+			t.Fatalf("expected zero issues, got %+v", issues)
+		}
+	})
+}

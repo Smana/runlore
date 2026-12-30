@@ -70,11 +70,13 @@ type Event struct {
 	Fingerprint    string `json:"fingerprint"`               // Alertmanager fingerprint (stable firing↔resolved)
 	DupFingerprint string `json:"dup_fingerprint,omitempty"` // curator dedup fingerprint (resource+cause); the curated-PR resolution join key
 
-	Kind     string    `json:"kind,omitempty"`  // open: "recall" | "fresh"
-	Entry    string    `json:"entry,omitempty"` // open+recall: the recalled entry path
-	Title    string    `json:"title,omitempty"`
-	Resource string    `json:"resource,omitempty"`
-	At       time.Time `json:"at"`
+	Kind        string    `json:"kind,omitempty"`  // open: "recall" | "fresh"
+	Entry       string    `json:"entry,omitempty"` // open+recall: the recalled entry path
+	Title       string    `json:"title,omitempty"`
+	Resource    string    `json:"resource,omitempty"`
+	Cluster     string    `json:"cluster,omitempty"`
+	Environment string    `json:"environment,omitempty"`
+	At          time.Time `json:"at"`
 	// AlertResource and Cause are set on an "unfiled" line only; the cause is redacted.
 	AlertResource string `json:"alert_resource,omitempty"`
 	Cause         string `json:"cause,omitempty"`
@@ -155,6 +157,7 @@ type Episode struct {
 // should credit agg[entry].
 type pendingOpen struct {
 	entry   string
+	cluster string
 	counted bool
 	at      time.Time // when the incident opened, for forgetLocked
 }
@@ -375,6 +378,7 @@ type feedbackVoteJSON struct {
 
 type pendingOpenJSON struct {
 	Entry   string    `json:"entry,omitempty"`
+	Cluster string    `json:"cluster,omitempty"`
 	Counted bool      `json:"counted,omitempty"`
 	At      time.Time `json:"at,omitzero"`
 }
@@ -634,7 +638,7 @@ func (l *Ledger) seedCheckpointLocked(cd *checkpointData) {
 	// ALIAS the event held in the replay slice, or a later fold (or the compaction scratch
 	// re-seeding from the same event) would mutate both through the shared reference.
 	for k, v := range cd.Agg {
-		l.agg[k] = v
+		l.agg[k] = cloneAggregate(v)
 	}
 	for fp, ats := range cd.PendingResolves {
 		l.pendingResolves[fp] = append([]time.Time(nil), ats...)
@@ -662,7 +666,7 @@ func (l *Ledger) seedCheckpointLocked(cd *checkpointData) {
 	for fp, opens := range cd.PendingOpens {
 		stack := make([]pendingOpen, 0, len(opens))
 		for _, o := range opens {
-			stack = append(stack, pendingOpen{entry: o.Entry, counted: o.Counted, at: o.At})
+			stack = append(stack, pendingOpen{entry: o.Entry, cluster: o.Cluster, counted: o.Counted, at: o.At})
 		}
 		l.pendingOpens[fp] = stack
 	}
@@ -743,10 +747,9 @@ func (l *Ledger) compactLocked(events []Event) error {
 }
 
 // snapshotCheckpointLocked captures the receiver's derived state into a checkpointData.
-// Safe to reference the live maps directly: the receiver is a throwaway scratch ledger.
+// Aggregates are cloned so checkpoint data never aliases live ByCluster maps.
 func (l *Ledger) snapshotCheckpointLocked() *checkpointData {
 	cd := &checkpointData{
-		Agg:             l.agg,
 		OpenIndex:       l.open,
 		PendingResolves: l.pendingResolves,
 		DroppedResolves: l.droppedResolves,
@@ -754,6 +757,12 @@ func (l *Ledger) snapshotCheckpointLocked() *checkpointData {
 		ResolvesSeen:    l.resolvesSeen,
 		Unfiled:         l.unfiled,
 		LastResolve:     l.lastResolve,
+	}
+	if len(l.agg) > 0 {
+		cd.Agg = make(map[string]Aggregate, len(l.agg))
+		for k, v := range l.agg {
+			cd.Agg[k] = cloneAggregate(v)
+		}
 	}
 	if len(l.byTrigger) > 0 {
 		cd.ByTrigger = make(map[string]triggerAggJSON, len(l.byTrigger))
@@ -794,7 +803,7 @@ func (l *Ledger) snapshotCheckpointLocked() *checkpointData {
 		for fp, opens := range l.pendingOpens {
 			js := make([]pendingOpenJSON, 0, len(opens))
 			for _, o := range opens {
-				js = append(js, pendingOpenJSON{Entry: o.entry, Counted: o.counted, At: o.at})
+				js = append(js, pendingOpenJSON{Entry: o.entry, Cluster: o.cluster, Counted: o.counted, At: o.at})
 			}
 			cd.PendingOpens[fp] = js
 		}
@@ -902,6 +911,14 @@ func (l *Ledger) applyOpenLocked(e Event) {
 	if counted {
 		a := l.agg[e.Entry]
 		a.Recalls++
+		if e.Cluster != "" {
+			if a.ByCluster == nil {
+				a.ByCluster = map[string]ClusterCounts{}
+			}
+			cc := a.ByCluster[e.Cluster]
+			cc.Recalls++
+			a.ByCluster[e.Cluster] = cc
+		}
 		l.agg[e.Entry] = a
 	}
 	// Order-independent pairing: a resolve that arrived before this open is buffered;
@@ -921,14 +938,14 @@ func (l *Ledger) applyOpenLocked(e Event) {
 			at := kept[0]
 			l.pendingResolves[e.Fingerprint] = kept[1:]
 			if counted {
-				l.creditResolveLocked(e.Entry, at)
+				l.creditResolveLocked(e.Entry, e.Cluster, at)
 			}
 			return
 		}
 		// Every buffered resolve was stale: this open is genuinely unresolved so far.
 		delete(l.pendingResolves, e.Fingerprint)
 	}
-	l.pendingOpens[e.Fingerprint] = append(l.pendingOpens[e.Fingerprint], pendingOpen{entry: e.Entry, counted: counted, at: e.At})
+	l.pendingOpens[e.Fingerprint] = append(l.pendingOpens[e.Fingerprint], pendingOpen{entry: e.Entry, cluster: e.Cluster, counted: counted, at: e.At})
 }
 
 // applyResolveLocked folds one resolve event into the cached aggregate, mirroring
@@ -1007,7 +1024,7 @@ func (l *Ledger) applyResolveLocked(fp string, at time.Time) {
 	top := stack[len(stack)-1]
 	l.pendingOpens[fp] = stack[:len(stack)-1]
 	if top.counted {
-		l.creditResolveLocked(top.entry, at)
+		l.creditResolveLocked(top.entry, top.cluster, at)
 	}
 }
 
@@ -1036,11 +1053,20 @@ func (l *Ledger) clearSilencesForFingerprintLocked(fp string) {
 	}
 }
 
-// creditResolveLocked records a resolved recall for entry: Resolved++ and bump
-// LastConfirmed to the latest resolve time. Must be called with mu held (or New).
-func (l *Ledger) creditResolveLocked(entry string, at time.Time) {
+// creditResolveLocked records a resolved recall for entry: Resolved++ (plus the
+// cluster's share when non-empty) and bumps LastConfirmed to the latest resolve time.
+// Must be called with mu held (or New).
+func (l *Ledger) creditResolveLocked(entry, cluster string, at time.Time) {
 	a := l.agg[entry]
 	a.Resolved++
+	if cluster != "" {
+		if a.ByCluster == nil {
+			a.ByCluster = map[string]ClusterCounts{}
+		}
+		cc := a.ByCluster[cluster]
+		cc.Resolved++
+		a.ByCluster[cluster] = cc
+	}
 	if at.After(a.LastConfirmed) {
 		a.LastConfirmed = at
 	}
@@ -1615,6 +1641,12 @@ func episodesOf(events []Event) []Episode {
 	return out
 }
 
+// ClusterCounts is one cluster's share of an entry's recall episodes.
+type ClusterCounts struct {
+	Recalls  int `json:"recalls"`
+	Resolved int `json:"resolved"`
+}
+
 // Aggregate is a per-entry roll-up of recall episodes: how often the entry was
 // recalled, how often the incident then resolved, and when it last resolved —
 // plus the human 👍/👎 votes attributed to the entry (one live vote per
@@ -1635,6 +1667,16 @@ type Aggregate struct {
 	// a resolved or an unresolved recall does.
 	Verified int `json:",omitempty"`
 	Failed   int `json:",omitempty"`
+	// ByCluster breaks Recalls and Resolved down by cluster for observability while
+	// trust (Factor) stays pooled per entry. Nil on legacy ledgers without clusters.
+	ByCluster map[string]ClusterCounts `json:",omitempty"`
+}
+
+// cloneAggregate returns a copy of a with its ByCluster map cloned (preserving nil
+// for legacy ledgers) so live ledger state never aliases snapshots or checkpoints.
+func cloneAggregate(a Aggregate) Aggregate {
+	a.ByCluster = maps.Clone(a.ByCluster)
+	return a
 }
 
 // confirmWeight is how much of one human observation a machine confirmation is
@@ -1747,7 +1789,7 @@ func (l *Ledger) OpenCounts() (map[string]Aggregate, error) {
 	defer l.mu.Unlock()
 	counts := make(map[string]Aggregate, len(l.agg))
 	for k, v := range l.agg {
-		counts[k] = v
+		counts[k] = cloneAggregate(v)
 	}
 	return counts, nil
 }

@@ -104,6 +104,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
     <h2>Outcome Ledger</h2>
     <dl>
       <dt>Resolve Rate</dt><dd>{{.Outcome.ResolveRate}}</dd>
+      {{if .Outcome.ClusterBreakdown}}<dt>By Cluster</dt><dd>{{.Outcome.ClusterBreakdown}}</dd>{{end}}
       <dt>Feedback</dt><dd>👍 {{.Outcome.FeedbackUp}} / 👎 {{.Outcome.FeedbackDown}}</dd>
       <dt>Beta Trust Factor</dt><dd>{{.Outcome.TrustFactor}}</dd>
       {{if .Outcome.Confirms}}<dt>Machine Confirmations</dt><dd>{{.Outcome.Confirms}}</dd>{{end}}

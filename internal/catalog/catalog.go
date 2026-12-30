@@ -396,6 +396,25 @@ func (c *Catalog) FindFingerprint(fp string) (Entry, bool) {
 	return Entry{}, false
 }
 
+// FindFingerprintInScope returns the first entry whose frontmatter fingerprint
+// equals fp and whose scope applies to (environment, cluster). An empty fp
+// never matches. Prefer this over FindFingerprint when multiple environments or
+// clusters may carry entries with the same fingerprint so an out-of-scope entry
+// cannot shadow an in-scope one.
+func (c *Catalog) FindFingerprintInScope(fp, environment, cluster string) (Entry, bool) {
+	if fp == "" {
+		return Entry{}, false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, e := range c.entries {
+		if e.Fingerprint == fp && e.InScope(environment, cluster) {
+			return e, true
+		}
+	}
+	return Entry{}, false
+}
+
 // Ready reports whether the catalog has completed at least one successful load.
 // It stays false for a git-sync catalog (NewEmpty) until the first sync indexes,
 // so readyz can keep the leader out of rotation until its KB is warm.

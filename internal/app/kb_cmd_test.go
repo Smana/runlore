@@ -3,7 +3,9 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,7 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Smana/runlore/internal/catalog"
+	"github.com/Smana/runlore/internal/config"
+	"github.com/Smana/runlore/internal/notify"
 	"github.com/Smana/runlore/internal/outcome"
+	"github.com/Smana/runlore/internal/providers"
 )
 
 // writeKBFixture materializes a small OKF catalog: two entries whose lexical
@@ -436,5 +442,181 @@ func TestKBServeServesCatalogAndLedger(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("GET /kb missing %q:\n%s", want, body)
 		}
+	}
+}
+
+func TestKBCmdJSONHasByCluster(t *testing.T) {
+	hits := []catalog.ScoredEntry{
+		{
+			Entry: catalog.Entry{
+				Path:  "incidents/crashloop-web.md",
+				Type:  "Incident",
+				Title: "CrashLoop web",
+			},
+			Score: 4.5,
+		},
+		{
+			Entry: catalog.Entry{
+				Path:  "incidents/oom-worker.md",
+				Type:  "Incident",
+				Title: "OOM worker",
+			},
+			Score: 2.0,
+		},
+		{
+			Entry: catalog.Entry{
+				Path:  "incidents/dns-timeout.md",
+				Type:  "Incident",
+				Title: "DNS timeout",
+			},
+			Score: 1.5,
+		},
+	}
+	counts := map[string]outcome.Aggregate{
+		"incidents/crashloop-web.md": {
+			Recalls:  2,
+			Resolved: 1,
+			ByCluster: map[string]outcome.ClusterCounts{
+				"prod-a": {Recalls: 1, Resolved: 1},
+				"prod-b": {Recalls: 1, Resolved: 0},
+			},
+		},
+		"incidents/oom-worker.md": {
+			Recalls:   1,
+			Resolved:  1,
+			ByCluster: map[string]outcome.ClusterCounts{}, // empty map -> omitted
+		},
+		"incidents/dns-timeout.md": {
+			Recalls:   1,
+			Resolved:  0,
+			ByCluster: nil, // nil map -> omitted
+		},
+	}
+
+	var buf strings.Builder
+	if err := writeHitsJSON(&buf, hits, counts); err != nil {
+		t.Fatalf("writeHitsJSON: %v", err)
+	}
+
+	// Verify typed decoding for the populated entry.
+	var decoded []kbHit
+	if err := json.Unmarshal([]byte(buf.String()), &decoded); err != nil {
+		t.Fatalf("unmarshal kbHit: %v\n%s", err, buf.String())
+	}
+	if len(decoded) != 3 {
+		t.Fatalf("len(decoded) = %d, want 3", len(decoded))
+	}
+	wantByCluster := map[string]outcome.ClusterCounts{
+		"prod-a": {Recalls: 1, Resolved: 1},
+		"prod-b": {Recalls: 1, Resolved: 0},
+	}
+	if !maps.Equal(decoded[0].ByCluster, wantByCluster) {
+		t.Fatalf("decoded[0].ByCluster = %+v, want %+v", decoded[0].ByCluster, wantByCluster)
+	}
+
+	// Verify raw JSON key presence/omission.
+	var raw []map[string]any
+	if err := json.Unmarshal([]byte(buf.String()), &raw); err != nil {
+		t.Fatalf("unmarshal raw: %v", err)
+	}
+	if _, ok := raw[0]["by_cluster"]; !ok {
+		t.Fatalf("raw[0] missing by_cluster key:\n%s", buf.String())
+	}
+	if _, ok := raw[1]["by_cluster"]; ok {
+		t.Errorf("raw[1] must omit by_cluster when empty:\n%s", buf.String())
+	}
+	if _, ok := raw[2]["by_cluster"]; ok {
+		t.Errorf("raw[2] must omit by_cluster when nil:\n%s", buf.String())
+	}
+}
+
+func TestOnInvestigationCompleteClusterStamping(t *testing.T) {
+	cases := []struct {
+		name        string
+		cfg         *config.Config
+		wantStamped bool
+	}{
+		{
+			name:        "nil config omits cluster and environment",
+			cfg:         nil,
+			wantStamped: false,
+		},
+		{
+			name:        "single-cluster config omits cluster and environment",
+			cfg:         &config.Config{},
+			wantStamped: false,
+		},
+		{
+			name: "multi-cluster config stamps cluster and environment",
+			cfg: &config.Config{
+				Clusters: config.Clusters{
+					Registry: []config.ClusterEntry{{Name: "prod-a"}},
+				},
+			},
+			wantStamped: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ledgerPath := filepath.Join(t.TempDir(), "outcomes.jsonl")
+			ledger, err := outcome.New(ledgerPath)
+			if err != nil {
+				t.Fatalf("outcome.New: %v", err)
+			}
+			found := providers.Investigation{
+				Title:         "web crashloop",
+				Fingerprint:   "fp-1",
+				Recalled:      true,
+				RecalledEntry: "incidents/crashloop-web.md",
+				Cluster:       "prod-a",
+				Environment:   "prod",
+			}
+			onInvestigationCompleteWithConfig(
+				context.Background(), tc.cfg, found, ledger, nil, nil,
+				notify.NewMulti(discardLog()), nil, nil, nil, discardLog(),
+			)
+
+			rawBytes, err := os.ReadFile(ledgerPath)
+			if err != nil {
+				t.Fatalf("read ledger: %v", err)
+			}
+			var rawLine map[string]any
+			if err := json.Unmarshal([]byte(strings.TrimSpace(string(rawBytes))), &rawLine); err != nil {
+				t.Fatalf("unmarshal ledger line: %v\n%s", err, string(rawBytes))
+			}
+
+			counts, err := ledger.OpenCounts()
+			if err != nil {
+				t.Fatalf("OpenCounts: %v", err)
+			}
+			agg := counts["incidents/crashloop-web.md"]
+
+			if !tc.wantStamped {
+				if _, ok := rawLine["cluster"]; ok {
+					t.Errorf("single-cluster open must omit cluster, got line: %s", string(rawBytes))
+				}
+				if _, ok := rawLine["environment"]; ok {
+					t.Errorf("single-cluster open must omit environment, got line: %s", string(rawBytes))
+				}
+				if agg.ByCluster != nil {
+					t.Errorf("single-cluster ByCluster = %+v, want nil", agg.ByCluster)
+				}
+				return
+			}
+
+			if got := rawLine["cluster"]; got != "prod-a" {
+				t.Errorf("cluster = %v, want prod-a (line: %s)", got, string(rawBytes))
+			}
+			if got := rawLine["environment"]; got != "prod" {
+				t.Errorf("environment = %v, want prod (line: %s)", got, string(rawBytes))
+			}
+			wantByCluster := map[string]outcome.ClusterCounts{
+				"prod-a": {Recalls: 1, Resolved: 0},
+			}
+			if !maps.Equal(agg.ByCluster, wantByCluster) {
+				t.Errorf("ByCluster = %+v, want %+v", agg.ByCluster, wantByCluster)
+			}
+		})
 	}
 }

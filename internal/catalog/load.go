@@ -112,22 +112,58 @@ func IsEntryFile(base string) bool {
 	return !reservedBundleFiles[strings.ToLower(base)]
 }
 
+// unmarshalScopeList decodes an optional YAML sequence of scope strings
+// (environments or clusters), rejecting scalars and mappings with a clear error
+// while accepting explicit YAML null as empty.
+func unmarshalScopeList(value *yaml.Node, field string, dst *[]string) error {
+	if value.Kind == yaml.AliasNode && value.Alias != nil {
+		value = value.Alias
+	}
+	if value.Tag == "!!null" {
+		*dst = nil
+		return nil
+	}
+	if value.Kind != yaml.SequenceNode {
+		return fmt.Errorf("%s must be a list", field)
+	}
+	var out []string
+	if err := value.Decode(&out); err != nil {
+		return fmt.Errorf("%s: %w", field, err)
+	}
+	*dst = out
+	return nil
+}
+
+type envScopeList []string
+
+func (l *envScopeList) UnmarshalYAML(value *yaml.Node) error {
+	return unmarshalScopeList(value, "environments", (*[]string)(l))
+}
+
+type clusterScopeList []string
+
+func (l *clusterScopeList) UnmarshalYAML(value *yaml.Node) error {
+	return unmarshalScopeList(value, "clusters", (*[]string)(l))
+}
+
 // entryMeta is the exact set of frontmatter keys the loader parses, keyed by
 // their real yaml tags. Named rather than anonymous so TestOKFFormatDocMatchesLoader
 // can reflect over its tags — see that test for why they, not Entry's Go field
 // names, are the contract worth pinning.
 type entryMeta struct {
-	Type              string   `yaml:"type"`
-	Title             string   `yaml:"title"`
-	Description       string   `yaml:"description"`
-	Resource          string   `yaml:"resource"`
-	AlertResource     string   `yaml:"alert_resource"`
-	AffectedResources []string `yaml:"affected_resources"`
-	Tags              []string `yaml:"tags"`
-	Timestamp         string   `yaml:"timestamp"`
-	Fingerprint       string   `yaml:"fingerprint"`
-	Status            string   `yaml:"status"`
-	LastValidated     string   `yaml:"last_validated"`
+	Type              string           `yaml:"type"`
+	Title             string           `yaml:"title"`
+	Description       string           `yaml:"description"`
+	Resource          string           `yaml:"resource"`
+	AlertResource     string           `yaml:"alert_resource"`
+	AffectedResources []string         `yaml:"affected_resources"`
+	Environments      envScopeList     `yaml:"environments"`
+	Clusters          clusterScopeList `yaml:"clusters"`
+	Tags              []string         `yaml:"tags"`
+	Timestamp         string           `yaml:"timestamp"`
+	Fingerprint       string           `yaml:"fingerprint"`
+	Status            string           `yaml:"status"`
+	LastValidated     string           `yaml:"last_validated"`
 }
 
 func parseEntry(root *os.Root, rel string, isSymlink bool) (Entry, bool, error) {
@@ -167,6 +203,7 @@ func parseEntry(root *os.Root, rel string, isSymlink bool) (Entry, bool, error) 
 	return Entry{
 		Type: meta.Type, Title: meta.Title, Description: meta.Description,
 		AlertResource: meta.AlertResource, AffectedResources: meta.AffectedResources,
+		Environments: []string(meta.Environments), Clusters: []string(meta.Clusters),
 		Resource: meta.Resource, Tags: meta.Tags,
 		Timestamp: meta.Timestamp, Fingerprint: meta.Fingerprint,
 		Status: meta.Status, LastValidated: meta.LastValidated,

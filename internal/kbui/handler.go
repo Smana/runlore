@@ -14,8 +14,10 @@ import (
 	"embed"
 	"fmt"
 	"html/template"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -141,17 +143,18 @@ func (h *Handler) authorized(r *http.Request) bool {
 }
 
 type outcomeView struct {
-	Present       bool
-	Recalls       int
-	Resolved      int
-	ResolveRate   string
-	FeedbackUp    int
-	FeedbackDown  int
-	Confirms      int
-	Verified      int
-	Failed        int
-	TrustFactor   string
-	LastConfirmed string
+	Present          bool
+	Recalls          int
+	Resolved         int
+	ResolveRate      string
+	ClusterBreakdown string
+	FeedbackUp       int
+	FeedbackDown     int
+	Confirms         int
+	Verified         int
+	Failed           int
+	TrustFactor      string
+	LastConfirmed    string
 }
 
 type entryRow struct {
@@ -374,6 +377,14 @@ func (h *Handler) buildOutcomeView(counts map[string]outcome.Aggregate, path str
 	}
 	if agg.Recalls > 0 {
 		v.ResolveRate = fmt.Sprintf("%d/%d", agg.Resolved, agg.Recalls)
+	}
+	if len(agg.ByCluster) > 0 {
+		parts := make([]string, 0, len(agg.ByCluster))
+		for _, name := range slices.Sorted(maps.Keys(agg.ByCluster)) {
+			cc := agg.ByCluster[name]
+			parts = append(parts, fmt.Sprintf("%s %d/%d", name, cc.Resolved, cc.Recalls))
+		}
+		v.ClusterBreakdown = strings.Join(parts, " · ")
 	}
 	if agg.Recalls > 0 || agg.HasEvidence() {
 		v.TrustFactor = fmt.Sprintf("%.2f", agg.Factor(h.decayK))

@@ -221,6 +221,9 @@ func (r *Recall) lookupWithUsage(ctx context.Context, req Request, spend *recall
 		if !entryActive(h.Entry) {
 			continue
 		}
+		if !entryInScope(h.Entry, req.Environment, req.Cluster) {
+			continue
+		}
 		if entryAgrees(req.Workload, h.Entry, r.RequireWorkloadMatch) != matchNone {
 			agreeing = append(agreeing, h)
 		}
@@ -495,6 +498,9 @@ func (r *Recall) nearMissExcluding(ctx context.Context, req Request, exclude ...
 		// A retired/draft entry is not a lead: an entry retired for being wrong must
 		// not be re-injected as a "possibly-related" hint any more than it may fire.
 		if !entryActive(h.Entry) {
+			continue
+		}
+		if !entryInScope(h.Entry, req.Environment, req.Cluster) {
 			continue
 		}
 		if nearMissEntryAgrees(req.Workload, h.Entry, r.RequireWorkloadMatch) != matchNone {

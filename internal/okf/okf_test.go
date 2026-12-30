@@ -80,6 +80,8 @@ func TestAsEntryIsWhatTheLoaderWouldProduce(t *testing.T) {
 		Description: "the registry pod was OOMKilled after the chart bump",
 		Resource:    "tooling/harbor-registry", AlertResource: "tooling/harbor",
 		AffectedResources: []string{"apps/web", "apps/api"},
+		Environments:      []string{"production", "staging"},
+		Clusters:          []string{"prod-eu-west"},
 		Tags:              []string{"runlore", "incident"}, Fingerprint: "fp-1",
 		Confidence: 0.9, Provenance: []string{"crossplane/xplane-harbor"},
 		Body: "## Symptom\n\ns\n\n## Cause\n\nc\n\n## Resolution\n\nr",
@@ -137,5 +139,66 @@ func TestRenderOriginAndResolution(t *testing.T) {
 	persisting := Render(providers.KBEntry{Type: "Incident", Title: "z", Resolution: &providers.AppliedResolution{FixPR: fix, Verdict: "persisting"}}, Meta{})
 	if strings.Contains(persisting, "resolution:") {
 		t.Fatal("resolution is written for a resolved verdict only")
+	}
+}
+
+func TestRenderWritesScopeLists(t *testing.T) {
+	scoped := Render(providers.KBEntry{
+		Type:         "Playbook",
+		Title:        "Redis failover",
+		Description:  "how to fail over redis",
+		Environments: []string{"production", "staging"},
+		Clusters:     []string{"prod-eu-west"},
+		Tags:         []string{"redis"},
+		Body:         "steps",
+	}, Meta{Timestamp: "2026-08-18"})
+
+	fm := frontmatterOf(t, scoped)
+	wantEnvs := []any{"production", "staging"}
+	if got, ok := fm["environments"].([]any); !ok || !reflect.DeepEqual(got, wantEnvs) {
+		t.Fatalf("environments = %#v, want %#v\n%s", fm["environments"], wantEnvs, scoped)
+	}
+	wantClusters := []any{"prod-eu-west"}
+	if got, ok := fm["clusters"].([]any); !ok || !reflect.DeepEqual(got, wantClusters) {
+		t.Fatalf("clusters = %#v, want %#v\n%s", fm["clusters"], wantClusters, scoped)
+	}
+
+	// Scope-less renders (nil or empty slice) must omit both keys and match the
+	// v0.25.0 output byte-for-byte.
+	const wantUnscoped = "---\n" +
+		"type: Playbook\n" +
+		"title: Redis failover\n" +
+		"description: how to fail over redis\n" +
+		"tags:\n" +
+		"    - redis\n" +
+		"timestamp: \"2026-08-18\"\n" +
+		"---\n\n" +
+		"steps\n"
+
+	for _, tc := range []struct {
+		name string
+		envs []string
+		cls  []string
+	}{
+		{"nil slices", nil, nil},
+		{"empty slices", []string{}, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := Render(providers.KBEntry{
+				Type:         "Playbook",
+				Title:        "Redis failover",
+				Description:  "how to fail over redis",
+				Environments: tc.envs,
+				Clusters:     tc.cls,
+				Tags:         []string{"redis"},
+				Body:         "steps",
+			}, Meta{Timestamp: "2026-08-18"})
+			if strings.Contains(out, "environments:") || strings.Contains(out, "clusters:") {
+				t.Fatalf("scope-less render must omit scope keys:\n%s", out)
+			}
+			if out != wantUnscoped {
+				t.Fatalf("scope-less render differs from v0.25.0 output:\ngot:\n%q\nwant:\n%q", out, wantUnscoped)
+			}
+		})
 	}
 }

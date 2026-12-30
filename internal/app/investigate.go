@@ -738,7 +738,7 @@ func BuildInvestigator(ctx context.Context, cfg *config.Config, deps *Deps, appr
 		OnProgress:                onProgress,
 		ProgressEverySteps:        progressEverySteps,
 		OnComplete: func(found providers.Investigation) {
-			onInvestigationComplete(ctx, found, ledger, prior, curOrNil, notifier, auto, approvals, metrics, log)
+			onInvestigationCompleteWithConfig(ctx, cfg, found, ledger, prior, curOrNil, notifier, auto, approvals, metrics, log)
 		},
 	}, cat, notifier, nil
 }
@@ -755,6 +755,26 @@ type investigationCurator interface {
 // Narrowed to an interface so the completion pipeline is testable without an index.
 type priorEntryFinder interface {
 	FindFingerprint(fp string) (catalog.Entry, bool)
+}
+
+// scopedPriorEntryFinder is the scope-aware extension of priorEntryFinder
+// implemented by *catalog.Catalog so an out-of-scope entry with the same
+// fingerprint cannot shadow an in-scope one.
+type scopedPriorEntryFinder interface {
+	FindFingerprintInScope(fp, environment, cluster string) (catalog.Entry, bool)
+}
+
+func findPriorEntryInScope(prior priorEntryFinder, fp, environment, cluster string) (catalog.Entry, bool) {
+	if prior == nil {
+		return catalog.Entry{}, false
+	}
+	if sp, ok := prior.(scopedPriorEntryFinder); ok {
+		return sp.FindFingerprintInScope(fp, environment, cluster)
+	}
+	if e, ok := prior.FindFingerprint(fp); ok && e.InScope(environment, cluster) {
+		return e, true
+	}
+	return catalog.Entry{}, false
 }
 
 // warnIfBackendUnreachable probes a configured metrics/logs backend once at startup
@@ -796,6 +816,10 @@ func warnIfBackendUnreachable(ctx context.Context, log *slog.Logger, kind, rawUR
 // Order matters: recurrence facts are read BEFORE this run's own open is recorded,
 // and curate runs BEFORE the open so the open durably carries the KB link.
 func onInvestigationComplete(ctx context.Context, found providers.Investigation, ledger *outcome.Ledger, prior priorEntryFinder, cur investigationCurator, notifier *notify.Multi, auto *action.Auto, approvals *action.Approvals, metrics *telemetry.Metrics, log *slog.Logger) {
+	onInvestigationCompleteWithConfig(ctx, nil, found, ledger, prior, cur, notifier, auto, approvals, metrics, log)
+}
+
+func onInvestigationCompleteWithConfig(ctx context.Context, cfg *config.Config, found providers.Investigation, ledger *outcome.Ledger, prior priorEntryFinder, cur investigationCurator, notifier *notify.Multi, auto *action.Auto, approvals *action.Approvals, metrics *telemetry.Metrics, log *slog.Logger) {
 	// Recurrence facts BEFORE recording this run's own open, so the count and
 	// "previous" pointer describe prior investigations only. Occurrences returns the
 	// total opens recorded so far for this TriggerKey; this run adds one, hence n+1
@@ -833,7 +857,7 @@ func onInvestigationComplete(ctx context.Context, found providers.Investigation,
 	// Investigation, with no second pass at render to save it. redact.Secrets is
 	// idempotent, so scrubbing here costs the render sites nothing.
 	if found.Occurrences > 1 && !found.Recalled && prior != nil {
-		if e, ok := prior.FindFingerprint(dupFP); ok {
+		if e, ok := findPriorEntryInScope(prior, dupFP, found.Environment, found.Cluster); ok {
 			cause, resolution := redact.Secrets(e.Section("Cause")), redact.Secrets(e.Section("Resolution"))
 			if cause != "" || resolution != "" {
 				pk := &providers.PriorKnowledge{Cause: cause, Resolution: resolution, EntryPath: e.Path}
@@ -936,7 +960,7 @@ func onInvestigationComplete(ctx context.Context, found providers.Investigation,
 			// fingerprints). A non-resolvable recall open is recorded for recurrence but
 			// kept out of recall decay (see outcome.applyOpenLocked).
 			resolvable := !outcome.Derived(fp)
-			if err := ledger.Open(outcome.Event{
+			ev := outcome.Event{
 				Fingerprint:    fp,
 				DupFingerprint: dupFP,
 				Kind:           kind,
@@ -954,7 +978,15 @@ func onInvestigationComplete(ctx context.Context, found providers.Investigation,
 				// backoff, then the run — and it is the exact window in which a resolve may
 				// legitimately land before this open (see outcome.resolvesSince).
 				StartedAt: found.InvestigationStartedAt,
-			}); err != nil {
+			}
+			// Single-cluster ledgers stay strictly byte-identical to v0.25.0 when
+			// clusters.registry is not configured; stamp cluster/environment only in
+			// multi-cluster mode.
+			if cfg != nil && cfg.Clusters.Enabled() {
+				ev.Cluster = found.Cluster
+				ev.Environment = found.Environment
+			}
+			if err := ledger.Open(ev); err != nil {
 				log.Warn("outcome ledger open failed", "fingerprint", fp, "err", err)
 			}
 			if metrics != nil {

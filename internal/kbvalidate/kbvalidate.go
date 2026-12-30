@@ -31,6 +31,8 @@ import (
 	"slices"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/providers"
 )
@@ -180,6 +182,20 @@ func ValidateStructural(e catalog.Entry) []Issue {
 		addWarn("tags", "frontmatter `tags` is empty")
 	}
 
+	validateScopeList := func(field string, values []string) {
+		for _, v := range values {
+			trimmed := strings.TrimSpace(v)
+			switch {
+			case trimmed == "":
+				addErr(field, field+" must not contain empty entries")
+			case v != trimmed:
+				addWarn(field, fmt.Sprintf("%s entry %q has surrounding whitespace (scope matching is exact)", field, v))
+			}
+		}
+	}
+	validateScopeList("environments", e.Environments)
+	validateScopeList("clusters", e.Clusters)
+
 	// Lifecycle fields are ADVISORY: an odd status or an unparseable date is a
 	// warning, never an error — one strange entry must never fail the merge gate,
 	// and recall's fail-safe already treats an unknown status as active and an
@@ -226,6 +242,64 @@ func ValidateStructural(e catalog.Entry) []Issue {
 		}
 	}
 
+	return out
+}
+
+// ValidateFrontmatter checks raw YAML frontmatter constraints that cannot be
+// observed after unmarshaling into catalog.Entry — specifically that
+// `environments` and `clusters`, when present and non-null, are YAML lists of
+// scalar strings rather than scalars, mappings, or nested structures.
+func ValidateFrontmatter(raw []byte) []Issue {
+	fm, _ := catalog.SplitFrontmatter(raw)
+	if len(fm) == 0 {
+		return nil
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(fm, &doc); err != nil {
+		return nil
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return nil
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil
+	}
+	var out []Issue
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key := root.Content[i].Value
+		if key != "environments" && key != "clusters" {
+			continue
+		}
+		val := root.Content[i+1]
+		if val.Kind == yaml.AliasNode && val.Alias != nil {
+			val = val.Alias
+		}
+		if val.Tag == "!!null" {
+			continue
+		}
+		if val.Kind != yaml.SequenceNode {
+			out = append(out, Issue{
+				Severity: SeverityError,
+				Field:    key,
+				Message:  key + " must be a list",
+			})
+			continue
+		}
+		for _, item := range val.Content {
+			if item.Kind == yaml.AliasNode && item.Alias != nil {
+				item = item.Alias
+			}
+			if item.Kind != yaml.ScalarNode {
+				out = append(out, Issue{
+					Severity: SeverityError,
+					Field:    key,
+					Message:  key + " entries must be strings",
+				})
+				break
+			}
+		}
+	}
 	return out
 }
 

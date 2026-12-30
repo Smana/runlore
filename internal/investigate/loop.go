@@ -409,6 +409,12 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 	if err != nil {
 		return err
 	}
+	// Registry environment takes precedence over caller-supplied req.Environment so
+	// recall, kb_search, the seed prompt, and the delivered finding see the
+	// cluster's canonical environment even when a caller populates only req.Cluster.
+	if scope.Environment != "" {
+		req.Environment = cmp.Or(scope.Environment, req.Environment)
+	}
 	mergedTools := mergeTools(li.Tools, scope.Tools)
 	// Per-investigation deadline: bound the whole body (recall + every model/tool
 	// call, incl. a hung git clone/patch) so one stuck investigation can't starve the
@@ -605,7 +611,7 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 	kbEnrich := kbSearchEnrichment(req)
 	for i, t := range tools {
 		if kb, ok := t.(KBSearchTool); ok {
-			tools[i] = kb.withHitTracker(kbHits).withEnrichment(kbEnrich)
+			tools[i] = kb.withHitTracker(kbHits).withEnrichment(kbEnrich).withScope(req.Environment, req.Cluster)
 		}
 	}
 	byName := map[string]Tool{}
