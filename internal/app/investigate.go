@@ -15,11 +15,14 @@ import (
 	"sort"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/Smana/runlore/internal/action"
 	"github.com/Smana/runlore/internal/catalog"
+	"github.com/Smana/runlore/internal/clusters"
 	"github.com/Smana/runlore/internal/config"
 	"github.com/Smana/runlore/internal/curator"
 	"github.com/Smana/runlore/internal/factory"
@@ -1046,18 +1049,58 @@ func BuildFailureDebouncer(cfg *config.Config, gp providers.GitOpsProvider, metr
 // strange outcome for a lens whose every failure path is already non-fatal.
 const cloudPreflightTimeout = 10 * time.Second
 
-// newGCPCloudConfig resolves the GKE scope and builds the provider.
+// cloudAWSConfig builds the aws.Config used to talk to AWS cloud APIs for c.
+// When c.RoleARN is set, credentials are assumed via roles (or a fresh
+// single-use RoleCache when roles is nil, e.g. single-cluster top-level
+// cloud.role_arn). When c.RoleARN is empty, the SDK's default credential chain
+// is used.
+//
+// WARNING: NEVER pass httpx.SecureClient into awsconfig.LoadDefaultConfig here.
+// Refusing link-local 169.254.0.0/16 addresses breaks EKS Pod Identity
+// (169.254.170.23).
+func cloudAWSConfig(ctx context.Context, c config.Cloud, roles *clusters.RoleCache) (aws.Config, error) {
+	if c.RoleARN != "" {
+		if roles != nil {
+			return roles.Config(c.RoleARN, c.Region), nil
+		}
+		// Never pass httpx.SecureClient here: EKS Pod Identity serves credentials
+		// from link-local 169.254.170.23.
+		base, err := awsconfig.LoadDefaultConfig(ctx)
+		if err != nil {
+			return aws.Config{}, fmt.Errorf("load default aws config: %w", err)
+		}
+		region := c.Region
+		if region == "" {
+			region = base.Region
+		}
+		rc := clusters.NewRoleCache(base, clusters.SessionName(PodName()), nil)
+		return rc.Config(c.RoleARN, region), nil
+	}
+	var opts []func(*awsconfig.LoadOptions) error
+	if c.Region != "" {
+		opts = append(opts, awsconfig.WithRegion(c.Region))
+	}
+	// Never pass httpx.SecureClient here: EKS Pod Identity serves credentials
+	// from link-local 169.254.170.23.
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, opts...)
+	if err != nil {
+		return aws.Config{}, fmt.Errorf("load default aws config: %w", err)
+	}
+	return cfg, nil
+}
+
+// newGCPCloud resolves the GKE scope from g and builds the provider.
 //
 // nodes is the tier-3 identity fallback and may be nil; see gcp/identity.go. Resolution
 // is deadlined for the same reason the preflight below is: the metadata client dials a
 // link-local address that, on a misconfigured network policy, simply never answers.
-func newGCPCloudConfig(ctx context.Context, cloud config.Cloud, nodes gcpcloud.NodeLookup, log *slog.Logger) (providers.CloudProvider, error) {
+func newGCPCloud(ctx context.Context, g config.GCPCloudCfg, nodes gcpcloud.NodeLookup, log *slog.Logger) (providers.CloudProvider, error) {
 	rctx, cancel := context.WithTimeout(ctx, cloudPreflightTimeout)
 	defer cancel()
 	id := gcpcloud.ResolveIdentity(rctx, gcpcloud.Identity{
-		Project:     cloud.GCP.Project,
-		Location:    cloud.GCP.Location,
-		ClusterName: cloud.GCP.ClusterName,
+		Project:     g.Project,
+		Location:    g.Location,
+		ClusterName: g.ClusterName,
 		// Pod identity comes from the layer that owns the question, rather than the
 		// provider reading the environment for itself: PodNamespace falls back to the
 		// service-account mount, which exists in every pod even where the chart's
@@ -1098,35 +1141,42 @@ func nodeLookupFor(cr *cluster.Reader) gcpcloud.NodeLookup {
 // its IRSA role produces the identical mid-investigation 403 that the preflight exists to
 // pre-empt. A third cloud now adds one map entry and nothing else.
 func wireCloudProvider(ctx context.Context, cfg *config.Config, tools *[]investigate.Tool, log *slog.Logger, cr *cluster.Reader) providers.CloudProvider {
-	return wireCloudProviderFor(ctx, &cfg.Cloud, tools, log, cr)
+	return wireCloudProviderFor(ctx, cfg.Cloud, nil, tools, log, cr)
 }
 
-func wireCloudProviderFor(ctx context.Context, cloud *config.Cloud, tools *[]investigate.Tool, log *slog.Logger, cr *cluster.Reader) providers.CloudProvider {
-	if cloud == nil || cloud.Provider == "" {
+// wireCloudProviderFor selects and builds the cloud provider configured in c (using
+// roles for AWS role assumption when c.RoleARN is set), registers its tools, and
+// returns it, or nil when cloud context is off or unavailable.
+func wireCloudProviderFor(ctx context.Context, c config.Cloud, roles *clusters.RoleCache, tools *[]investigate.Tool, log *slog.Logger, cr *cluster.Reader) providers.CloudProvider {
+	if c.Provider == "" {
 		// Cloud context is opt-in; saying nothing is correct here.
 		return nil
 	}
 	factories := map[string]func() (providers.CloudProvider, error){
 		config.CloudAWS: func() (providers.CloudProvider, error) {
-			return awscloud.New(ctx, cloud.Region, cloud.ClusterName)
+			awsCfg, err := cloudAWSConfig(ctx, c, roles)
+			if err != nil {
+				return nil, err
+			}
+			return awscloud.NewWithConfig(awsCfg, c.ClusterName), nil
 		},
 		config.CloudGCP: func() (providers.CloudProvider, error) {
-			return newGCPCloudConfig(ctx, *cloud, nodeLookupFor(cr), log)
+			return newGCPCloud(ctx, c.GCP, nodeLookupFor(cr), log)
 		},
 	}
-	build, ok := factories[cloud.Provider]
+	build, ok := factories[c.Provider]
 	if !ok {
 		log.Warn("unknown cloud.provider; cloud tools disabled",
-			"provider", cloud.Provider, "supported", sortedKeys(factories))
+			"provider", c.Provider, "supported", sortedKeys(factories))
 		return nil
 	}
 	cl, err := build()
 	if err != nil {
 		log.Warn("cloud provider unavailable; cloud tools disabled",
-			"provider", cloud.Provider, "err", err)
+			"provider", c.Provider, "err", err)
 		return nil
 	}
-	return enableCloudProvider(ctx, cloud.Provider, cl, tools, log)
+	return enableCloudProvider(ctx, c.Provider, cl, tools, log)
 }
 
 // enableCloudProvider probes an already-built provider and, if the verdict allows it,

@@ -65,9 +65,7 @@ func wiredGitopsEngineFor(gp providers.GitOpsProvider, fallbackEngine string) st
 // BuildClusterScope assembles the cluster-bound tools, culprit checker, and kind
 // scoper for t, returning both the scope and the GitOps provider wired into it.
 func BuildClusterScope(ctx context.Context, cfg *config.Config, t clusterTarget, roles *clusters.RoleCache, metrics *telemetry.Metrics, log *slog.Logger) (investigate.ClusterScope, providers.GitOpsProvider) {
-	// roles and metrics are threaded for per-entry cloud role assumption and future
-	// per-cluster instrumentation.
-	_ = roles
+	// metrics is threaded for future per-cluster instrumentation.
 	_ = metrics
 
 	engine := effectiveEngine(t.Entry.Engine(cfg.GitOps))
@@ -121,7 +119,10 @@ func BuildClusterScope(ctx context.Context, cfg *config.Config, t clusterTarget,
 	}
 
 	// Cloud context: control-plane "what changed" and node-health lenses. Opt-in.
-	cloudProvider := wireCloudProviderFor(ctx, t.Entry.CloudFor(cfg.Cloud), &tools, log, clusterReader)
+	var cloudProvider providers.CloudProvider
+	if cloudCfg := t.Entry.CloudFor(cfg.Cloud); cloudCfg != nil && cloudCfg.Provider != "" {
+		cloudProvider = wireCloudProviderFor(ctx, *cloudCfg, roles, &tools, log, clusterReader)
+	}
 
 	// incident_timeline (P1) fuses timestamped facts from GitOps, cloud, and kube events.
 	if gp != nil || cloudProvider != nil || kubeReader != nil {
