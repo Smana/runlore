@@ -42,6 +42,14 @@ const (
 	MetricsFlavorVictoriaMetric = "victoriametrics" // also accepts MetricsQL (PromQL superset)
 )
 
+// Signal scope modes for config.metrics.scope and config.logs.scope.
+const (
+	// ScopeHint guides the model with the cluster scope in the prompt (default).
+	ScopeHint = "hint"
+	// ScopeEnforce enforces the cluster scope on every outbound backend query.
+	ScopeEnforce = "enforce"
+)
+
 // Logs backend providers for config.logs.provider. Unlike the metrics backends
 // (which share the Prometheus HTTP API and differ only in dialect), these
 // backends have entirely different query APIs, so this selects the CLIENT, not
@@ -71,6 +79,11 @@ type MetricsConfig struct {
 	// "victoriametrics" enables MetricsQL query guidance; "prometheus" (or an unknown
 	// value) keeps generic behaviour. Empty ⇒ probe at startup.
 	Flavor string `yaml:"flavor"`
+
+	// Scope controls how cluster scope labels are applied to metrics queries:
+	// "hint" (default, also when empty) guides the model via the prompt; "enforce"
+	// applies extra_label on every query and requires flavor: victoriametrics.
+	Scope string `yaml:"scope"`
 }
 
 // LogsConfig is the logs backend endpoint plus the OPTIONAL collector field-naming
@@ -87,6 +100,11 @@ type LogsConfig struct {
 	// "victorialogs" (see LogsProvider*). Empty ⇒ probe once at startup,
 	// failing safe to victorialogs.
 	Provider string `yaml:"provider"`
+
+	// Scope controls how cluster scope labels are applied to log queries:
+	// "hint" (default, also when empty) guides the model via the prompt; "enforce"
+	// applies the cluster scope filter on every outbound query.
+	Scope string `yaml:"scope"`
 
 	// Index is the Elasticsearch/OpenSearch index pattern to search (e.g.
 	// "logs-*"). Ignored by victorialogs/loki. Empty ⇒ "logs-*" (the

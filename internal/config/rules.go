@@ -119,7 +119,9 @@ func Rules() []Rule {
 		atLeast0("model.max_tokens"), atLeast0("model.verify.max_tokens"), atLeast0("model.chat.max_tokens"),
 
 		oneOf("metrics.flavor", MetricsFlavorPrometheus, MetricsFlavorVictoriaMetric),
+		oneOf("metrics.scope", ScopeHint, ScopeEnforce),
 		oneOf("logs.provider", LogsProviderVictoriaLogs, LogsProviderLoki, LogsProviderElasticsearch, LogsProviderOpenSearch),
+		oneOf("logs.scope", ScopeHint, ScopeEnforce),
 		oneOf("network.provider", NetworkHubble, NetworkAWSVPCFlowLogs, NetworkGCPFirewallLogs),
 		oneOf("network.aws.flow_format", "v2", "custom"),
 		atLeast0("network.aws.flow_fields.*"),

@@ -2306,6 +2306,18 @@
                 "null"
               ]
             },
+            "scope": {
+              "enum": [
+                "",
+                "hint",
+                "enforce",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "token_env": {
               "type": [
                 "string",
@@ -2438,6 +2450,18 @@
               },
               "type": [
                 "object",
+                "null"
+              ]
+            },
+            "scope": {
+              "enum": [
+                "",
+                "hint",
+                "enforce",
+                null
+              ],
+              "type": [
+                "string",
                 "null"
               ]
             },

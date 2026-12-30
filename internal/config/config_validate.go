@@ -427,7 +427,7 @@ func (c *Config) Validate() error {
 	for _, check := range []func() error{
 		c.validateIntegrations, c.validateModel, c.validateNotify, c.validateForge,
 		c.validateInvestigation, c.validateNotifyControls, c.validateCatalog, c.validateCurate,
-		c.validateLogs, c.validateActions, c.validateClusters,
+		c.validateMetrics, c.validateLogs, c.validateActions, c.validateClusters,
 	} {
 		// A value the table already refused is not reported twice. Unwrap joined
 		// errors so one refused path cannot swallow unrelated sibling errors, and
@@ -1120,6 +1120,14 @@ func (c *Config) validateCurate() error {
 		if _, _, _, err := ParseSchedule(c.Curate.QueueIssue.Schedule); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// validateMetrics checks the metrics backend settings.
+func (c *Config) validateMetrics() error {
+	if c.Metrics.Scope == ScopeEnforce && c.Metrics.Flavor != MetricsFlavorVictoriaMetric {
+		return errors.New("metrics.scope: enforce needs metrics.flavor: victoriametrics (Prometheus ignores extra_label, so the scope would not apply)")
 	}
 	return nil
 }
