@@ -315,6 +315,15 @@ func validateClusterAuth(prefix string, e ClusterEntry, hasCAFile, hasCAData boo
 	return errs
 }
 
+func hasNonASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] > 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 func validateClusterServerURL(field, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -323,8 +332,12 @@ func validateClusterServerURL(field, raw string) error {
 	if u.Scheme != "https" {
 		return fmt.Errorf("%s: scheme must be https, got %q", field, u.Scheme)
 	}
-	if u.Hostname() == "" {
+	host := u.Hostname()
+	if host == "" {
 		return fmt.Errorf("%s: host must not be empty", field)
+	}
+	if hasNonASCII(host) {
+		return fmt.Errorf("%s: host %q must be ASCII (use punycode if needed)", field, host)
 	}
 	if u.User != nil {
 		return fmt.Errorf("%s: URL must not contain userinfo", field)
@@ -342,8 +355,12 @@ func validateClusterProxyURL(field, raw string) error {
 	default:
 		return fmt.Errorf("%s: scheme must be http, https, or socks5, got %q", field, u.Scheme)
 	}
-	if u.Hostname() == "" {
+	host := u.Hostname()
+	if host == "" {
 		return fmt.Errorf("%s: host must not be empty", field)
+	}
+	if hasNonASCII(host) {
+		return fmt.Errorf("%s: host %q must be ASCII (use punycode if needed)", field, host)
 	}
 	if u.User != nil {
 		return fmt.Errorf("%s: URL must not contain userinfo", field)
