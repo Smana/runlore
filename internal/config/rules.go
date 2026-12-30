@@ -107,6 +107,12 @@ func Rules() []Rule {
 		oneOf("gitops.engine", "flux", "argocd"),
 		atLeast0("gitops.mirror.max"),
 
+		atLeast0("clusters.max_investigations_per_hour"),
+		oneOf("clusters.registry.*.auth.type", ClusterAuthInCluster, ClusterAuthEKS, ClusterAuthBearerTokenFile, ClusterAuthKubeconfig),
+		oneOf("clusters.registry.*.cloud.provider", CloudAWS, CloudGCP),
+		oneOf("clusters.registry.*.gitops.engine", "flux", "argocd"),
+		atLeast0("clusters.registry.*.max_investigations_per_hour"),
+
 		provider("model.provider"), provider("model.verify.provider"), provider("model.chat.provider"),
 		effort("model.effort"), effort("model.verify.effort"), effort("model.chat.effort"),
 		oneOf("model.thinking", "adaptive"), oneOf("model.verify.thinking", "adaptive"), oneOf("model.chat.thinking", "adaptive"),

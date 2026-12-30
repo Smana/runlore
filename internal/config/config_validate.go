@@ -104,22 +104,29 @@ func validGitLabProjectPath(s string) bool {
 // this block keeps having. The message names the nested key to move to, because that is
 // the whole fix.
 func validateCloud(cl Cloud) error {
+	return validateCloudAt("", cl)
+}
+
+func validateCloudAt(prefix string, cl Cloud) error {
 	if cl.Provider != CloudGCP {
 		return nil
 	}
 	var misplaced []string
 	if strings.TrimSpace(cl.Region) != "" {
-		misplaced = append(misplaced, "cloud.region (use cloud.gcp.location)")
+		misplaced = append(misplaced, prefix+"cloud.region (use "+prefix+"cloud.gcp.location)")
 	}
 	if strings.TrimSpace(cl.ClusterName) != "" {
-		misplaced = append(misplaced, "cloud.cluster_name (use cloud.gcp.cluster_name)")
+		misplaced = append(misplaced, prefix+"cloud.cluster_name (use "+prefix+"cloud.gcp.cluster_name)")
+	}
+	if strings.TrimSpace(cl.RoleARN) != "" {
+		misplaced = append(misplaced, prefix+"cloud.role_arn")
 	}
 	if len(misplaced) == 0 {
 		return nil
 	}
-	return fmt.Errorf("cloud.provider is %q but %s set: those keys are AWS-only and would be "+
+	return fmt.Errorf("%scloud.provider is %q but %s set: those keys are AWS-only and would be "+
 		"silently ignored, leaving the GKE scope to autodetection",
-		CloudGCP, strings.Join(misplaced, " and "))
+		prefix, CloudGCP, strings.Join(misplaced, " and "))
 }
 
 func validateForgeGitHost(f Forge) error {
@@ -420,7 +427,7 @@ func (c *Config) Validate() error {
 	for _, check := range []func() error{
 		c.validateIntegrations, c.validateModel, c.validateNotify, c.validateForge,
 		c.validateInvestigation, c.validateNotifyControls, c.validateCatalog, c.validateCurate,
-		c.validateLogs, c.validateActions,
+		c.validateLogs, c.validateActions, c.validateClusters,
 	} {
 		// A value the table already refused is not reported twice.
 		if err := check(); err != nil && !slices.ContainsFunc(refused, func(path string) bool {
