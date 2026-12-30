@@ -6,13 +6,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/Smana/runlore/internal/logs"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/signalscope"
 )
 
 const maxToolRows = 50
@@ -149,6 +152,13 @@ func (t QueryMetricsTool) Call(ctx context.Context, args string) (string, error)
 	renderRows(&b, len(samples), "more series", func(i int) {
 		fmt.Fprintf(&b, "%s = %g\n", formatMetric(samples[i].Metric), samples[i].Value)
 	})
+	if sc, ok := signalscope.From(ctx); ok {
+		rows := make([]map[string]string, len(samples))
+		for i, s := range samples {
+			rows[i] = s.Metric
+		}
+		appendScopeFlags(&b, sc.Metrics, rows)
+	}
 	return b.String(), nil
 }
 
@@ -235,6 +245,13 @@ func (t QueryMetricsRangeTool) Call(ctx context.Context, args string) (string, e
 			formatMetric(s.Metric), first, last, lo.Value, atTime(lo.Time), hi.Value, atTime(hi.Time),
 			trend(s.Points), jumpDlt, atTime(jumpAt))
 	})
+	if sc, ok := signalscope.From(ctx); ok {
+		rows := make([]map[string]string, len(series))
+		for i, s := range series {
+			rows[i] = s.Metric
+		}
+		appendScopeFlags(&b, sc.Metrics, rows)
+	}
 	return b.String(), nil
 }
 
@@ -588,7 +605,37 @@ func (t QueryLogsTool) Call(ctx context.Context, args string) (string, error) {
 	}
 	var b strings.Builder
 	renderLogLinesWith(&b, lines, "more lines", t.Fields)
+	if sc, ok := signalscope.From(ctx); ok {
+		rows := make([]map[string]string, len(lines))
+		for i, l := range lines {
+			rows[i] = l.Fields
+		}
+		appendScopeFlags(&b, sc.Logs, rows)
+	}
 	return b.String(), nil
+}
+
+// appendScopeFlags inspects every returned row (before any display cap) against
+// the active cluster's expected label filters and appends a Note line for each
+// label whose non-empty values include anything other than want[k].
+func appendScopeFlags(b *strings.Builder, want map[string]string, rows []map[string]string) {
+	if len(want) == 0 || len(rows) == 0 {
+		return
+	}
+	for _, k := range slices.Sorted(maps.Keys(want)) {
+		seen := make([]string, 0, len(rows))
+		for _, r := range rows {
+			if r == nil {
+				continue
+			}
+			if v := r[k]; v != "" {
+				seen = append(seen, v)
+			}
+		}
+		if flag := signalscope.Flag(k, seen, want[k]); flag != "" {
+			b.WriteString(flag + "\n")
+		}
+	}
 }
 
 // limitDescription tells the model about the namespace limit, when there is one.
