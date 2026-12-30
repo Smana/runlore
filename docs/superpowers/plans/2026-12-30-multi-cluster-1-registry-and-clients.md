@@ -142,7 +142,8 @@ func (e ClusterEntry) Cap(c Clusters) int              // MaxInvestigationsPerHo
 
 `TestClustersValidate` is table-driven over `loadString(t, yaml)` (helper in
 `config_factory_test.go:24`). One valid base `eks` entry, then one mutation per row, each with the
-expected error substring:
+expected error substring. The rows below are a sample: implement every rule of spec §5's validation
+table except `metrics.scope: enforce` (plan 4, Task 1), with one row per rule:
 
 | Row | Mutation | Error contains |
 |---|---|---|
@@ -615,7 +616,7 @@ git commit -m "feat(clusters): probe reachability and permissions"
 
 ```go
 func resolveCLICluster(cfg *config.Config, name, kubeContext string) (config.ClusterEntry, error)
-func RunClusters(args []string) error // flags: --config, --json
+func RunClusters(args []string) error // flags: --config, --json, --exit-code
 func renderClusters(w io.Writer, rows []clusters.ProbeResult, entries []config.ClusterEntry, jsonOut bool) error
 ```
 
@@ -638,8 +639,8 @@ Expected: FAIL.
 
 - `RunClusters` builds each entry's `RestConfig` and probes the entries concurrently, with a 10 s
   timeout each.
-- An entry whose `RestConfig` fails prints its error in the row; the command still exits 0 unless
-  `--exit-code` is given.
+- An entry whose `RestConfig` fails prints its error in the row. The command exits 0 unless
+  `--exit-code` is given; then any unreachable entry or missing permission exits 1.
 - `lore investigate --cluster` builds only that entry's scope.
 
 - [ ] **Step 4: Run the tests to verify they pass**
