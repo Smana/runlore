@@ -124,11 +124,11 @@ const (
 // culpritSigns asks the checker about ref. Event text is untrusted, so every sign is
 // redacted, flattened to one line and truncated here, whatever checker produced it.
 // "" means no sign, which includes there being no checker.
-func (li *LoopInvestigator) culpritSigns(ctx context.Context, ref string) (string, error) {
-	if li.Recall.Culprit == nil {
+func (li *LoopInvestigator) culpritSigns(ctx context.Context, culprit CulpritChecker, ref string) (string, error) {
+	if culprit == nil {
 		return "", nil
 	}
-	signs, err := li.Recall.Culprit.Signs(ctx, ref)
+	signs, err := culprit.Signs(ctx, ref)
 	if err != nil {
 		return "", err
 	}

@@ -16,6 +16,7 @@ Every subcommand `lore` wires; `lore help` prints each one's flags.
 | Subcommand | Does |
 |---|---|
 | `lore status` | zero-LLM cluster triage snapshot (unhealthy pods, failing GitOps objects, recent Warning events) |
+| `lore clusters` | probe reachability and required RBAC permissions for every cluster in `clusters.registry` (`--config`, `--json`, `--exit-code`) |
 | `lore investigate` | one on-demand investigation of a target or alert, findings printed (text or `--json`) |
 | `lore demo investigate` | a full investigation on fake providers, recorded (`--offline`) or live |
 | `lore serve` | the in-cluster agent, reacting to incidents |
@@ -109,20 +110,42 @@ a model key (`ANTHROPIC_API_KEY` by default, or `--config` pointing at a
 
 ## `lore status`
 
-`lore status [--namespace <ns>] [--kube-context <name>] [--json] [--exit-code]`
+`lore status [--config <path>] [--cluster <name>] [--namespace <ns>] [--kube-context <name>] [--json] [--exit-code]`
 runs a fast, **zero-LLM**, read-only triage snapshot against your active kubeconfig
 context — no API key and no `runlore.yaml` required.
 
+Pass `--cluster <name>` to target a cluster registered in `clusters.registry` instead
+of your local kubeconfig (mutually exclusive with `--kube-context`). When `--cluster`
+is set, `--config <path>` defaults to `./runlore.yaml`; passing an explicit `--config`
+path that does not exist is an error.
+
 It reports:
 
-- **GitOps failures** — auto-detects Flux (`Kustomization` / `HelmRelease` with `Ready=False`) and Argo CD (`Application` with `Health=Degraded`, `Sync=OutOfSync`, or failed sync operation).
+- **GitOps failures** — auto-detects Flux (`Kustomization` / `HelmRelease` with `Ready=False`) and Argo CD (`Application` with `Health=Degraded`, `Sync=OutOfSync`, or failed sync operation), or uses the entry's configured GitOps engine when `--cluster` is set.
 - **Unhealthy pods** — `Pending`, `Failed`, `NotReady`, waiting container reasons (`CrashLoopBackOff`, `ImagePullBackOff`, `CreateContainerConfigError`, …), or restarts ≥ 3.
 - **Recent Warning events** — last 15 minutes, newest first (capped at 20).
 
 When issues are found, `lore status` prints concrete `Next step:` commands you can
-copy-paste straight into `lore investigate <kind>/<ns>/<name>`. Pass `--json` for
-structured output, and `--exit-code` in scripts or CI to exit `1` whenever failing
-GitOps objects or unhealthy pods are present (warning events alone still exit `0`).
+copy-paste straight into `lore investigate <kind>/<ns>/<name>` (including `--cluster`
+and explicit `--config` flags when used). Pass `--json` for structured output, and
+`--exit-code` in scripts or CI to exit `1` whenever failing GitOps objects or
+unhealthy pods are present (warning events alone still exit `0`).
+
+## `lore clusters`
+
+```bash
+lore clusters [--config <path>] [--json] [--exit-code]
+```
+
+`lore clusters` loads `runlore.yaml` (or `--config <path>`) and probes every cluster
+in `clusters.registry` concurrently (10s timeout per cluster) for API server
+reachability, server version, and required read-only RBAC permissions via
+`SelfSubjectAccessReview`.
+
+- When `clusters.registry` is empty, it reports single-cluster mode (or `[]` with `--json`) and exits `0`.
+- Default output renders a table with `CLUSTER`, `ENVIRONMENT`, `AUTH`, `REACHABLE`, and `MISSING` columns. Any client construction or connection error is recorded in that cluster's row rather than aborting the remaining probes.
+- `--json` emits a JSON array with `cluster`, `environment`, `auth`, `reachable`, `version`, `missing`, and optional `error` fields.
+- `--exit-code` exits `1` if any registered cluster is unreachable or missing required permissions.
 
 ## `lore investigate`
 
@@ -132,7 +155,7 @@ lore investigate [<ns>/<name> | <kind>/<ns>/<name>] \
   [--config <path>] [--provider openai|anthropic|gemini] [--model <name>] \
   [--base-url <url>] [--effort <level>] \
   [--metrics-url <url>] [--logs-url <url>] \
-  [--kube-context <name>] [--json] [--quiet]
+  [--cluster <name>] [--kube-context <name>] [--json] [--quiet]
 ```
 
 `lore investigate` runs one on-demand investigation against **your** stack and prints
@@ -163,6 +186,7 @@ stack without writing a file at all:
 | `--effort` | model reasoning effort level |
 | `--metrics-url` | PromQL endpoint — enables the `query_metrics` tool |
 | `--logs-url` | logs endpoint — enables the `query_logs` tool |
+| `--cluster` | target a named cluster from `clusters.registry` (mutually exclusive with `--kube-context`) |
 | `--kube-context` | kubeconfig context to query |
 | `--json` | emit the final findings as indented JSON on stdout (suppresses stderr progress) |
 | `--quiet` | suppress stderr provider notice and live tool progress (`→ tool(...)`) |

@@ -229,6 +229,13 @@ var knownHostBoundaries = map[string]string{
 		"never case-normalised. Listed because it is a host aimed at with credentials attached, which " +
 		"is the shape this arm watches; if addr ever became operator- or request-supplied, this entry " +
 		"is where that has to be argued.",
+
+	"clusters baseRemoteRestConfig": "sets rest.Config.Host from operator-configured ClusterEntry.Server " +
+		"before attaching an EKS or bearer-file token. PROTECTED: config.validateClusters requires an " +
+		"https:// URL with a non-empty ASCII host and no userinfo (refusing non-ASCII hosts loudly at " +
+		"load, and never case-folding or taking request-controlled hosts); TLS verifies against the " +
+		"entry's explicit ca_file/ca_data and optional tls_server_name; and noRedirectWrapper refuses " +
+		"3xx redirects so credentials cannot be redirected off-host.",
 }
 
 // knownHostComparisons is every function under internal/ that compares a

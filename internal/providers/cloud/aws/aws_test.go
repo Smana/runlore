@@ -8,8 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/autoscaling"
 	"github.com/aws/aws-sdk-go-v2/service/cloudtrail"
 	cttypes "github.com/aws/aws-sdk-go-v2/service/cloudtrail/types"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	"github.com/aws/aws-sdk-go-v2/service/eks"
 
 	"github.com/Smana/runlore/internal/providers"
 )
@@ -253,5 +257,51 @@ func TestCloudChangesErrorCode(t *testing.T) {
 	}
 	if !strings.Contains(path, "no capacity") {
 		t.Fatalf("expected errorMessage in path, got %q", path)
+	}
+}
+
+func TestNewWithConfig(t *testing.T) {
+	cfg := aws.Config{Region: "eu-central-1"}
+	c := NewWithConfig(cfg, "prod-eks")
+	if c == nil {
+		t.Fatal("NewWithConfig returned nil")
+	}
+	if c.clusterName != "prod-eks" {
+		t.Errorf("clusterName = %q, want %q", c.clusterName, "prod-eks")
+	}
+	if c.maxEvents != defaultMaxEvents {
+		t.Errorf("maxEvents = %d, want %d", c.maxEvents, defaultMaxEvents)
+	}
+
+	ct, ok := c.ct.(*cloudtrail.Client)
+	if !ok || ct == nil {
+		t.Fatalf("ct = %T, want non-nil *cloudtrail.Client", c.ct)
+	}
+	if got := ct.Options().Region; got != "eu-central-1" {
+		t.Errorf("cloudtrail region = %q, want %q", got, "eu-central-1")
+	}
+
+	ec2Client, ok := c.ec2.(*ec2.Client)
+	if !ok || ec2Client == nil {
+		t.Fatalf("ec2 = %T, want non-nil *ec2.Client", c.ec2)
+	}
+	if got := ec2Client.Options().Region; got != "eu-central-1" {
+		t.Errorf("ec2 region = %q, want %q", got, "eu-central-1")
+	}
+
+	asgClient, ok := c.asg.(*autoscaling.Client)
+	if !ok || asgClient == nil {
+		t.Fatalf("asg = %T, want non-nil *autoscaling.Client", c.asg)
+	}
+	if got := asgClient.Options().Region; got != "eu-central-1" {
+		t.Errorf("autoscaling region = %q, want %q", got, "eu-central-1")
+	}
+
+	eksClient, ok := c.eks.(*eks.Client)
+	if !ok || eksClient == nil {
+		t.Fatalf("eks = %T, want non-nil *eks.Client", c.eks)
+	}
+	if got := eksClient.Options().Region; got != "eu-central-1" {
+		t.Errorf("eks region = %q, want %q", got, "eu-central-1")
 	}
 }

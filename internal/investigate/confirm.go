@@ -50,11 +50,15 @@ var recallConfirmTools = []string{"pod_status", "kube_events"}
 // A nil transcript means nothing was gathered — the only state the caller needs, and
 // the case it de-rates via recallUnconfirmedCap.
 func (li *LoopInvestigator) confirmRecall(ctx context.Context, req Request, inv providers.Investigation) (providers.Investigation, []providers.Message) {
+	return li.confirmRecallWith(ctx, req, inv, li.Tools)
+}
+
+func (li *LoopInvestigator) confirmRecallWith(ctx context.Context, req Request, inv providers.Investigation, tools []Tool) (providers.Investigation, []providers.Message) {
 	if req.Workload.Namespace == "" || len(inv.RootCauses) == 0 {
 		return inv, nil
 	}
-	byName := make(map[string]Tool, len(li.Tools))
-	for _, t := range li.Tools {
+	byName := make(map[string]Tool, len(tools))
+	for _, t := range tools {
 		byName[t.Name()] = t
 	}
 	// Invariant across the loop (it encodes the namespace only). Recording the SAME

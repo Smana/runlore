@@ -1517,8 +1517,74 @@ source_repos:
   repo. This exists for local development and the test suite; **do not** use local-path
   patterns in a deployed cluster — list only remote `host/org/repo` patterns there.
 
+### Clusters
+
+The `clusters:` block registers Kubernetes clusters RunLore can connect to. When `clusters.registry`
+is unset (default), RunLore operates in single-cluster mode against the local cluster.
+
+> **Status:** `lore serve` (and `lore config check`) refuses `clusters.registry` until multi-cluster
+> alert routing lands. `lore investigate --cluster`, `lore status --cluster`, and `lore clusters`
+> read it now.
+
+```yaml
+clusters:
+  cluster_labels: [target_cluster, cluster]   # default [cluster]; first label present wins
+  max_investigations_per_hour: 0              # default cap per entry; 0 = none
+  registry:
+    - name: prod-a                            # = the label value; [A-Za-z0-9][A-Za-z0-9._-]{0,62}
+      environment: production                 # required
+      server: https://prod-a-api.egress.svc.cluster.local:443   # the URL dialled
+      tls_server_name: prod-a-api.example.net # optional; a proxy whose cert is not for `server`
+      ca_file: /etc/runlore/clusters/prod-a.crt                 # or ca_data (PEM); one of the two
+      proxy_url: ""                           # optional http, https, or socks5 proxy
+      auth:
+        type: eks                             # in_cluster | eks | bearer_token_file | kubeconfig
+      cloud:                                  # top-level cloud keys, plus role_arn
+        provider: aws
+        region: eu-central-1
+        cluster_name: prod-a-eks
+        role_arn: arn:aws:iam::111122223333:role/runlore-reader
+      gitops: {engine: "", watch: null}       # default: gitops.engine, sources.gitops enablement
+      scope:
+        metrics: {cluster: prod-a}            # default {cluster: <name>}
+        logs: {cluster: prod-a}               # default {cluster: <name>}
+      actions: {enabled: false}               # true only on the in_cluster entry
+      max_investigations_per_hour: 0          # overrides the default above
+```
+
+No field holds a secret; tokens and kubeconfigs are mounted files. Validation is fatal at config
+load:
+
+| Rule | Error names |
+|---|---|
+| `name` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$` and is unique | the entry index |
+| `environment` is set | the entry |
+| `auth.type` is one of the four values below | the entry |
+| At most one `in_cluster` entry; it sets no `server`, CA, `tls_server_name`, or `proxy_url` | the entry |
+| `eks`: `server`, one CA, `cloud.provider: aws`, `cloud.region`, `cloud.cluster_name`, and `cloud.role_arn` | the missing key |
+| `bearer_token_file`: `server`, one CA, and `auth.token_file` | the missing key |
+| `kubeconfig`: `auth.kubeconfig.path`; no `server`, CA, or `tls_server_name` | the conflicting key |
+| `ca_file` and `ca_data` are mutually exclusive; there is no `insecure` option | the entry |
+| `proxy_url` scheme is `http`, `https`, or `socks5` | the entry |
+| `actions.enabled: true` only on the `in_cluster` entry | the entry |
+| `cluster_labels` has no empty name | the index |
+
+#### Cluster authentication (`auth.type`)
+
+| `auth.type` | How a request is authenticated | Standard mechanism |
+|---|---|---|
+| `in_cluster` | The pod's ServiceAccount token | `rest.InClusterConfig` |
+| `eks` | An in-process presigned STS EKS token (`k8s-aws-v1.…`) | Same token `aws eks get-token` prints |
+| `bearer_token_file` | The file's content, re-read when it changes | `rest.Config.BearerTokenFile` |
+| `kubeconfig` | Static token or client certificate from `{path, context}` | `clientcmd`, minus `exec` and `auth-provider` |
+
+**EKS Pod Identity IAM note:** For `auth.type: eks`, the pod's base AWS role needs both
+`sts:AssumeRole` and `sts:TagSession` on each target `cloud.role_arn`, and each reader role's trust
+policy must allow both actions. EKS Pod Identity sessions carry session tags, so `AssumeRole`
+without `sts:TagSession` is denied.
+
 ### Other top-level keys
-`gitops.engine` (`flux` default · `argocd`), `cloud` (`provider: aws`, `region`, `cluster_name`),
+`gitops.engine` (`flux` default · `argocd`), `cloud` (`provider: aws`, `region`, `cluster_name`, `role_arn`),
 `network` (pluggable: `hubble` · `aws-vpc-flow-logs` · `gcp-firewall-logs`),
 `metrics`/`logs` — `Endpoint` for the PromQL/logs query tools: `url` (base URL), optional
 `token_env` (env var name for a bearer token — `Authorization: Bearer <token>` on every request),

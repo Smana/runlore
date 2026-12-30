@@ -137,9 +137,11 @@ func TestWireRecallIsTheOnlyPlaceRecallDepsAreSet(t *testing.T) {
 // caller has to justify itself here rather than quietly doubling the syncers.
 func TestOnlyKnownCallersBuildACatalog(t *testing.T) {
 	allowed := map[string]string{
-		"BuildDeps":      "the one serve-path builder; every serve consumer shares its result",
-		"RunEvalLive":    "`lore eval`, a separate one-shot process",
-		"RunInvestigate": "`lore investigate`, a separate one-shot process",
+		"buildSharedTools":   "internal helper called only by BuildDeps and BuildModelAndTools",
+		"BuildModelAndTools": "single-cluster wrapper over buildSharedTools + BuildClusterScope",
+		"BuildDeps":          "the one serve-path builder; every serve consumer shares its result",
+		"RunEvalLive":        "`lore eval`, a separate one-shot process",
+		"RunInvestigate":     "`lore investigate`, a separate one-shot process",
 	}
 
 	files, err := filepath.Glob(filepath.Join(".", "*.go"))
@@ -158,6 +160,7 @@ func TestOnlyKnownCallersBuildACatalog(t *testing.T) {
 			t.Fatalf("read %s: %v", path, err)
 		}
 		if !strings.Contains(string(src), "BuildModelAndTools") &&
+			!strings.Contains(string(src), "buildSharedTools") &&
 			!strings.Contains(string(src), "BuildCatalog") {
 			continue
 		}
@@ -167,7 +170,7 @@ func TestOnlyKnownCallersBuildACatalog(t *testing.T) {
 		}
 		for _, decl := range f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || fn.Name.Name == "BuildModelAndTools" {
+			if !ok || fn.Body == nil {
 				continue
 			}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -176,7 +179,7 @@ func TestOnlyKnownCallersBuildACatalog(t *testing.T) {
 					return true
 				}
 				id, ok := call.Fun.(*ast.Ident)
-				if !ok || (id.Name != "BuildModelAndTools" && id.Name != "BuildCatalog") {
+				if !ok || (id.Name != "BuildModelAndTools" && id.Name != "buildSharedTools" && id.Name != "BuildCatalog") {
 					return true
 				}
 				found++

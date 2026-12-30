@@ -118,9 +118,12 @@ func TestCatalogSyncRefusesEveryStateFile(t *testing.T) {
 // stateFiles, or listed here with the reason it is not.
 func TestEveryPathSettingIsConsidered(t *testing.T) {
 	notState := map[string]string{
-		"catalog.dir":         "the checkout itself",
-		"catalog.commons.dir": "the checkout itself",
-		"factory.ca_file":     "only read",
+		"catalog.dir":                              "the checkout itself",
+		"catalog.commons.dir":                      "the checkout itself",
+		"factory.ca_file":                          "only read",
+		"clusters.registry.*.ca_file":              "only read",
+		"clusters.registry.*.auth.token_file":      "only read",
+		"clusters.registry.*.auth.kubeconfig.path": "only read",
 	}
 	pathName := regexp.MustCompile(`(^|_)(path|dir|file)$`)
 	root := t.TempDir()

@@ -913,3 +913,48 @@ func TestRerankBackendLLMIgnoresDecisionModel(t *testing.T) {
 		t.Fatalf("llm backend must not warn:\n%s", buf.String())
 	}
 }
+
+func TestBuildInvestigatorLogsToolCounts(t *testing.T) {
+	cfg := &config.Config{
+		Model: config.Model{Provider: "openai", BaseURL: "http://vllm:8000/v1", Model: "test-model"},
+	}
+
+	t.Run("single scope logs total tools", func(t *testing.T) {
+		var buf bytes.Buffer
+		log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+		deps := &Deps{
+			Model: BuildModel(cfg, ""),
+			Tools: make([]investigate.Tool, 2),
+			Scopes: investigate.SingleScope(investigate.ClusterScope{
+				Tools: make([]investigate.Tool, 3),
+			}),
+		}
+		if _, _, _, err := BuildInvestigator(context.Background(), cfg, deps, nil, nil, nil, nil, nil, log); err != nil {
+			t.Fatalf("BuildInvestigator() error = %v", err)
+		}
+		got := buf.String()
+		if !strings.Contains(got, `msg="using LLM investigator"`) || !strings.Contains(got, "tools=5") {
+			t.Errorf("log output = %q, want tools=5", got)
+		}
+	})
+
+	t.Run("multi scope logs shared tools and scope count", func(t *testing.T) {
+		var buf bytes.Buffer
+		log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+		deps := &Deps{
+			Model: BuildModel(cfg, ""),
+			Tools: make([]investigate.Tool, 2),
+			Scopes: investigate.ClusterScopes{
+				"prod-a": {Name: "prod-a", Tools: make([]investigate.Tool, 3)},
+				"prod-b": {Name: "prod-b", Tools: make([]investigate.Tool, 4)},
+			},
+		}
+		if _, _, _, err := BuildInvestigator(context.Background(), cfg, deps, nil, nil, nil, nil, nil, log); err != nil {
+			t.Fatalf("BuildInvestigator() error = %v", err)
+		}
+		got := buf.String()
+		if !strings.Contains(got, `msg="using LLM investigator"`) || !strings.Contains(got, "shared_tools=2") || !strings.Contains(got, "scopes=2") {
+			t.Errorf("log output = %q, want shared_tools=2 and scopes=2", got)
+		}
+	})
+}

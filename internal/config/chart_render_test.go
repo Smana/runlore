@@ -171,7 +171,8 @@ var chartAddressSettings = map[string]string{
 
 // addressesNotRead are the address settings the chart opens nothing for, and why.
 var addressesNotRead = map[string]string{
-	"forge.git_host": "a bare host name, always cloned over 443",
+	"clusters.registry.*.proxy_url":           "wired into runlore.addresses and chartAddressSettings in Plan 5",
+	"forge.git_host":                          "a bare host name, always cloned over 443",
 	"actions.revert_pr.forge.gitlab.git_host": "a bare host name, always cloned over 443",
 	"notify.slack.webhook_url_env":            "the address is in an environment variable, which the chart cannot read",
 	"notify.webhook.url_env":                  "the address is in an environment variable, which the chart cannot read",

@@ -104,22 +104,29 @@ func validGitLabProjectPath(s string) bool {
 // this block keeps having. The message names the nested key to move to, because that is
 // the whole fix.
 func validateCloud(cl Cloud) error {
+	return validateCloudAt("", cl)
+}
+
+func validateCloudAt(prefix string, cl Cloud) error {
 	if cl.Provider != CloudGCP {
 		return nil
 	}
 	var misplaced []string
 	if strings.TrimSpace(cl.Region) != "" {
-		misplaced = append(misplaced, "cloud.region (use cloud.gcp.location)")
+		misplaced = append(misplaced, prefix+"cloud.region (use "+prefix+"cloud.gcp.location)")
 	}
 	if strings.TrimSpace(cl.ClusterName) != "" {
-		misplaced = append(misplaced, "cloud.cluster_name (use cloud.gcp.cluster_name)")
+		misplaced = append(misplaced, prefix+"cloud.cluster_name (use "+prefix+"cloud.gcp.cluster_name)")
+	}
+	if strings.TrimSpace(cl.RoleARN) != "" {
+		misplaced = append(misplaced, prefix+"cloud.role_arn")
 	}
 	if len(misplaced) == 0 {
 		return nil
 	}
-	return fmt.Errorf("cloud.provider is %q but %s set: those keys are AWS-only and would be "+
+	return fmt.Errorf("%scloud.provider is %q but %s set: those keys are AWS-only and would be "+
 		"silently ignored, leaving the GKE scope to autodetection",
-		CloudGCP, strings.Join(misplaced, " and "))
+		prefix, CloudGCP, strings.Join(misplaced, " and "))
 }
 
 func validateForgeGitHost(f Forge) error {
@@ -420,16 +427,69 @@ func (c *Config) Validate() error {
 	for _, check := range []func() error{
 		c.validateIntegrations, c.validateModel, c.validateNotify, c.validateForge,
 		c.validateInvestigation, c.validateNotifyControls, c.validateCatalog, c.validateCurate,
-		c.validateLogs, c.validateActions,
+		c.validateLogs, c.validateActions, c.validateClusters,
 	} {
-		// A value the table already refused is not reported twice.
-		if err := check(); err != nil && !slices.ContainsFunc(refused, func(path string) bool {
-			return strings.Contains(err.Error(), path)
-		}) {
-			errs = append(errs, err)
+		// A value the table already refused is not reported twice. Unwrap joined
+		// errors so one refused path cannot swallow unrelated sibling errors, and
+		// match paths on token boundaries so e.g. "cloud.provider" never matches
+		// "clusters.registry[0].cloud.provider".
+		for _, sub := range flattenErrors(check()) {
+			if !slices.ContainsFunc(refused, func(path string) bool {
+				return errorMentionsPath(sub.Error(), path)
+			}) {
+				errs = append(errs, sub)
+			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// flattenErrors recursively expands errors.Join trees into leaf errors so
+// Config.Validate can deduplicate each error independently.
+func flattenErrors(err error) []error {
+	if err == nil {
+		return nil
+	}
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		var out []error
+		for _, sub := range j.Unwrap() {
+			out = append(out, flattenErrors(sub)...)
+		}
+		return out
+	}
+	return []error{err}
+}
+
+func isPathIdentByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+// errorMentionsPath reports whether msg contains path as a standalone config
+// path (not as a suffix of a nested path such as "clusters.registry[0].cloud.provider"
+// or a prefix of a longer field name).
+func errorMentionsPath(msg, path string) bool {
+	if path == "" {
+		return false
+	}
+	for idx := 0; idx < len(msg); {
+		pos := strings.Index(msg[idx:], path)
+		if pos < 0 {
+			return false
+		}
+		start := idx + pos
+		end := start + len(path)
+		prevOK := start == 0 || (!isPathIdentByte(msg[start-1]) && msg[start-1] != '.' && msg[start-1] != ']')
+		nextOK := end == len(msg)
+		if !nextOK {
+			isSubfield := msg[end] == '.' && end+1 < len(msg) && isPathIdentByte(msg[end+1])
+			nextOK = !isPathIdentByte(msg[end]) && msg[end] != '[' && !isSubfield
+		}
+		if prevOK && nextOK {
+			return true
+		}
+		idx = start + 1
+	}
+	return false
 }
 
 // validateIntegrations checks the factory, MCP, cloud and catch-up blocks.

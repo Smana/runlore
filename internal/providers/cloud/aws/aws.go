@@ -9,6 +9,7 @@ package aws
 import (
 	"context"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/autoscaling"
 	"github.com/aws/aws-sdk-go-v2/service/cloudtrail"
@@ -64,6 +65,13 @@ func New(ctx context.Context, region, clusterName string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	return NewWithConfig(cfg, clusterName), nil
+}
+
+// NewWithConfig builds a Client from a pre-configured aws.Config (for example,
+// one carrying an assumed role's credential provider). clusterName scopes EKS
+// queries to that cluster.
+func NewWithConfig(cfg aws.Config, clusterName string) *Client {
 	return &Client{
 		ct:          cloudtrail.NewFromConfig(cfg),
 		ec2:         ec2.NewFromConfig(cfg),
@@ -71,7 +79,7 @@ func New(ctx context.Context, region, clusterName string) (*Client, error) {
 		eks:         eks.NewFromConfig(cfg),
 		clusterName: clusterName,
 		maxEvents:   defaultMaxEvents,
-	}, nil
+	}
 }
 
 var _ providers.CloudProvider = (*Client)(nil)

@@ -231,6 +231,7 @@ type Cloud struct {
 	Provider    string `yaml:"provider"`     // "" (disabled) | "aws" | "gcp"
 	Region      string `yaml:"region"`       // AWS only: e.g. eu-west-3 (default: AWS_REGION / IMDS)
 	ClusterName string `yaml:"cluster_name"` // AWS only: EKS cluster name, scopes nodegroup/ASG queries
+	RoleARN     string `yaml:"role_arn"`     // AWS only: IAM role ARN to assume (used by clusters.registry entries)
 
 	GCP GCPCloudCfg `yaml:"gcp"` // when provider=gcp
 }

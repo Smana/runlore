@@ -17,7 +17,8 @@ import (
 
 // Config is the top-level RunLore configuration (loaded from YAML).
 type Config struct {
-	GitOps   GitOps        `yaml:"gitops"` // engine selection (flux default | argocd)
+	GitOps   GitOps        `yaml:"gitops"`   // engine selection (flux default | argocd)
+	Clusters Clusters      `yaml:"clusters"` // multi-cluster registry (opt-in; empty = single-cluster mode)
 	Triggers TriggerPolicy `yaml:"triggers"`
 
 	// Sources is the per-source enablement map: a key under `sources.<name>`
