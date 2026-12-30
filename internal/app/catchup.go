@@ -71,7 +71,11 @@ func catchUp(ctx context.Context, firing func(context.Context) ([]investigate.Re
 	todo := make([]investigate.Request, 0, len(alerts))
 	for _, a := range alerts {
 		// A look made after the alert started firing has answered it.
-		if a.TriggerKey != "" && !a.At.IsZero() && stats.Recurrence(a.TriggerKey).Last.After(a.At) {
+		// Resolve the routed TriggerKey first so multi-cluster alerts compare against
+		// the target cluster's ledger entries, and unroutable alerts (tk == "") flow
+		// into pipe.Ingest for unrouted reporting and metrics.
+		tk := pipe.ResolvedTriggerKey(a)
+		if tk != "" && !a.At.IsZero() && stats.Recurrence(tk).Last.After(a.At) {
 			continue
 		}
 		todo = append(todo, a)

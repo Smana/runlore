@@ -100,6 +100,7 @@ func requestFrom(a amAlert, groupKey string) investigate.Request {
 	if a.Fingerprint != "" {
 		fps = []string{a.Fingerprint}
 	}
+	tk := curator.IncidentKey(a.Labels["alertname"], w, a.Labels["cluster"])
 	return investigate.Request{
 		Source:      investigate.SourceAlert,
 		Title:       a.Labels["alertname"],
@@ -123,7 +124,8 @@ func requestFrom(a amAlert, groupKey string) investigate.Request {
 		// series (#137) AND the same alert on a different pod/node (CORE-681), while
 		// keeping two AWS accounts that share an instance name apart. Attribution
 		// still uses the per-series Alertmanager Fingerprint above.
-		TriggerKey: curator.IncidentKey(a.Labels["alertname"], w, a.Labels["cluster"]),
+		TriggerKey:   tk,
+		KnowledgeKey: tk,
 	}
 }
 

@@ -5,12 +5,14 @@ package app
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Smana/runlore/internal/clusters"
 	"github.com/Smana/runlore/internal/coalesce"
 	"github.com/Smana/runlore/internal/investigate"
 	"github.com/Smana/runlore/internal/notify"
@@ -34,10 +36,11 @@ var missedReasons = map[investigate.GiveUp]string{
 // trigger at most once per hour. It lives as long as the process, not a leadership term, and
 // sends on its own goroutines.
 type missedReporter struct {
-	sink  providers.MissedNotifier // nil: there is nowhere to say it
-	log   *slog.Logger
-	now   func() time.Time
-	after func(time.Duration) <-chan time.Time
+	sink          providers.MissedNotifier // nil: there is nowhere to say it
+	log           *slog.Logger
+	now           func() time.Time
+	after         func(time.Duration) <-chan time.Time
+	clusterLabels []string
 
 	mu       sync.Mutex
 	group    providers.Missed     // what waits for the end of the minute
@@ -50,8 +53,25 @@ type missedReporter struct {
 func newMissedReporter(sink providers.MissedNotifier, log *slog.Logger) *missedReporter {
 	return &missedReporter{
 		sink: sink, log: log, now: time.Now, after: time.After,
-		last: map[string]time.Time{}, drained: make(chan struct{}),
+		clusterLabels: []string{"cluster"},
+		last:          map[string]time.Time{}, drained: make(chan struct{}),
 	}
+}
+
+func (m *missedReporter) withClusterLabels(labels []string) *missedReporter {
+	if len(labels) == 0 {
+		m.clusterLabels = []string{"cluster"}
+		return m
+	}
+	m.clusterLabels = slices.Clone(labels)
+	return m
+}
+
+func (m *missedReporter) labels() []string {
+	if len(m.clusterLabels) == 0 {
+		return []string{"cluster"}
+	}
+	return m.clusterLabels
 }
 
 // missedSinkOf keeps a nil *notify.Multi (no model configured) a nil interface.
@@ -73,7 +93,14 @@ func onGiveUp(cz *coalesce.Coalescer, missed *missedReporter) func(context.Conte
 
 // reportKey identifies an alert for the once-per-hour limit.
 func reportKey(r investigate.Request) string {
-	return cmp.Or(r.TriggerKey, string(r.Source)+"|"+r.Workload.Namespace+"/"+r.Workload.Name+"|"+r.Title)
+	if r.TriggerKey != "" {
+		return r.TriggerKey
+	}
+	key := string(r.Source) + "|" + r.Workload.Namespace + "/" + r.Workload.Name + "|" + r.Title
+	if r.Cluster != "" {
+		return r.Cluster + "|" + key
+	}
+	return key
 }
 
 // Add reports r within a minute. It never blocks on the sink.
@@ -85,6 +112,17 @@ func (m *missedReporter) Add(r investigate.Request, why investigate.GiveUp) {
 	keys := r.BatchKeys
 	if len(keys) == 0 {
 		keys = []string{reportKey(r)}
+	}
+	if why == investigate.GaveUpNoClusterLabel || why == investigate.GaveUpClusterNotConfigured {
+		suffix := "|" + string(why)
+		if why == investigate.GaveUpClusterNotConfigured {
+			suffix += "|" + cmp.Or(r.Cluster, clusters.FirstLabelValue(r.Labels, m.labels()))
+		}
+		qualified := make([]string, len(keys))
+		for i, k := range keys {
+			qualified[i] = k + suffix
+		}
+		keys = qualified
 	}
 
 	m.mu.Lock()
@@ -102,7 +140,7 @@ func (m *missedReporter) Add(r investigate.Request, why investigate.GiveUp) {
 
 	first := len(m.group.Alerts) == 0
 	if len(m.group.Alerts) < missedNamed {
-		m.group.Alerts = append(m.group.Alerts, missedAlert(r, why))
+		m.group.Alerts = append(m.group.Alerts, missedAlert(r, why, m.labels()))
 	} else {
 		m.group.More++
 	}
@@ -116,7 +154,7 @@ func (m *missedReporter) Add(r investigate.Request, why investigate.GiveUp) {
 }
 
 // missedAlert describes r. A batch is named by its summary and all its resources.
-func missedAlert(r investigate.Request, why investigate.GiveUp) providers.MissedAlert {
+func missedAlert(r investigate.Request, why investigate.GiveUp, clusterLabels []string) providers.MissedAlert {
 	var resources []string
 	if ref := r.Workload.Ref(); ref != "" {
 		resources = append(resources, ref)
@@ -125,7 +163,23 @@ func missedAlert(r investigate.Request, why investigate.GiveUp) providers.Missed
 	return providers.MissedAlert{
 		Title:    redact.Secrets(cmp.Or(r.BatchSummary, r.Title)),
 		Resource: redact.Secrets(strings.Join(resources, ", ")),
-		Reason:   missedReasons[why],
+		Reason:   missedReason(r, why, clusterLabels),
+	}
+}
+
+func missedReason(r investigate.Request, why investigate.GiveUp, clusterLabels []string) string {
+	labels := clusterLabels
+	if len(labels) == 0 {
+		labels = []string{"cluster"}
+	}
+	switch why {
+	case investigate.GaveUpNoClusterLabel:
+		return fmt.Sprintf("the alert carries none of the cluster labels (%s)", strings.Join(labels, ", "))
+	case investigate.GaveUpClusterNotConfigured:
+		val := redact.Secrets(cmp.Or(r.Cluster, clusters.FirstLabelValue(r.Labels, labels)))
+		return fmt.Sprintf("cluster %q is not configured", val)
+	default:
+		return missedReasons[why]
 	}
 }
 

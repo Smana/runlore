@@ -7,8 +7,14 @@ import (
 	"log/slog"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
+	"github.com/Smana/runlore/internal/clusters"
 	"github.com/Smana/runlore/internal/config"
+	"github.com/Smana/runlore/internal/curator"
 	"github.com/Smana/runlore/internal/investigate"
+	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/telemetry"
 	"github.com/Smana/runlore/internal/trigger"
 )
@@ -47,6 +53,8 @@ type Pipeline struct {
 	dedup    *trigger.Deduper
 	debounce *incidentDebouncer
 	metrics  *telemetry.Metrics // optional; nil-safe ingress counters
+	clusters config.Clusters
+	unrouted func(r investigate.Request, why investigate.GiveUp)
 	log      *slog.Logger
 
 	// baseCtx bounds the lifetime of background debounce holds, which outlive the
@@ -111,6 +119,65 @@ func (p *Pipeline) WithGroup(g Group) *Pipeline {
 	return p
 }
 
+// WithClusters attaches the multi-cluster registry so Ingest resolves each
+// request's target cluster before admission. Chains off NewPipeline; an empty
+// registry keeps single-cluster mode unchanged.
+func (p *Pipeline) WithClusters(c config.Clusters) *Pipeline {
+	p.clusters = c
+	return p
+}
+
+// WithUnrouted installs the callback notified when a multi-cluster request
+// cannot be routed to a configured cluster but would otherwise match the
+// trigger policy. Chains off NewPipeline; a nil f suppresses notifications.
+func (p *Pipeline) WithUnrouted(f func(r investigate.Request, why investigate.GiveUp)) *Pipeline {
+	p.unrouted = f
+	return p
+}
+
+// RouteKeys recomputes TriggerKey and KnowledgeKey on a cluster-routed request.
+// TriggerKey is scoped to the resolved cluster (keeping per-cluster recurrence,
+// dedup, and GitOps fingerprints separate across clusters), while KnowledgeKey
+// is scoped to the cluster's environment (so knowledge-base entries and dedup
+// share lessons across clusters in the same environment). For GitOps failures,
+// RouteKeys also re-derives the synthetic Fingerprint and Fingerprints slice
+// from the cluster-qualified TriggerKey so two clusters failing on the same
+// workload carry distinct fingerprints.
+func RouteKeys(r *investigate.Request) {
+	if r.Source == investigate.SourceGitOpsFailure {
+		if ref := r.Workload.Ref(); ref != "" {
+			r.TriggerKey = r.Cluster + "/" + ref + ":" + r.Reason
+			r.KnowledgeKey = r.Environment + "/" + ref + ":" + r.Reason
+		} else {
+			r.TriggerKey = r.Cluster + "/" + r.Title
+			r.KnowledgeKey = r.Environment + "/" + r.Title
+		}
+		r.Fingerprint = outcome.DeriveFingerprint(outcome.GitOpsFingerprintPrefix, r.TriggerKey)
+		r.Fingerprints = []string{r.Fingerprint}
+		return
+	}
+	r.TriggerKey = curator.IncidentKey(r.Title, r.Workload, r.Cluster)
+	r.KnowledgeKey = curator.IncidentKey(r.Title, r.Workload, r.Environment)
+}
+
+// ResolvedTriggerKey returns the TriggerKey that Ingest would stamp on r. In
+// single-cluster mode it returns r.TriggerKey unchanged. In multi-cluster mode
+// it resolves the cluster from r.Labels and returns the cluster-qualified
+// TriggerKey, or "" when r cannot be routed to a configured cluster.
+func (p *Pipeline) ResolvedTriggerKey(r investigate.Request) string {
+	if !p.clusters.Enabled() {
+		return r.TriggerKey
+	}
+	entry, _, why := clusters.Resolve(p.clusters, r.Labels)
+	if why != clusters.UnroutedNone {
+		return ""
+	}
+	r.Cluster = entry.Name
+	r.Environment = entry.Environment
+	RouteKeys(&r)
+	return r.TriggerKey
+}
+
 // Ingest admits each Request per the admission mode and invokes resolve for each
 // Resolution. Cascade-suppression and debounce for EnableGated sources are
 // applied at the watcher edge (see Task 6) during Phase 1.
@@ -119,6 +186,37 @@ func (p *Pipeline) Ingest(ctx context.Context, adm Admission, res DecodeResult) 
 	for _, req := range res.Requests {
 		if p.firing != nil && req.Fingerprint != "" {
 			p.firing(req.Fingerprint)
+		}
+		if p.clusters.Enabled() {
+			entry, val, why := clusters.Resolve(p.clusters, req.Labels)
+			if why != clusters.UnroutedNone {
+				reported, _ := p.matchPolicy(adm, req)
+				if reported && p.unrouted != nil {
+					p.unrouted(req, unroutedGiveUp(why))
+				}
+				if p.metrics != nil {
+					p.metrics.AlertsUnrouted.Add(ctx, 1, metric.WithAttributes(
+						attribute.String("reason", string(why)),
+						attribute.Bool("reported", reported),
+					))
+				}
+				if p.log != nil {
+					p.log.Info("alert unrouted",
+						"alert", req.Title, "cluster_label", val,
+						"reason", string(why), "reported", reported)
+				}
+				continue
+			}
+			if req.Environment != "" && req.Environment != entry.Environment && p.log != nil {
+				p.log.Debug("overriding alert environment with cluster registry environment",
+					"alert", req.Title, "cluster", entry.Name,
+					"alert_env", req.Environment, "cluster_env", entry.Environment)
+			}
+			req.Cluster = entry.Name
+			req.Environment = entry.Environment
+			RouteKeys(&req)
+		} else if req.KnowledgeKey == "" {
+			req.KnowledgeKey = req.TriggerKey
 		}
 		ok, reason := p.admit(adm, req)
 		// Per-incident trigger decision log (preserves the legacy handleAlertmanager
@@ -199,19 +297,41 @@ func (p *Pipeline) resolveAll(ctx context.Context, resolved []Resolution) {
 	}
 }
 
-// admit reports whether the request starts an investigation, plus a short reason
-// (mirroring the legacy trigger.Engine.Decide reasons) for the per-incident log.
-func (p *Pipeline) admit(adm Admission, r investigate.Request) (bool, string) {
+// matchPolicy evaluates the trigger admission policy for r without consulting
+// the dedup window. Used both by admit and by the multi-cluster unrouted path
+// so repeat unrouted alerts are never swallowed by dedup.
+func (p *Pipeline) matchPolicy(adm Admission, r investigate.Request) (bool, string) {
 	switch adm {
 	case MatchGated:
 		if !trigger.MatchRequest(p.cfg.Triggers.Incidents, r.Title, r.Severity, r.Environment, r.Workload.Namespace, r.Labels) {
 			return false, "filtered by trigger policy"
 		}
+		return true, "matched trigger policy"
 	case EnableGated:
 		// Enablement is gated at source build (sources.gitops.enabled); nothing to
-		// check here. Fall through to dedup.
+		// check here.
+		return true, "matched trigger policy"
 	default:
 		return false, "unknown admission mode"
+	}
+}
+
+func unroutedGiveUp(why clusters.Unrouted) investigate.GiveUp {
+	switch why {
+	case clusters.UnroutedNoLabel:
+		return investigate.GaveUpNoClusterLabel
+	case clusters.UnroutedNotConfigured:
+		return investigate.GaveUpClusterNotConfigured
+	default:
+		return investigate.GaveUpClusterNotConfigured
+	}
+}
+
+// admit reports whether the request starts an investigation, plus a short reason
+// (mirroring the legacy trigger.Engine.Decide reasons) for the per-incident log.
+func (p *Pipeline) admit(adm Admission, r investigate.Request) (bool, string) {
+	if ok, reason := p.matchPolicy(adm, r); !ok {
+		return false, reason
 	}
 	if p.dedup.Seen(dedupKey(r)) {
 		return false, "deduplicated (still-firing)"
@@ -223,5 +343,9 @@ func dedupKey(r investigate.Request) string {
 	if r.Fingerprint != "" {
 		return r.Fingerprint
 	}
-	return string(r.Source) + "/" + r.Environment + "/" + r.Workload.Namespace + "/" + r.Workload.Name + "/" + r.Title
+	base := string(r.Source) + "/" + r.Environment + "/" + r.Workload.Namespace + "/" + r.Workload.Name + "/" + r.Title
+	if r.Cluster != "" {
+		return r.Cluster + "/" + base
+	}
+	return base
 }

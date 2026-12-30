@@ -125,6 +125,7 @@ func (s *Source) Decode(body []byte, h http.Header) (source.DecodeResult, error)
 		if fingerprint != "" {
 			fps = []string{fingerprint}
 		}
+		tk := curator.IncidentKey(title, w, name)
 		out.Requests = append(out.Requests, investigate.Request{
 			// Per-instance (see WithSource), not a package constant: Source is
 			// part of investigate's workqueue coalescing key, so an adapter
@@ -142,7 +143,8 @@ func (s *Source) Decode(body []byte, h http.Header) (source.DecodeResult, error)
 			Fingerprints: fps,
 			// Instance takes the cluster slot (PagerDuty precedent: its service
 			// does) so two vendors reporting the same workload stay distinct.
-			TriggerKey: curator.IncidentKey(title, w, name),
+			TriggerKey:   tk,
+			KnowledgeKey: tk,
 		})
 	}
 	return out, nil

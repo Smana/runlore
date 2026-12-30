@@ -125,6 +125,7 @@ func toRequest(ev pdEvent) investigate.Request {
 		fps = []string{inc.ID}
 	}
 
+	tk := curator.IncidentKey(inc.Title, providers.Workload{}, inc.Service.Summary)
 	return investigate.Request{
 		Source:   investigate.SourcePagerDuty,
 		Title:    inc.Title,
@@ -141,7 +142,8 @@ func toRequest(ev pdEvent) investigate.Request {
 		// the service, so it takes the cluster slot; the workload is empty (a PagerDuty
 		// incident names no object, hence no namespace/kind/name and no cloud account).
 		// Re-fires of the same incident title on the same service dedupe to one PR (#137).
-		TriggerKey: curator.IncidentKey(inc.Title, providers.Workload{}, inc.Service.Summary),
+		TriggerKey:   tk,
+		KnowledgeKey: tk,
 	}
 }
 
