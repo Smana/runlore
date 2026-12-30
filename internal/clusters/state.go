@@ -42,6 +42,21 @@ func (h *Health) MarkWatched(cluster string) {
 	h.state[cluster] = st
 }
 
+// ClearWatches clears Watched and WatchUp across every tracked cluster so a
+// demoted leader stops emitting runlore_cluster_watch_up while in standby.
+func (h *Health) ClearWatches() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for name, st := range h.state {
+		st.Watched = false
+		st.WatchUp = false
+		h.state[name] = st
+	}
+}
+
 // SetProbe updates the reachability state for r.Cluster while preserving its
 // Watched and WatchUp fields.
 func (h *Health) SetProbe(r ProbeResult) {

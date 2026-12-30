@@ -302,14 +302,10 @@ func RunServe(version string, args []string) error {
 	// rate-limiting is unconfigured (max_per_window == 0).
 	queue.ConfigureRateLimit(rlStarts, maxWait, metrics)
 	if cfg.Clusters.Enabled() {
-		clusterWin := rl.Window.Std()
-		if clusterWin <= 0 {
-			clusterWin = time.Hour
-		}
 		perCluster := make(map[string]*ratelimit.Window)
 		for _, entry := range cfg.Clusters.Registry {
 			if limit := entry.Cap(cfg.Clusters); limit > 0 {
-				perCluster[entry.Name] = ratelimit.New(limit, clusterWin)
+				perCluster[entry.Name] = ratelimit.New(limit, time.Hour)
 			}
 		}
 		if len(perCluster) > 0 {
@@ -464,6 +460,10 @@ func RunServe(version string, args []string) error {
 		}
 		if sc.Health != nil {
 			sc.MarkWatchesActive()
+			go func() {
+				<-workCtx.Done()
+				sc.MarkWatchesInactive()
+			}()
 			go runProbes(workCtx, sc, clusterProbeInterval, log)
 		}
 		// In multi-cluster mode each watched entry gets its own debouncer and
