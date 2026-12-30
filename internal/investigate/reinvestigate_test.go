@@ -4,6 +4,7 @@ package investigate
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -79,5 +80,30 @@ func TestReinvestCommentIsInert(t *testing.T) {
 	})
 	if strings.Contains(body, "<img") || strings.Contains(body, "![") || strings.Count(body, "&lt;img") != 4 {
 		t.Errorf("got\n%s", body)
+	}
+}
+
+func TestReinvestigatorHandlesErrClusterNotConfigured(t *testing.T) {
+	forge := &fakeForge{issues: []providers.CuratedIssue{
+		{Number: 42, Title: "OOMKilled", Labels: []string{"runlore", ReinvestigateLabel}},
+	}}
+	r := &Reinvestigator{
+		Forge: forge,
+		Log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Run: func(_ context.Context, _ Request) (providers.Investigation, error) {
+			return providers.Investigation{}, fmt.Errorf("%w: %q", ErrClusterNotConfigured, "")
+		},
+	}
+	r.pollOnce(context.Background())
+
+	c, ok := forge.comments[42]
+	if !ok {
+		t.Fatal("expected a skip comment on issue 42")
+	}
+	if !strings.Contains(c, "lore investigate --cluster") {
+		t.Errorf("skip comment should suggest lore investigate --cluster, got %q", c)
+	}
+	if got := forge.relabelled[42]; got != [2]string{ReinvestigateLabel, ""} {
+		t.Fatalf("relabelled[42] = %v, want [%q, \"\"]", got, ReinvestigateLabel)
 	}
 }

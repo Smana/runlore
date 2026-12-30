@@ -42,6 +42,8 @@ type Record struct {
 	Alert         string    `json:"alert,omitempty"`
 	Namespace     string    `json:"namespace,omitempty"`
 	Workload      string    `json:"workload,omitempty"`
+	Cluster       string    `json:"cluster,omitempty"`
+	Environment   string    `json:"environment,omitempty"`
 	Task          string    `json:"task,omitempty"`
 	Room          string    `json:"room,omitempty"`
 	Issue         int       `json:"issue,omitempty"`

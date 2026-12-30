@@ -71,6 +71,12 @@ type Deps struct {
 	GitOps providers.GitOpsProvider
 	Log    *slog.Logger
 	Raw    map[string]yaml.Node // raw `sources:` config, keyed by the source's short name (Descriptor.Name)
+	// Cluster is the resolved cluster registry name for this adapter, or "" in
+	// single-cluster mode.
+	Cluster string
+	// Environment is the deployment environment for this cluster (e.g. "prod",
+	// "staging"), or "" when not configured.
+	Environment string
 }
 
 // Descriptor is the self-registration record an adapter supplies to Register.

@@ -158,6 +158,11 @@ func emittedSeries(t *testing.T) map[string]bool {
 	if err := telemetry.RegisterAuditHealthGauge(func() (bool, bool) { return true, true }); err != nil {
 		t.Fatalf("register audit health gauge: %v", err)
 	}
+	if err := telemetry.RegisterClusterGauges(func() map[string]telemetry.ClusterHealth {
+		return map[string]telemetry.ClusterHealth{"test": {Up: true, Watched: true, WatchUp: true}}
+	}); err != nil {
+		t.Fatalf("register cluster gauges: %v", err)
+	}
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -186,8 +191,8 @@ func emittedSeries(t *testing.T) map[string]bool {
 	// every doc reference to it fails as "no instrument emits this" — a confusing false
 	// alarm — or, worse, a future instrument records under a name nothing checks. One
 	// family per struct field, plus the async gauges, is the whole contract.
-	if want := v.NumField() + 3; len(families) != want {
-		t.Fatalf("scraped %d runlore_* metric families, want %d (%d telemetry.Metrics fields + build_info + leader + audit_healthy) — "+
+	if want := v.NumField() + 5; len(families) != want {
+		t.Fatalf("scraped %d runlore_* metric families, want %d (%d telemetry.Metrics fields + build_info + leader + audit_healthy + cluster_up + cluster_watch_up) — "+
 			"an instrument did not reach /metrics, or a new one appeared outside the struct.\nscraped: %v",
 			len(families), want, v.NumField(), sortedSet(families))
 	}

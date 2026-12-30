@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -55,14 +56,41 @@ var eventsGVR = schema.GroupVersionResource{Group: "", Version: "v1", Resource: 
 // indefinitely.
 const sendTimeout = 5 * time.Second
 
+// lastAppliedAnnotation is stripped from cached watch objects to keep informer
+// memory bounded across many clusters.
+const lastAppliedAnnotation = "kubectl.kubernetes.io/last-applied-configuration"
+
+// WatchState reports whether a cluster's GitOps watch is healthy.
+type WatchState func(up bool)
+
 // dynamicReader reads Argo CD Applications as unstructured objects.
 type dynamicReader struct {
-	client dynamic.Interface
+	client  dynamic.Interface
+	onState WatchState
+	watchMu sync.Mutex
 }
 
 // NewDynamicReader builds a Reader backed by a client-go dynamic client.
 func NewDynamicReader(client dynamic.Interface) Reader {
-	return &dynamicReader{client: client}
+	return NewDynamicReaderWithWatchState(client, nil)
+}
+
+// NewDynamicReaderWithWatchState builds a Reader backed by a client-go dynamic
+// client and reports watch health changes to onState.
+func NewDynamicReaderWithWatchState(client dynamic.Interface, onState WatchState) Reader {
+	return &dynamicReader{
+		client:  client,
+		onState: onState,
+	}
+}
+
+func (r *dynamicReader) reportWatch(up bool) {
+	if r.onState == nil {
+		return
+	}
+	r.watchMu.Lock()
+	defer r.watchMu.Unlock()
+	r.onState(up)
 }
 
 // ListApplications lists all Argo CD Applications across all namespaces.
@@ -194,6 +222,128 @@ func eventCount(o map[string]any) int64 {
 	return 0
 }
 
+// trimForCache strips large, unused fields from watch objects before the
+// informer stores them in memory: metadata.managedFields, the
+// kubectl.kubernetes.io/last-applied-configuration annotation, spec.values,
+// spec.source.helm.values, and spec.sources[].helm.values.
+func trimForCache(obj any) (any, error) {
+	switch v := obj.(type) {
+	case *unstructured.Unstructured:
+		return trimUnstructured(v), nil
+	case cache.DeletedFinalStateUnknown:
+		trimmed, err := trimForCache(v.Obj)
+		if err != nil {
+			return nil, err
+		}
+		v.Obj = trimmed
+		return v, nil
+	case *cache.DeletedFinalStateUnknown:
+		if v == nil {
+			return nil, nil
+		}
+		trimmed, err := trimForCache(v.Obj)
+		if err != nil {
+			return nil, err
+		}
+		cp := *v
+		cp.Obj = trimmed
+		return &cp, nil
+	default:
+		return obj, nil
+	}
+}
+
+func trimSourceHelmValues(src map[string]any) (map[string]any, bool) {
+	helm, ok := src["helm"].(map[string]any)
+	if !ok {
+		return src, false
+	}
+	if _, has := helm["values"]; !has {
+		return src, false
+	}
+	srcCopy := maps.Clone(src)
+	helmCopy := maps.Clone(helm)
+	delete(helmCopy, "values")
+	if len(helmCopy) == 0 {
+		delete(srcCopy, "helm")
+	} else {
+		srcCopy["helm"] = helmCopy
+	}
+	return srcCopy, true
+}
+
+func trimUnstructured(u *unstructured.Unstructured) *unstructured.Unstructured {
+	if u == nil || u.Object == nil {
+		return u
+	}
+	root := maps.Clone(u.Object)
+	if meta, ok := root["metadata"].(map[string]any); ok {
+		metaCopy := maps.Clone(meta)
+		delete(metaCopy, "managedFields")
+		if anns, ok := metaCopy["annotations"].(map[string]any); ok {
+			if _, has := anns[lastAppliedAnnotation]; has {
+				annsCopy := maps.Clone(anns)
+				delete(annsCopy, lastAppliedAnnotation)
+				if len(annsCopy) == 0 {
+					delete(metaCopy, "annotations")
+				} else {
+					metaCopy["annotations"] = annsCopy
+				}
+			}
+		}
+		root["metadata"] = metaCopy
+	}
+	if spec, ok := root["spec"].(map[string]any); ok {
+		var specCopy map[string]any
+		ensureSpecCopy := func() map[string]any {
+			if specCopy == nil {
+				specCopy = maps.Clone(spec)
+			}
+			return specCopy
+		}
+		if _, has := spec["values"]; has {
+			delete(ensureSpecCopy(), "values")
+		}
+		if src, ok := spec["source"].(map[string]any); ok {
+			if trimmed, changed := trimSourceHelmValues(src); changed {
+				ensureSpecCopy()["source"] = trimmed
+			}
+		}
+		if sources, ok := spec["sources"].([]any); ok {
+			var sourcesCopy []any
+			for i, item := range sources {
+				src, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				if trimmed, changed := trimSourceHelmValues(src); changed {
+					if sourcesCopy == nil {
+						sourcesCopy = slices.Clone(sources)
+					}
+					sourcesCopy[i] = trimmed
+				}
+			}
+			if sourcesCopy != nil {
+				ensureSpecCopy()["sources"] = sourcesCopy
+			}
+		}
+		if specCopy != nil {
+			root["spec"] = specCopy
+		}
+	}
+	return &unstructured.Unstructured{Object: root}
+}
+
+// resourceVersionChanged reports whether oldObj and newObj are unstructured
+// objects with different resource versions. client-go's periodic resync invokes
+// UpdateFunc with the same cached object (identical ResourceVersion), which must
+// not be treated as proof that the watch stream is alive.
+func resourceVersionChanged(oldObj, newObj any) bool {
+	oldU, okOld := oldObj.(*unstructured.Unstructured)
+	newU, okNew := newObj.(*unstructured.Unstructured)
+	return okOld && okNew && oldU != nil && newU != nil && oldU.GetResourceVersion() != newU.GetResourceVersion()
+}
+
 // WatchApplications watches all Applications via a dynamic informer (list-watch
 // with reconnection + periodic resync) and forwards each add/update. The channel
 // closes when ctx is done.
@@ -201,18 +351,52 @@ func (r *dynamicReader) WatchApplications(ctx context.Context) (<-chan Applicati
 	factory := dynamicinformer.NewDynamicSharedInformerFactory(r.client, 10*time.Minute)
 	informer := factory.ForResource(applicationGVR).Informer()
 
+	if err := informer.SetTransform(trimForCache); err != nil {
+		return nil, fmt.Errorf("set cache transform: %w", err)
+	}
+
+	var (
+		stateMu      sync.Mutex
+		errAfterSync bool
+	)
+	if err := informer.SetWatchErrorHandlerWithContext(func(wctx context.Context, ref *cache.Reflector, err error) {
+		stateMu.Lock()
+		if ctx.Err() == nil {
+			if informer.HasSynced() {
+				errAfterSync = true
+			}
+			r.reportWatch(false)
+		}
+		stateMu.Unlock()
+		cache.DefaultWatchErrorHandler(wctx, ref, err)
+	}); err != nil {
+		return nil, fmt.Errorf("set watch error handler: %w", err)
+	}
+
 	out := make(chan ApplicationEvent, 128)
-	send := func(obj any) {
+	send := func(obj any, markHealthy bool) {
 		u, ok := obj.(*unstructured.Unstructured)
 		if !ok {
 			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if markHealthy {
+			stateMu.Lock()
+			if ctx.Err() == nil {
+				r.reportWatch(true)
+			}
+			stateMu.Unlock()
 		}
 		ev := ApplicationEvent{Application: applicationFromUnstructured(u)}
 		sendEvent(ctx, out, ev)
 	}
 	if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    func(obj any) { send(obj) },
-		UpdateFunc: func(_, obj any) { send(obj) },
+		AddFunc: func(obj any) { send(obj, true) },
+		UpdateFunc: func(oldObj, newObj any) {
+			send(newObj, resourceVersionChanged(oldObj, newObj))
+		},
 	}); err != nil {
 		return nil, fmt.Errorf("add event handler: %w", err)
 	}
@@ -220,7 +404,17 @@ func (r *dynamicReader) WatchApplications(ctx context.Context) (<-chan Applicati
 	go func() {
 		defer close(out)
 		factory.Start(ctx.Done())
+		go func() {
+			if cache.WaitForCacheSync(ctx.Done(), informer.HasSynced) {
+				stateMu.Lock()
+				if ctx.Err() == nil && !errAfterSync {
+					r.reportWatch(true)
+				}
+				stateMu.Unlock()
+			}
+		}()
 		<-ctx.Done()
+		factory.Shutdown()
 	}()
 	return out, nil
 }

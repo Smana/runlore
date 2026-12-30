@@ -137,14 +137,23 @@ func TestBuildFactoryVerifier(t *testing.T) {
 }
 
 func TestVerifyRequest(t *testing.T) {
-	req := verifyRequest(factory.Record{TriggerKey: "k1", Alert: "KubePodCrashLooping", Namespace: "apps", Workload: "Deployment/web", PR: 77})
+	req := verifyRequest(factory.Record{
+		TriggerKey:  "k1",
+		Alert:       "KubePodCrashLooping",
+		Namespace:   "apps",
+		Workload:    "Deployment/web",
+		Cluster:     "eu-west-prod",
+		Environment: "prod",
+		PR:          77,
+	})
 	if req.TriggerKey != "k1" || req.Title != "Verify the fix for KubePodCrashLooping" || req.Source != investigate.SourceAlert ||
 		req.Workload.Kind != "Deployment" || req.Workload.Name != "web" || req.Workload.Namespace != "apps" ||
+		req.Cluster != "eu-west-prod" || req.Environment != "prod" ||
 		req.Reason != "the fix merged in #77 should have resolved this alert; check whether it still fires and why" {
 		t.Fatalf("%+v", req)
 	}
-	if r := verifyRequest(factory.Record{TriggerKey: "k2", Alert: "A"}); r.Workload.Name != "" {
-		t.Fatalf("no workload in the record: %+v", r.Workload)
+	if r := verifyRequest(factory.Record{TriggerKey: "k2", Alert: "A"}); r.Workload.Name != "" || r.Cluster != "" || r.Environment != "" {
+		t.Fatalf("unset workload/cluster/environment in record: %+v", r)
 	}
 }
 

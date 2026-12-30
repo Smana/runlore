@@ -68,6 +68,9 @@ type Request struct {
 	Fingerprint  string   // Alertmanager fingerprint (stable firing↔resolved); for outcome attribution
 	Fingerprints []string // coalesced batch fingerprints; one open is recorded per entry so every constituent alert's resolve matches
 	TriggerKey   string   // deterministic incident identity (alert fingerprint, or failing resource+condition) set at trigger time; threaded to Investigation.TriggerKey for stable dedup across reworded re-investigations (#137)
+	// KnowledgeKey is the identity a lesson is filed under in the knowledge base;
+	// equals TriggerKey in single-cluster mode.
+	KnowledgeKey string
 	// CoalescedWorkloads names the DISTINCT constituent workloads of a coalesced batch
 	// OTHER than this representative's own (Alertmanager alertname / "ns/name" refs).
 	// Carried from the coalescer's flush so the seed prompt can surface the full blast
@@ -119,6 +122,7 @@ func FromFailureEvent(fe providers.FailureEvent) Request {
 	if ref := fe.Workload.Ref(); ref != "" {
 		r.TriggerKey = ref + ":" + fe.Reason
 	}
+	r.KnowledgeKey = r.TriggerKey
 	// A GitOps failure carries no external alert fingerprint. Without one the outcome
 	// ledger's open-emission guard skips it entirely — no open event, no Occurrences
 	// recurrence facts, and the Phase-2 Recurrence pass (which reads Episodes) never

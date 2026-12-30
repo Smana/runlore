@@ -44,7 +44,11 @@ func Describe(a providers.Action) string {
 	if a.Target.Namespace != "" {
 		name = inert(a.Target.Namespace, "") + "/" + name
 	}
-	return op + " " + inert(a.Target.Kind, "") + " " + name
+	desc := op + " " + inert(a.Target.Kind, "") + " " + name
+	if a.Cluster != "" {
+		desc += " on " + inert(a.Cluster, "")
+	}
+	return desc
 }
 
 // inert keeps letters, digits, ".", "_", "-" and the runes of also, and escapes the rest.

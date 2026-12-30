@@ -83,6 +83,7 @@ func (n *Notifier) file(ctx context.Context, inv providers.Investigation, clearS
 			r.startGeneration(clearSlack)
 		}
 		r.Alert, r.Namespace, r.Workload = inv.AlertName, inv.Resource.Namespace, workload
+		r.Cluster, r.Environment = inv.Cluster, inv.Environment
 		r.Task, r.Room, r.Issue = got.Task, got.Room, got.Issue
 	})
 }

@@ -18,20 +18,24 @@ import (
 	"time"
 
 	"github.com/Smana/runlore/internal/config"
+	"github.com/Smana/runlore/internal/curator"
 	"github.com/Smana/runlore/internal/investigate"
 	"github.com/Smana/runlore/internal/outcome"
+	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/source"
 )
 
 type recordedEnqueuer struct {
 	mu     sync.Mutex
 	titles []string
+	reqs   []investigate.Request
 }
 
 func (e *recordedEnqueuer) Enqueue(r investigate.Request) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.titles = append(e.titles, r.Title)
+	e.reqs = append(e.reqs, r)
 }
 
 type lastLooks map[string]time.Time
@@ -82,6 +86,84 @@ func TestCatchUpSkipsAnswered(t *testing.T) {
 	if want := []string{"Stale", "Never"}; !slices.Equal(enq.titles, want) {
 		t.Errorf("submitted %v, want %v", enq.titles, want)
 	}
+	for _, want := range []string{"caught up with Alertmanager", "firing=3", "already_answered=1", "submitted=2"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("log %q lacks %q", out.String(), want)
+		}
+	}
+}
+
+func TestCatchUpRoutesBeforeRecurrenceCheck(t *testing.T) {
+	cl := config.Clusters{
+		ClusterLabels: []string{"target_cluster", "cluster"},
+		Registry: []config.ClusterEntry{
+			{Name: "prod-a", Environment: "prod"},
+			{Name: "prod-b", Environment: "prod"},
+		},
+	}
+
+	type unroutedCall struct {
+		req investigate.Request
+		why investigate.GiveUp
+	}
+	var unrouted []unroutedCall
+
+	pipe, enq := catchUpPipeline()
+	pipe.WithClusters(cl).WithUnrouted(func(r investigate.Request, why investigate.GiveUp) {
+		unrouted = append(unrouted, unroutedCall{req: r, why: why})
+	})
+
+	wl := providers.Workload{Namespace: "apps", Kind: "Deployment", Name: "web"}
+	centralKey := curator.IncidentKey("HighMem", wl, "central")
+	prodAKey := curator.IncidentKey("HighMem", wl, "prod-a")
+
+	mkAlert := func(fp, target string) investigate.Request {
+		return investigate.Request{
+			Source:      investigate.SourceAlert,
+			Title:       "HighMem",
+			Severity:    "critical",
+			Workload:    wl,
+			Fingerprint: fp,
+			TriggerKey:  centralKey,
+			At:          catchUpStart,
+			Labels: map[string]string{
+				"cluster":        "central",
+				"target_cluster": target,
+			},
+		}
+	}
+
+	// prod-a is already answered under its routed TriggerKey; central and "" are
+	// also present to verify neither falsely suppresses prod-b or unroutable alerts.
+	stats := lastLooks{
+		prodAKey:   catchUpStart.Add(time.Minute),
+		centralKey: catchUpStart.Add(time.Minute),
+		"":         catchUpStart.Add(time.Minute),
+	}
+
+	log, out := bufferLog()
+	catchUp(context.Background(), answerWith(
+		mkAlert("fp-prod-a", "prod-a"),
+		mkAlert("fp-prod-b", "prod-b"),
+		mkAlert("fp-unconfigured", "staging-unconfigured"),
+	), stats, pipe, time.Millisecond, log)
+
+	if len(enq.reqs) != 1 {
+		t.Fatalf("enqueued %d requests (%+v), want 1 (prod-b)", len(enq.reqs), enq.reqs)
+	}
+	if enq.reqs[0].Cluster != "prod-b" || enq.reqs[0].Fingerprint != "fp-prod-b" {
+		t.Errorf("enqueued Cluster=%q Fingerprint=%q, want prod-b / fp-prod-b",
+			enq.reqs[0].Cluster, enq.reqs[0].Fingerprint)
+	}
+
+	if len(unrouted) != 1 {
+		t.Fatalf("unrouted %d alerts (%+v), want 1 (staging-unconfigured)", len(unrouted), unrouted)
+	}
+	if unrouted[0].req.Fingerprint != "fp-unconfigured" || unrouted[0].why != investigate.GaveUpClusterNotConfigured {
+		t.Errorf("unrouted Fingerprint=%q why=%q, want fp-unconfigured / %q",
+			unrouted[0].req.Fingerprint, unrouted[0].why, investigate.GaveUpClusterNotConfigured)
+	}
+
 	for _, want := range []string{"caught up with Alertmanager", "firing=3", "already_answered=1", "submitted=2"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("log %q lacks %q", out.String(), want)

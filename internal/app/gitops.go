@@ -29,13 +29,20 @@ func BuildGitOps(cfg *config.Config, dc dynamic.Interface, log *slog.Logger) pro
 // BuildGitOpsForEngine builds the GitOps provider for engine ("argocd" or "flux",
 // defaulting any other value to "flux") using dc and cfg's forge/mirror settings.
 func BuildGitOpsForEngine(cfg *config.Config, engine string, dc dynamic.Interface, log *slog.Logger) providers.GitOpsProvider {
+	return BuildGitOpsForEngineWithWatchState(cfg, engine, dc, nil, log)
+}
+
+// BuildGitOpsForEngineWithWatchState builds the GitOps provider for engine
+// ("argocd" or "flux", defaulting any other value to "flux") using dc, cfg's
+// forge/mirror settings, and onState to report watch health transitions.
+func BuildGitOpsForEngineWithWatchState(cfg *config.Config, engine string, dc dynamic.Interface, onState func(bool), log *slog.Logger) providers.GitOpsProvider {
 	differ := buildGitOpsDiffer(cfg, log)
 	if effectiveEngine(engine) == "argocd" {
 		log.Info("gitops engine", "engine", "argocd")
-		return argocd.New(argocd.NewDynamicReader(dc), differ)
+		return argocd.New(argocd.NewDynamicReaderWithWatchState(dc, onState), differ)
 	}
 	log.Info("gitops engine", "engine", "flux")
-	return flux.New(flux.NewDynamicReader(dc), differ)
+	return flux.New(flux.NewDynamicReaderWithWatchState(dc, onState), differ)
 }
 
 // buildGitOpsDiffer builds the what_changed differ. Split out of BuildGitOps so
@@ -96,7 +103,17 @@ func buildGitOpsDiffer(cfg *config.Config, log *slog.Logger) *whatchanged.Differ
 // matches the provider that proposed the target (an Argo Application action
 // must never reach the Flux executor and vice versa).
 func BuildExecutor(cfg *config.Config, dc dynamic.Interface) action.Executor {
-	if GitopsEngine(cfg) == "argocd" {
+	return BuildExecutorForEngine(GitopsEngine(cfg), dc)
+}
+
+// BuildExecutorForEngine returns the rung-2/3 action executor for engine
+// ("argocd" or "flux", defaulting any other value to "flux"). A nil dc returns
+// nil so callers never receive an executor backed by a nil dynamic client.
+func BuildExecutorForEngine(engine string, dc dynamic.Interface) action.Executor {
+	if dc == nil {
+		return nil
+	}
+	if effectiveEngine(engine) == "argocd" {
 		return argoexec.New(dc)
 	}
 	return fluxexec.New(dc)

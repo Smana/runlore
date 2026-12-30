@@ -10,7 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -127,7 +126,7 @@ func RunStatus(args []string) error {
 		if err != nil {
 			return err
 		}
-		roles, err := newRoleCacheIfNeeded(ctx, []config.ClusterEntry{entry}, cfg.Cloud)
+		roles, err := newAuthRoleCacheIfNeeded(ctx, []config.ClusterEntry{entry})
 		if err != nil {
 			return err
 		}
@@ -136,13 +135,14 @@ func RunStatus(args []string) error {
 			UserAgent: clusterUserAgent(),
 		})
 		if err != nil {
-			return fmt.Errorf("cluster %q: %w", entry.Name, err)
+			return err
 		}
 		if dc, derr := dynamic.NewForConfig(restCfg); derr == nil {
-			log := slog.New(slog.DiscardHandler)
-			gp := BuildGitOpsForEngine(cfg, effectiveEngine(entry.Engine(cfg.GitOps)), dc, log)
-			if lister, ok := gp.(providers.GitOpsFailureLister); ok {
-				listers = append(listers, lister)
+			switch effectiveEngine(entry.Engine(cfg.GitOps)) {
+			case "argocd":
+				listers = append(listers, argocd.New(argocd.NewDynamicReader(dc), nil))
+			default:
+				listers = append(listers, flux.New(flux.NewDynamicReader(dc), nil))
 			}
 		}
 	} else {

@@ -4,6 +4,7 @@ package action
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -267,5 +268,243 @@ func TestRejectionAndRefusalAreRecorded(t *testing.T) {
 	}
 	if len(rec.got) != 2 || rec.got[0] != want[0] || rec.got[1] != want[1] {
 		t.Fatalf("records = %+v", rec.got)
+	}
+}
+
+func TestDescribeWithCluster(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		act  providers.Action
+		want string
+	}{
+		{
+			name: "cluster op with cluster",
+			act: providers.Action{
+				Op:      "suspend",
+				Cluster: "prod-eu",
+				Target:  providers.Workload{Kind: "Kustomization", Namespace: "payments", Name: "ledger-db"},
+			},
+			want: "suspend Kustomization payments/ledger-db on prod-eu",
+		},
+		{
+			name: "cluster op without cluster stays byte-identical",
+			act: providers.Action{
+				Op:     "suspend",
+				Target: providers.Workload{Kind: "Kustomization", Namespace: "payments", Name: "ledger-db"},
+			},
+			want: "suspend Kustomization payments/ledger-db",
+		},
+		{
+			name: "revert_pr omits cluster suffix",
+			act: providers.Action{
+				Op:      "revert_pr",
+				Cluster: "prod-eu",
+				Revert:  &providers.RevertTarget{Repo: "org/gitops", CommitSHA: testSHA},
+			},
+			want: "revert_pr org/gitops@abcdef123456",
+		},
+		{
+			name: "suggestion with cluster stays empty",
+			act:  providers.Action{Description: "restart it", Cluster: "prod-eu"},
+			want: "",
+		},
+		{
+			name: "crafted cluster name is escaped",
+			act: providers.Action{
+				Op:      "reconcile",
+				Cluster: "prod/<!channel>\n",
+				Target:  providers.Workload{Kind: "Kustomization", Namespace: "apps", Name: "web"},
+			},
+			want: `reconcile Kustomization apps/web on prod\x2f\x3c\x21channel\x3e\x0a`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Describe(tc.act); got != tc.want {
+				t.Errorf("Describe = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAutoSkipsDisallowedClusterAndAuditsCluster(t *testing.T) {
+	inner := &fakeExec{}
+	rec := &records{}
+	guarded := NewAuditedExecutor(NewClusterGuard(inner, "prod-us"), rec)
+	pol := New(config.ActionPolicy{
+		Mode: config.ActionAuto,
+		Allow: config.ActionAllow{
+			ReversibleOnly: true,
+			Namespaces:     []string{"apps"},
+			MaxBlastRadius: 2,
+		},
+		RevertPR: config.RevertPRPolicy{
+			Enabled:      true,
+			AllowedRepos: []string{"org/gitops"},
+		},
+	})
+	a := NewAuto(guarded, config.AutoPolicy{MinConfidence: 0.5, MaxPerWindow: 1}, pol, rec, discardLog())
+	if !a.ClusterAllowed("any-cluster") {
+		t.Fatal("default ClusterAllowed must return true before predicate is set")
+	}
+	a.SetClusterAllowed(func(cluster string) bool { return cluster == "prod-us" })
+	if !a.ClusterAllowed("prod-us") || a.ClusterAllowed("prod-eu") {
+		t.Fatal("ClusterAllowed did not apply installed predicate")
+	}
+
+	// Disallowed cluster check runs BEFORE Paused/confidence/rate gates:
+	// even while paused, a disallowed cluster returns untouched with cluster skip reason.
+	remote := suspendApp()
+	remote.Cluster = "prod-eu"
+	out := a.Run(context.Background(), autoInv(0.9, remote))
+	if len(inner.ran) != 0 {
+		t.Fatalf("disallowed cluster executed %d times, want 0", len(inner.ran))
+	}
+	if out[0].ServerNote != "" {
+		t.Fatalf("disallowed cluster action was annotated %q, want untouched plain suggestion", out[0].ServerNote)
+	}
+	if len(rec.got) != 1 || rec.got[0].Decision != audit.DecisionSkipped || rec.got[0].Cluster != "prod-eu" ||
+		!strings.Contains(rec.got[0].Reason, `actions are not enabled for cluster "prod-eu"`) {
+		t.Fatalf("disallowed cluster audit record = %+v", rec.got)
+	}
+
+	// Resume and run another disallowed cluster action followed by an allowed one:
+	// budget is MaxPerWindow=1, so the allowed action succeeding proves no rate burn.
+	a.Resume()
+	allowed := suspendApp()
+	allowed.Cluster = "prod-us"
+	out = a.Run(context.Background(), autoInv(0.9, remote, allowed))
+	if len(out) != 2 {
+		t.Fatalf("len(out) = %d, want 2", len(out))
+	}
+	if out[0].ServerNote != "" {
+		t.Errorf("disallowed cluster ServerNote = %q, want empty", out[0].ServerNote)
+	}
+	if !strings.Contains(out[1].ServerNote, "auto-executed") {
+		t.Errorf("allowed cluster ServerNote = %q, want auto-executed", out[1].ServerNote)
+	}
+	if len(inner.ran) != 1 || inner.ran[0].Cluster != "prod-us" {
+		t.Fatalf("inner.ran = %+v, want single prod-us execution", inner.ran)
+	}
+
+	// Check audit records from attempting + executed carry Cluster: "prod-us".
+	var sawAttempting, sawExecuted bool
+	for _, r := range rec.got {
+		if r.Cluster == "prod-us" && r.Decision == audit.DecisionAttempting {
+			sawAttempting = true
+		}
+		if r.Cluster == "prod-us" && r.Decision == audit.DecisionExecuted {
+			sawExecuted = true
+		}
+	}
+	if !sawAttempting || !sawExecuted {
+		t.Fatalf("expected attempting+executed audit records with Cluster=prod-us, got %+v", rec.got)
+	}
+
+	// Remote revert_pr is NOT blocked by the cluster gate in Auto (it proceeds to the
+	// approve-only gate rather than being skipped for cluster), and executes through
+	// the same ClusterGuard when approved.
+	remoteRevert := validRevertAction("org/gitops")
+	remoteRevert.Cluster = "prod-eu"
+	remoteRevert.Reversible = true
+	recBefore := len(rec.got)
+	out = a.Run(context.Background(), autoInv(0.9, remoteRevert))
+	if !strings.Contains(out[0].ServerNote, "approve-only") {
+		t.Fatalf("remote revert_pr in Auto = %q, want approve-only denial (not cluster skip)", out[0].ServerNote)
+	}
+	if len(rec.got) != recBefore+1 || rec.got[recBefore].Decision != audit.DecisionDenied || rec.got[recBefore].Cluster != "prod-eu" {
+		t.Fatalf("remote revert_pr audit record = %+v", rec.got[recBefore:])
+	}
+
+	// Under Approvals with the same guarded executor, remote revert_pr executes and audits Cluster.
+	apPol := New(config.ActionPolicy{
+		Mode: config.ActionApprove,
+		RevertPR: config.RevertPRPolicy{
+			Enabled:      true,
+			AllowedRepos: []string{"org/gitops"},
+		},
+	})
+	ap := NewApprovals(guarded, apPol, rec, discardLog())
+	id, err := ap.Offer(context.Background(), remoteRevert)
+	if err != nil {
+		t.Fatalf("Offer(remote revert_pr) = %v, want nil", err)
+	}
+	if _, err := ap.Approve(context.Background(), id, "approve:slack:U1"); err != nil {
+		t.Fatalf("Approve(remote revert_pr) = %v, want nil", err)
+	}
+	if len(inner.ran) != 2 || inner.ran[1].Op != "revert_pr" || inner.ran[1].Cluster != "prod-eu" {
+		t.Fatalf("remote revert_pr did not execute through ClusterGuard: %+v", inner.ran)
+	}
+}
+
+func TestApprovalsRecordsClusterInAuditAndPending(t *testing.T) {
+	rec := &records{}
+	inner := &gatedExec{}
+	ap := approvalsFor(NewAuditedExecutor(inner, rec), rec)
+	if !ap.ClusterAllowed("any-cluster") {
+		t.Fatal("default ClusterAllowed must return true before predicate is set")
+	}
+	ap.SetClusterAllowed(func(cluster string) bool { return cluster == "prod-us" })
+	if !ap.ClusterAllowed("prod-us") || ap.ClusterAllowed("prod-eu") {
+		t.Fatal("ClusterAllowed did not apply installed predicate")
+	}
+
+	// Single-cluster pending action omits "cluster" in JSON.
+	singleID := ap.Register(suspendApp())
+	singleList := ap.List()
+	if len(singleList) != 1 || singleList[0].Cluster != "" {
+		t.Fatalf("single-cluster List() = %+v", singleList)
+	}
+	rawSingle, err := json.Marshal(singleList[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawSingle), `"cluster"`) {
+		t.Errorf("single-cluster Pending JSON unexpectedly contains cluster field: %s", rawSingle)
+	}
+	if _, err := ap.Reject(singleID, "reject:slack:U0"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Multi-cluster pending action populates Pending.Cluster and JSON "cluster", and audits Cluster.
+	act := suspendApp()
+	act.Cluster = "prod-us"
+	id := ap.Register(act)
+	list := ap.List()
+	if len(list) != 1 || list[0].Cluster != "prod-us" {
+		t.Fatalf("multi-cluster List() = %+v, want Cluster=prod-us", list)
+	}
+	rawMulti, err := json.Marshal(list[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawMulti), `"cluster":"prod-us"`) {
+		t.Errorf("multi-cluster Pending JSON missing cluster field: %s", rawMulti)
+	}
+
+	ap.Refuse(id, "approve:slack:U2", "not allowed")
+	if _, err := ap.Reject(id, "reject:slack:U1"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Approve an action and verify attempting + executed audit records also carry Cluster.
+	execID := ap.Register(act)
+	if _, err := ap.Approve(context.Background(), execID, "approve:slack:U1"); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []audit.Record{
+		{Actor: "reject:slack:U0", Op: "suspend", Target: "Kustomization/apps/web", Cluster: "", Decision: audit.DecisionRejected},
+		{Actor: "approve:slack:U2", Op: "suspend", Target: "Kustomization/apps/web", Cluster: "prod-us", Decision: audit.DecisionDenied, Reason: "not allowed"},
+		{Actor: "reject:slack:U1", Op: "suspend", Target: "Kustomization/apps/web", Cluster: "prod-us", Decision: audit.DecisionRejected},
+		{Actor: "approve:slack:U1", Op: "suspend", Target: "Kustomization/apps/web", Cluster: "prod-us", Decision: audit.DecisionAttempting},
+		{Actor: "approve:slack:U1", Op: "suspend", Target: "Kustomization/apps/web", Cluster: "prod-us", Decision: audit.DecisionExecuted},
+	}
+	if len(rec.got) != len(want) {
+		t.Fatalf("len(records) = %d, want %d: %+v", len(rec.got), len(want), rec.got)
+	}
+	for i := range want {
+		if rec.got[i] != want[i] {
+			t.Errorf("records[%d] = %+v, want %+v", i, rec.got[i], want[i])
+		}
 	}
 }

@@ -32,9 +32,10 @@ type Auto struct {
 	log           *slog.Logger
 	now           func() time.Time
 
-	mu     sync.Mutex
-	paused bool
-	recent []time.Time // recent execution timestamps (rate limiting)
+	mu             sync.Mutex
+	clusterAllowed func(string) bool
+	paused         bool
+	recent         []time.Time // recent execution timestamps (rate limiting)
 }
 
 // NewAuto builds the auto executor from the policy (window defaults to 1h). policy
@@ -66,6 +67,26 @@ func (a *Auto) Resume() { a.mu.Lock(); a.paused = false; a.mu.Unlock() }
 // Paused reports whether the kill-switch is engaged.
 func (a *Auto) Paused() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.paused }
 
+// SetClusterAllowed installs a predicate controlling which clusters are eligible
+// for cluster-mutating auto-execution. A nil predicate allows every cluster.
+func (a *Auto) SetClusterAllowed(fn func(string) bool) {
+	a.mu.Lock()
+	a.clusterAllowed = fn
+	a.mu.Unlock()
+}
+
+// ClusterAllowed reports whether cluster-mutating actions are allowed on cluster.
+// Returns true when no predicate is configured.
+func (a *Auto) ClusterAllowed(cluster string) bool {
+	a.mu.Lock()
+	fn := a.clusterAllowed
+	a.mu.Unlock()
+	if fn == nil {
+		return true
+	}
+	return fn(cluster)
+}
+
 // Run evaluates each (already envelope-compliant) action against the auto safety
 // gates and executes — or, in dry-run, logs — the eligible ones. It returns the
 // actions with their outcome annotated into the description for delivery/audit.
@@ -78,6 +99,11 @@ func (a *Auto) Run(ctx context.Context, inv providers.Investigation) []providers
 }
 
 func (a *Auto) runOne(ctx context.Context, inv providers.Investigation, act providers.Action) providers.Action {
+	if act.Op != "" && act.Op != "revert_pr" && !a.ClusterAllowed(act.Cluster) {
+		a.log.Info("auto skipped: actions not enabled for cluster", "op", act.Op, "target", target(act), "cluster", act.Cluster)
+		a.record(act, audit.DecisionSkipped, fmt.Sprintf("actions are not enabled for cluster %q", act.Cluster))
+		return act
+	}
 	annotate := func(prefix string) providers.Action {
 		act.ServerNote = strings.TrimSpace(act.ServerNote + " " + prefix)
 		return act
@@ -168,7 +194,7 @@ func (a *Auto) record(act providers.Action, d audit.Decision, reason string) {
 // recordAttempt writes an action-attempt audit record. Shared by both rungs
 // (auto + approvals) so the record shape stays in one place.
 func recordAttempt(aud audit.Auditor, actor string, act providers.Action, d audit.Decision, reason string) error {
-	return aud.Log(audit.Record{Actor: actor, Op: act.Op, Target: target(act), Decision: d, Reason: reason})
+	return aud.Log(audit.Record{Actor: actor, Op: act.Op, Target: target(act), Cluster: act.Cluster, Decision: d, Reason: reason})
 }
 
 // reserve consumes one slot from the rate-limit window if available.

@@ -320,3 +320,163 @@ func TestMergeBatchKeepsEveryAlertForTheReport(t *testing.T) {
 		t.Fatalf("a single alert is no batch: %+v", one)
 	}
 }
+
+func TestMissedReasonText(t *testing.T) {
+	const token = "ghp_0123456789abcdefghijABCDEFGHIJ"
+
+	tests := []struct {
+		name          string
+		clusterLabels []string
+		req           investigate.Request
+		why           investigate.GiveUp
+		wantReason    string
+		wantNoToken   bool
+	}{
+		{
+			name:          "no cluster label with custom labels",
+			clusterLabels: []string{"target_cluster", "cluster"},
+			req:           alert("PodDown", "k1"),
+			why:           investigate.GaveUpNoClusterLabel,
+			wantReason:    "the alert carries none of the cluster labels (target_cluster, cluster)",
+		},
+		{
+			name:          "no cluster label with default labels",
+			clusterLabels: nil,
+			req:           alert("PodDown", "k2"),
+			why:           investigate.GaveUpNoClusterLabel,
+			wantReason:    "the alert carries none of the cluster labels (cluster)",
+		},
+		{
+			name:          "cluster not configured from label",
+			clusterLabels: []string{"target_cluster", "cluster"},
+			req: investigate.Request{
+				Source:     investigate.SourceAlert,
+				Title:      "PodDown",
+				TriggerKey: "k3",
+				Workload:   providers.Workload{Namespace: "apps", Name: "web"},
+				Labels:     map[string]string{"target_cluster": "staging-b", "cluster": "central"},
+			},
+			why:        investigate.GaveUpClusterNotConfigured,
+			wantReason: `cluster "staging-b" is not configured`,
+		},
+		{
+			name:          "cluster not configured from req.Cluster",
+			clusterLabels: []string{"cluster"},
+			req: investigate.Request{
+				Source:     investigate.SourceAlert,
+				Title:      "PodDown",
+				TriggerKey: "k4",
+				Cluster:    "staging-b",
+				Workload:   providers.Workload{Namespace: "apps", Name: "web"},
+			},
+			why:        investigate.GaveUpClusterNotConfigured,
+			wantReason: `cluster "staging-b" is not configured`,
+		},
+		{
+			name:          "cluster not configured redacts secret token",
+			clusterLabels: []string{"cluster"},
+			req: investigate.Request{
+				Source:     investigate.SourceAlert,
+				Title:      "PodDown",
+				TriggerKey: "k5",
+				Workload:   providers.Workload{Namespace: "apps", Name: "web"},
+				Labels:     map[string]string{"cluster": "bad-" + token},
+			},
+			why:         investigate.GaveUpClusterNotConfigured,
+			wantNoToken: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newMissedRig(t)
+			r.m.withClusterLabels(tc.clusterLabels)
+			r.m.Add(tc.req, tc.why)
+			r.fire(t)
+			got := r.sink.wait(t)
+			if len(got.Alerts) != 1 {
+				t.Fatalf("alerts = %+v, want 1", got.Alerts)
+			}
+			reason := got.Alerts[0].Reason
+			if tc.wantNoToken {
+				if strings.Contains(reason, token) || !strings.Contains(reason, "[REDACTED]") {
+					t.Fatalf("reason = %q, want redacted token", reason)
+				}
+				return
+			}
+			if reason != tc.wantReason {
+				t.Fatalf("reason = %q, want %q", reason, tc.wantReason)
+			}
+		})
+	}
+}
+
+func TestMissedDistinctUnconfiguredClustersNotSuppressed(t *testing.T) {
+	r := newMissedRig(t)
+	r.m.withClusterLabels([]string{"target_cluster", "cluster"})
+
+	// Centrally evaluated alerts share the same TriggerKey (from cluster=central),
+	// while targeting distinct unconfigured clusters via target_cluster.
+	makeReq := func(target string) investigate.Request {
+		req := alert("PodDown", "alertmanager|PodDown|cluster=central|apps/web")
+		req.Labels = map[string]string{
+			"cluster":        "central",
+			"target_cluster": target,
+		}
+		return req
+	}
+
+	r.m.Add(makeReq("staging-b"), investigate.GaveUpClusterNotConfigured)
+	r.m.Add(makeReq("staging-c"), investigate.GaveUpClusterNotConfigured)
+	r.fire(t)
+	got := r.sink.wait(t)
+	if len(got.Alerts) != 2 {
+		t.Fatalf("alerts = %+v, want 2 distinct unconfigured cluster reports", got.Alerts)
+	}
+	wantReasons := []string{
+		`cluster "staging-b" is not configured`,
+		`cluster "staging-c" is not configured`,
+	}
+	gotReasons := []string{got.Alerts[0].Reason, got.Alerts[1].Reason}
+	if !slices.Equal(gotReasons, wantReasons) {
+		t.Fatalf("reasons = %v, want %v", gotReasons, wantReasons)
+	}
+
+	// A repeat of staging-b within the hour is suppressed.
+	r.advance(30 * time.Minute)
+	r.m.Add(makeReq("staging-b"), investigate.GaveUpClusterNotConfigured)
+	if r.waiting() != 0 {
+		t.Fatal("repeat of staging-b within 1h was not suppressed")
+	}
+
+	// After the hour elapses, staging-b is reported again.
+	r.advance(31 * time.Minute)
+	r.m.Add(makeReq("staging-b"), investigate.GaveUpClusterNotConfigured)
+	if r.waiting() != 1 {
+		t.Fatal("staging-b after 1h was not reported")
+	}
+	r.fire(t)
+	got = r.sink.wait(t)
+	if len(got.Alerts) != 1 || got.Alerts[0].Reason != `cluster "staging-b" is not configured` {
+		t.Fatalf("after 1h alerts = %+v", got.Alerts)
+	}
+}
+
+func TestMissedReportKeyClusterPrefix(t *testing.T) {
+	single := alert("PodDown", "")
+	if got, want := reportKey(single), "alert|apps/web|PodDown"; got != want {
+		t.Fatalf("single-cluster reportKey = %q, want %q", got, want)
+	}
+
+	multi := alert("PodDown", "")
+	multi.Cluster = "prod-eu"
+	if got, want := reportKey(multi), "prod-eu|alert|apps/web|PodDown"; got != want {
+		t.Fatalf("multi-cluster reportKey = %q, want %q", got, want)
+	}
+
+	withTrigger := alert("PodDown", "trig-1")
+	withTrigger.Cluster = "prod-eu"
+	if got, want := reportKey(withTrigger), "trig-1"; got != want {
+		t.Fatalf("triggerKey reportKey = %q, want %q", got, want)
+	}
+}

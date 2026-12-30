@@ -153,11 +153,14 @@ type Investigation struct {
 	// text, the opposite of what that list is for. Everything else the pipeline stamps
 	// past the chokepoint is a number, a time, or a server-derived identifier already on
 	// that list (CuratedURL, PrevCuratedURL, Action.ApprovalID).
-	CurateError   string
-	Fingerprint   string   // originating alert fingerprint; for outcome-ledger attribution
-	Fingerprints  []string // coalesced batch fingerprints; one outcome open is recorded per entry
-	TriggerKey    string   // deterministic incident identity set at trigger time (alerts: host-invariant per-class key from curator.IncidentKey; GitOps: failing resource+condition). curator.DupFingerprint prefers it so reworded re-investigations (#137) AND the same alert on a different pod/node (CORE-681) still dedupe
-	RecalledEntry string   // when Recalled: the catalog entry Path that was matched
+	CurateError  string
+	Fingerprint  string   // originating alert fingerprint; for outcome-ledger attribution
+	Fingerprints []string // coalesced batch fingerprints; one outcome open is recorded per entry
+	TriggerKey   string   // deterministic incident identity set at trigger time (alerts: host-invariant per-class key from curator.IncidentKey; GitOps: failing resource+condition). curator.DupFingerprint prefers it so reworded re-investigations (#137) AND the same alert on a different pod/node (CORE-681) still dedupe
+	// KnowledgeKey is the identity a lesson is filed under in the knowledge base;
+	// equals TriggerKey in single-cluster mode.
+	KnowledgeKey  string
+	RecalledEntry string // when Recalled: the catalog entry Path that was matched
 	// RecalledResources are the resources that entry's frontmatter names, whose state
 	// the recall reads before the review.
 	RecalledResources []string    `json:"-"`

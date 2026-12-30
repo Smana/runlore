@@ -94,11 +94,14 @@ distributions — keep the SDK defaults and are read as heatmaps, not percentile
 |---|---|---|---|
 | `runlore_build_info` | gauge | `version` | constant 1; for `absent()` liveness + version display |
 | `runlore_leader` | gauge | — | 1 on the elected leader, 0 on standbys |
+| `runlore_cluster_up` | gauge | `cluster` | 1 when the configured cluster is reachable, 0 otherwise |
+| `runlore_cluster_watch_up` | gauge | `cluster` | 1 when the configured cluster's GitOps watcher is running, 0 otherwise (emitted only for watched clusters) |
 | `runlore_audit_healthy` | gauge | — | leader only, and only with `actions.audit_log_path`: 0 while the action log looks edited or cannot be written. No action runs then; see [Tamper-evident audit log]({{< relref "/docs/security/security-model.md#tamper-evident-audit-log" >}}). Alert on `runlore_audit_healthy == 0` |
 | `runlore_audit_write_failures_total` | counter | — | action-log records that could not be written around an execution: the action was refused, or its result was lost |
 | `runlore_alerts_received_total` | counter | — | incidents passing the trigger gate into the coalescer |
 | `runlore_alerts_coalesced_total` | counter | — | incidents folded into an existing batch |
 | `runlore_alerts_suppressed_total` | counter | — | incidents dropped by cooldown |
+| `runlore_alerts_unrouted_total` | counter | `reason`, `reported` | alerts that could not be routed to a configured cluster (`reason` = `no_label`/`not_configured`; `reported` = `true`/`false`) |
 | `runlore_incidents_debounced_total` | counter | — | firing alerts dropped as self-resolving (a matching `resolved` webhook arrived within `triggers.incidents.debounce`) |
 | `runlore_incidents_dropped_on_shutdown_total` | counter | — | **alert LOSS** — firing alerts still held in the debounce window when the process shut down: accepted (`200` to Alertmanager) but not investigated until Alertmanager's `repeat_interval`, unless the pick-up after a restart is set. Any non-zero value is worth a look; see [troubleshooting]({{< relref "troubleshooting.md" >}}) |
 | `runlore_investigations_started_total` | counter | — | investigations actually begun |

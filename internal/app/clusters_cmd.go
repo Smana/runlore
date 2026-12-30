@@ -53,17 +53,30 @@ func resolveCLICluster(cfg *config.Config, name, kubeContext string) (config.Clu
 }
 
 // newRoleCacheIfNeeded loads the default AWS SDK config and returns a shared
-// RoleCache only when at least one cluster entry needs AWS role assumption.
+// RoleCache only when at least one cluster entry needs AWS role assumption for
+// EKS authentication or cloud-provider access.
 func newRoleCacheIfNeeded(ctx context.Context, entries []config.ClusterEntry, topCloud config.Cloud) (*clusters.RoleCache, error) {
+	return buildRoleCacheIfNeeded(ctx, entries, topCloud, true)
+}
+
+// newAuthRoleCacheIfNeeded loads the default AWS SDK config and returns a shared
+// RoleCache only when at least one cluster entry uses EKS authentication.
+func newAuthRoleCacheIfNeeded(ctx context.Context, entries []config.ClusterEntry) (*clusters.RoleCache, error) {
+	return buildRoleCacheIfNeeded(ctx, entries, config.Cloud{}, false)
+}
+
+func buildRoleCacheIfNeeded(ctx context.Context, entries []config.ClusterEntry, topCloud config.Cloud, includeCloud bool) (*clusters.RoleCache, error) {
 	needed := false
 	for _, e := range entries {
 		if e.Auth.Type == config.ClusterAuthEKS {
 			needed = true
 			break
 		}
-		if c := e.CloudFor(topCloud); c != nil && c.RoleARN != "" {
-			needed = true
-			break
+		if includeCloud {
+			if c := e.CloudFor(topCloud); c != nil && c.RoleARN != "" {
+				needed = true
+				break
+			}
 		}
 	}
 	if !needed {
@@ -118,7 +131,7 @@ func RunClusters(args []string) error {
 
 	ctx := context.Background()
 	entries := cfg.Clusters.Registry
-	roles, err := newRoleCacheIfNeeded(ctx, entries, cfg.Cloud)
+	roles, err := newAuthRoleCacheIfNeeded(ctx, entries)
 	if err != nil {
 		return err
 	}

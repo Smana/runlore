@@ -21,6 +21,7 @@ type Metrics struct {
 	AlertsReceived          metric.Int64Counter
 	AlertsCoalesced         metric.Int64Counter
 	AlertsSuppressed        metric.Int64Counter
+	AlertsUnrouted          metric.Int64Counter // alerts that could not be routed to a configured cluster (labels: reason, reported)
 	InvestigationsStarted   metric.Int64Counter
 	InvestigationsThrottled metric.Int64Counter
 	InvestigationsDropped   metric.Int64Counter
@@ -167,6 +168,7 @@ func NewMetrics() *Metrics {
 		AlertsReceived:              ctr("alerts_received_total", "incidents passing Decide into the coalescer"),
 		AlertsCoalesced:             ctr("alerts_coalesced_total", "incidents folded into an existing batch"),
 		AlertsSuppressed:            ctr("alerts_suppressed_total", "incidents dropped by cooldown"),
+		AlertsUnrouted:              ctr("alerts_unrouted_total", "Alerts that could not be routed to a configured cluster"),
 		InvestigationsStarted:       ctr("investigations_started_total", "investigations actually begun"),
 		InvestigationsThrottled:     ctr("investigations_throttled_total", "requests held back because the hourly cap had no free slot"),
 		InvestigationsDropped:       ctr("investigations_dropped_total", "investigations given up (model failed, refused, no free slot) or cut short by a spend ceiling"),
@@ -276,6 +278,62 @@ func RegisterAuditHealthGauge(health func() (healthy, observed bool)) error {
 				v = 1
 			}
 			o.Observe(v)
+			return nil
+		}),
+	)
+	return err
+}
+
+// ClusterHealth reports the live connectivity and GitOps watcher state of a
+// configured cluster for runlore_cluster_up and runlore_cluster_watch_up.
+type ClusterHealth struct {
+	Up      bool
+	Watched bool
+	WatchUp bool
+}
+
+// RegisterClusterGauges registers async gauges for per-cluster health:
+//   - runlore_cluster_up{cluster} = 1 when the cluster is reachable, else 0
+//   - runlore_cluster_watch_up{cluster} = 1 when the cluster's GitOps watcher is running,
+//     else 0 (emitted only for entries with Watched == true)
+//
+// snapshot may be nil or return an empty map, in which case nothing is observed.
+func RegisterClusterGauges(snapshot func() map[string]ClusterHealth) error {
+	m := otel.Meter(scope)
+	if _, err := m.Int64ObservableGauge("runlore_cluster_up",
+		metric.WithDescription("1 when the configured cluster is reachable, else 0"),
+		metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {
+			if snapshot == nil {
+				return nil
+			}
+			for name, st := range snapshot() {
+				var v int64
+				if st.Up {
+					v = 1
+				}
+				o.Observe(v, metric.WithAttributes(attribute.String("cluster", name)))
+			}
+			return nil
+		}),
+	); err != nil {
+		return err
+	}
+	_, err := m.Int64ObservableGauge("runlore_cluster_watch_up",
+		metric.WithDescription("1 when the configured cluster's GitOps watcher is running, else 0"),
+		metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {
+			if snapshot == nil {
+				return nil
+			}
+			for name, st := range snapshot() {
+				if !st.Watched {
+					continue
+				}
+				var v int64
+				if st.WatchUp {
+					v = 1
+				}
+				o.Observe(v, metric.WithAttributes(attribute.String("cluster", name)))
+			}
 			return nil
 		}),
 	)

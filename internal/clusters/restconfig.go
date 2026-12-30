@@ -29,6 +29,7 @@ type Sources struct {
 	Roles     *RoleCache                   // required for eks entries
 	UserAgent string                       // e.g. "runlore/<version>" (default "runlore" when empty)
 	Presign   func(aws.Config) Presigner   // defaults to NewSTSPresigner when nil
+	Breaker   *Breaker                     // optional outermost transport circuit breaker
 }
 
 // RestConfig builds a Kubernetes *rest.Config for the cluster registry entry e
@@ -76,6 +77,10 @@ func RestConfig(e config.ClusterEntry, s Sources) (*rest.Config, error) {
 		baseUA = defaultUserAgent
 	}
 	cfg.UserAgent = fmt.Sprintf("%s (cluster %s)", baseUA, e.Name)
+
+	if s.Breaker != nil {
+		cfg.Wrap(s.Breaker.Wrap)
+	}
 
 	return cfg, nil
 }

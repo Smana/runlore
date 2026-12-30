@@ -67,11 +67,12 @@ const (
 // Record is one audited action attempt. Hash and PrevHash are filled by Log.
 type Record struct {
 	Time     time.Time `json:"time"`
-	Actor    string    `json:"actor"`            // "auto" | "approve:<user>" | "suggest"
-	Op       string    `json:"op"`               // suspend | resume | reconcile | ""
-	Target   string    `json:"target"`           // kind/namespace/name
-	Decision Decision  `json:"decision"`         // attempting | executed | failed | denied | …
-	Reason   string    `json:"reason,omitempty"` // why skipped/denied/failed
+	Actor    string    `json:"actor"`             // "auto" | "approve:<user>" | "suggest"
+	Op       string    `json:"op"`                // suspend | resume | reconcile | ""
+	Target   string    `json:"target"`            // kind/namespace/name
+	Cluster  string    `json:"cluster,omitempty"` // target cluster in multi-cluster mode; omitted when empty
+	Decision Decision  `json:"decision"`          // attempting | executed | failed | denied | …
+	Reason   string    `json:"reason,omitempty"`  // why skipped/denied/failed
 	PrevHash string    `json:"prev_hash"`
 	Hash     string    `json:"hash"`
 }
@@ -339,7 +340,7 @@ func (l *Logger) ReportUnanswered() ([]Record, error) {
 	}
 	for _, a := range open {
 		if err := l.append(Record{
-			Actor: a.Actor, Op: a.Op, Target: a.Target, Decision: DecisionInterrupted,
+			Actor: a.Actor, Op: a.Op, Target: a.Target, Cluster: a.Cluster, Decision: DecisionInterrupted,
 			Reason: "no result was recorded for the attempt of " + a.Time.UTC().Format(time.RFC3339),
 		}); err != nil {
 			return open, err
@@ -348,8 +349,8 @@ func (l *Logger) ReportUnanswered() ([]Record, error) {
 	return open, nil
 }
 
-// unanswered returns the attempts that no later record of the same actor, op and
-// target answers.
+// unanswered returns the attempts that no later record of the same actor, op,
+// target and cluster answers.
 func unanswered(r io.Reader) ([]Record, error) {
 	var open []Record
 	sc := scanner(r)
@@ -363,7 +364,7 @@ func unanswered(r io.Reader) ([]Record, error) {
 			open = append(open, rec)
 		case DecisionExecuted, DecisionFailed, DecisionInterrupted:
 			for i, a := range open {
-				if a.Actor == rec.Actor && a.Op == rec.Op && a.Target == rec.Target {
+				if a.Actor == rec.Actor && a.Op == rec.Op && a.Target == rec.Target && a.Cluster == rec.Cluster {
 					open = append(open[:i], open[i+1:]...)
 					break
 				}
@@ -517,7 +518,7 @@ func bounded(r Record) Record {
 		}
 		return strings.ToValidUTF8(s, "\uFFFD")
 	}
-	r.Actor, r.Op, r.Target = cut(r.Actor, maxField), cut(r.Op, maxField), cut(r.Target, maxField)
+	r.Actor, r.Op, r.Target, r.Cluster = cut(r.Actor, maxField), cut(r.Op, maxField), cut(r.Target, maxField), cut(r.Cluster, maxField)
 	r.Reason = cut(r.Reason, maxReason)
 	return r
 }
