@@ -247,8 +247,8 @@ func ValidateStructural(e catalog.Entry) []Issue {
 
 // ValidateFrontmatter checks raw YAML frontmatter constraints that cannot be
 // observed after unmarshaling into catalog.Entry — specifically that
-// `environments` and `clusters`, when present and non-null, are YAML lists
-// rather than scalars or mappings.
+// `environments` and `clusters`, when present and non-null, are YAML lists of
+// scalar strings rather than scalars, mappings, or nested structures.
 func ValidateFrontmatter(raw []byte) []Issue {
 	fm, _ := catalog.SplitFrontmatter(raw)
 	if len(fm) == 0 {
@@ -275,12 +275,29 @@ func ValidateFrontmatter(raw []byte) []Issue {
 		if val.Kind == yaml.AliasNode && val.Alias != nil {
 			val = val.Alias
 		}
-		if val.Kind != yaml.SequenceNode && val.Tag != "!!null" {
+		if val.Tag == "!!null" {
+			continue
+		}
+		if val.Kind != yaml.SequenceNode {
 			out = append(out, Issue{
 				Severity: SeverityError,
 				Field:    key,
 				Message:  key + " must be a list",
 			})
+			continue
+		}
+		for _, item := range val.Content {
+			if item.Kind == yaml.AliasNode && item.Alias != nil {
+				item = item.Alias
+			}
+			if item.Kind != yaml.ScalarNode {
+				out = append(out, Issue{
+					Severity: SeverityError,
+					Field:    key,
+					Message:  key + " entries must be strings",
+				})
+				break
+			}
 		}
 	}
 	return out

@@ -4,7 +4,10 @@ package curator
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -282,6 +285,74 @@ func TestCuratorDedupIgnoresOutOfScopeEntries(t *testing.T) {
 		}
 		if len(conf.calls) != 0 {
 			t.Errorf("out-of-scope fingerprint match must not confirm staging entry, got %v", conf.calls)
+		}
+	})
+
+	t.Run("fingerprint dedup finds production entry even when staging entry sorts first", func(t *testing.T) {
+		inv := goodFinding()
+		inv.Resource = providers.Workload{Namespace: "apps", Name: "web"}
+		inv.TriggerKey = "trig-prod"
+		inv.Environment = "production"
+		inv.Cluster = "prod-eu-west"
+		fp := DupFingerprint(inv)
+
+		dir := t.TempDir()
+		stagingMD := "---\ntype: Incident\ntitle: Staging Harbor\ndescription: staging desc\nresource: apps/web\nenvironments: [staging]\nfingerprint: " + fp + "\n---\n## Symptom\ns\n## Cause\nc\n## Resolution\nr\n"
+		prodMD := "---\ntype: Incident\ntitle: Prod Harbor\ndescription: prod desc\nresource: apps/web\nenvironments: [production]\nfingerprint: " + fp + "\n---\n## Symptom\ns\n## Cause\nc\n## Resolution\nr\n"
+		if err := os.WriteFile(filepath.Join(dir, "a-staging.md"), []byte(stagingMD), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "z-prod.md"), []byte(prodMD), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		realCat, err := catalog.New(dir)
+		if err != nil {
+			t.Fatalf("catalog.New: %v", err)
+		}
+
+		// Also verify the entryLister fallback path (without FindFingerprintInScope).
+		listerCat := scopedCatalog{
+			entries: []catalog.Entry{
+				{
+					Path:         "a-staging.md",
+					Title:        "Staging Harbor",
+					Fingerprint:  fp,
+					Environments: []string{"staging"},
+				},
+				{
+					Path:         "z-prod.md",
+					Title:        "Prod Harbor",
+					Fingerprint:  fp,
+					Environments: []string{"production"},
+				},
+			},
+		}
+
+		for _, tc := range []struct {
+			name string
+			cat  catalog.ScoredSearcher
+		}{
+			{name: "real catalog (FindFingerprintInScope)", cat: realCat},
+			{name: "entryLister fallback", cat: listerCat},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := &fakeForge{}
+				conf := &recordingSink{}
+				c := newCurator(f, tc.cat)
+				c.Confirmations = conf
+				c.ScopeEnvironments = true
+
+				ref, err := c.Curate(context.Background(), inv)
+				if err != nil {
+					t.Fatalf("Curate: %v", err)
+				}
+				if ref.URL != "" || f.openedPR != nil {
+					t.Fatalf("expected production fingerprint match to suppress PR, got ref=%q pr=%+v", ref.URL, f.openedPR)
+				}
+				if len(conf.calls) != 1 || !strings.HasPrefix(conf.calls[0], "z-prod.md|") {
+					t.Fatalf("confirm calls = %v, want confirmation of z-prod.md", conf.calls)
+				}
+			})
 		}
 	})
 

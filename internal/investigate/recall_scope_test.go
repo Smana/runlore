@@ -4,6 +4,8 @@ package investigate
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -240,4 +242,81 @@ func TestNearMissSkipsOutOfScopeEntry(t *testing.T) {
 			t.Fatalf("nearMiss = %q, want generic.md", nm.Path)
 		}
 	})
+}
+
+// TestLoopDerivesEnvironmentFromClusterScope verifies that Investigate populates
+// req.Environment from the resolved ClusterScope.Environment so recall and the
+// delivered investigation use the registry environment even when a caller sets
+// only req.Cluster (or passes a different environment).
+func TestLoopDerivesEnvironmentFromClusterScope(t *testing.T) {
+	cat := fakeScored{hits: []catalog.ScoredEntry{
+		{
+			Entry: catalog.Entry{
+				Title:        "Staging OOM",
+				Path:         "staging.md",
+				Resource:     "apps/web",
+				Environments: []string{"staging"},
+				Body:         "## Cause\nstaging\n## Resolution\nfix staging",
+			},
+			Score: 9.0,
+		},
+		{
+			Entry: catalog.Entry{
+				Title:        "Prod OOM",
+				Path:         "prod.md",
+				Resource:     "apps/web",
+				Environments: []string{"production"},
+				Body:         "## Cause\nprod\n## Resolution\nfix prod",
+			},
+			Score: 6.0,
+		},
+	}}
+
+	for _, tc := range []struct {
+		name   string
+		reqEnv string
+	}{
+		{name: "caller leaves Environment empty", reqEnv: ""},
+		{name: "registry Environment overrides caller Environment", reqEnv: "staging"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := &scriptModel{}
+			var delivered *providers.Investigation
+			li := &LoopInvestigator{
+				Model: model,
+				Recall: &Recall{
+					Catalog:   cat,
+					MinScore:  1.0,
+					SoloFloor: 4.0,
+					MarginGap: 1.0,
+				},
+				Scopes: ClusterScopes{
+					"prod-eu": {Name: "prod-eu", Environment: "production"},
+				},
+				Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+				OnComplete: func(inv providers.Investigation) { delivered = &inv },
+			}
+			req := Request{
+				Cluster:     "prod-eu",
+				Environment: tc.reqEnv,
+				Title:       "pod OOMKilled",
+				Workload:    providers.Workload{Namespace: "apps", Name: "web"},
+			}
+			if err := li.Investigate(context.Background(), req); err != nil {
+				t.Fatalf("Investigate: %v", err)
+			}
+			if len(model.reqs) != 0 {
+				t.Fatalf("expected instant recall short-circuit (0 model calls), got %d", len(model.reqs))
+			}
+			if delivered == nil || !delivered.Recalled {
+				t.Fatalf("expected recalled delivery, got %+v", delivered)
+			}
+			if delivered.RecalledEntry != "prod.md" {
+				t.Errorf("RecalledEntry = %q, want prod.md", delivered.RecalledEntry)
+			}
+			if delivered.Environment != "production" {
+				t.Errorf("delivered.Environment = %q, want production", delivered.Environment)
+			}
+		})
+	}
 }

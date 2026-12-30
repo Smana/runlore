@@ -279,3 +279,46 @@ body
 		t.Fatal("empty fingerprint must never match")
 	}
 }
+
+func TestFindFingerprintInScope(t *testing.T) {
+	dir := t.TempDir()
+	writeEntry(t, dir, "a-staging.md", `---
+type: Incident
+title: Harbor down (staging)
+description: valkey down
+resource: tooling/harbor-core
+environments: [staging]
+fingerprint: deadbeefcafebabe
+---
+body
+`)
+	writeEntry(t, dir, "z-prod.md", `---
+type: Incident
+title: Harbor down (prod)
+description: valkey down
+resource: tooling/harbor-core
+environments: [production]
+fingerprint: deadbeefcafebabe
+---
+body
+`)
+	c, err := New(dir)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	e, ok := c.FindFingerprintInScope("deadbeefcafebabe", "production", "prod-eu")
+	if !ok || e.Path != "z-prod.md" {
+		t.Fatalf("FindFingerprintInScope(production) = (%+v, %v), want z-prod.md", e, ok)
+	}
+	e, ok = c.FindFingerprintInScope("deadbeefcafebabe", "staging", "staging-eu")
+	if !ok || e.Path != "a-staging.md" {
+		t.Fatalf("FindFingerprintInScope(staging) = (%+v, %v), want a-staging.md", e, ok)
+	}
+	if _, ok := c.FindFingerprintInScope("deadbeefcafebabe", "dev", "dev-eu"); ok {
+		t.Fatal("dev scope must not match staging or production entries")
+	}
+	if _, ok := c.FindFingerprintInScope("", "production", "prod-eu"); ok {
+		t.Fatal("empty fingerprint must never match")
+	}
+}

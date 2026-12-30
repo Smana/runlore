@@ -115,15 +115,12 @@ func (c *Curator) Curate(ctx context.Context, inv providers.Investigation) (prov
 	// 2. dedup — catalog exact fingerprint first (deterministic identity, no
 	// threshold to tune), then catalog BM25 (observe the top-hit score on every
 	// check), then open PRs
-	if ff, ok := c.Catalog.(fingerprintFinder); ok {
-		fp := DupFingerprint(inv)
-		if e, found := ff.FindFingerprint(fp); found && e.InScope(inv.Environment, inv.Cluster) {
-			c.Log.Info("finding matches a catalog entry's fingerprint; not filing", "entry", e.Title, "path", e.Path)
-			// Recovery evidence: a fresh investigation independently re-derived this
-			// entry's conclusion — exactly what a standing 👎 forces.
-			c.confirm(e.Path, inv)
-			return providers.Ref{}, nil
-		}
+	if e, found := findFingerprintInScope(c.Catalog, DupFingerprint(inv), inv.Environment, inv.Cluster); found {
+		c.Log.Info("finding matches a catalog entry's fingerprint; not filing", "entry", e.Title, "path", e.Path)
+		// Recovery evidence: a fresh investigation independently re-derived this
+		// entry's conclusion — exactly what a standing 👎 forces.
+		c.confirm(e.Path, inv)
+		return providers.Ref{}, nil
 	}
 	nov := Novelty{Catalog: c.Catalog, DupScore: c.DupScore}
 	hits, herr := nov.Hits(ctx, inv, relatedK)
@@ -229,6 +226,40 @@ func (c *Curator) file(ctx context.Context, inv providers.Investigation, hits []
 // fingerprint support keep working unchanged.
 type fingerprintFinder interface {
 	FindFingerprint(fp string) (catalog.Entry, bool)
+}
+
+// scopedFingerprintFinder is the scope-aware exact-identity dedup surface
+// implemented by *catalog.Catalog so an out-of-scope entry with the same
+// fingerprint cannot shadow an in-scope one.
+type scopedFingerprintFinder interface {
+	FindFingerprintInScope(fp, environment, cluster string) (catalog.Entry, bool)
+}
+
+// findFingerprintInScope looks up an in-scope entry matching fp. It prefers a
+// scope-aware lookup (or full entry scan via entryLister) over the unscoped
+// FindFingerprint so an out-of-scope entry carrying the same fingerprint never
+// shadows an in-scope entry ordered after it.
+func findFingerprintInScope(cat catalog.ScoredSearcher, fp, environment, cluster string) (catalog.Entry, bool) {
+	if fp == "" || cat == nil {
+		return catalog.Entry{}, false
+	}
+	if sf, ok := cat.(scopedFingerprintFinder); ok {
+		return sf.FindFingerprintInScope(fp, environment, cluster)
+	}
+	if el, ok := cat.(entryLister); ok {
+		for _, e := range el.Entries() {
+			if e.Fingerprint == fp && e.InScope(environment, cluster) {
+				return e, true
+			}
+		}
+		return catalog.Entry{}, false
+	}
+	if ff, ok := cat.(fingerprintFinder); ok {
+		if e, found := ff.FindFingerprint(fp); found && e.InScope(environment, cluster) {
+			return e, true
+		}
+	}
+	return catalog.Entry{}, false
 }
 
 // recordCuration increments the curations_total counter (nil-safe). kind is the

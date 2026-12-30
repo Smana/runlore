@@ -757,6 +757,26 @@ type priorEntryFinder interface {
 	FindFingerprint(fp string) (catalog.Entry, bool)
 }
 
+// scopedPriorEntryFinder is the scope-aware extension of priorEntryFinder
+// implemented by *catalog.Catalog so an out-of-scope entry with the same
+// fingerprint cannot shadow an in-scope one.
+type scopedPriorEntryFinder interface {
+	FindFingerprintInScope(fp, environment, cluster string) (catalog.Entry, bool)
+}
+
+func findPriorEntryInScope(prior priorEntryFinder, fp, environment, cluster string) (catalog.Entry, bool) {
+	if prior == nil {
+		return catalog.Entry{}, false
+	}
+	if sp, ok := prior.(scopedPriorEntryFinder); ok {
+		return sp.FindFingerprintInScope(fp, environment, cluster)
+	}
+	if e, ok := prior.FindFingerprint(fp); ok && e.InScope(environment, cluster) {
+		return e, true
+	}
+	return catalog.Entry{}, false
+}
+
 // warnIfBackendUnreachable probes a configured metrics/logs backend once at startup
 // and logs a loud WARN if it can't be reached. Without this the failure is SILENT and
 // insidious: a NetworkPolicy that blocks egress (or a wrong URL) doesn't stop startup —
@@ -837,7 +857,7 @@ func onInvestigationCompleteWithConfig(ctx context.Context, cfg *config.Config, 
 	// Investigation, with no second pass at render to save it. redact.Secrets is
 	// idempotent, so scrubbing here costs the render sites nothing.
 	if found.Occurrences > 1 && !found.Recalled && prior != nil {
-		if e, ok := prior.FindFingerprint(dupFP); ok {
+		if e, ok := findPriorEntryInScope(prior, dupFP, found.Environment, found.Cluster); ok {
 			cause, resolution := redact.Secrets(e.Section("Cause")), redact.Secrets(e.Section("Resolution"))
 			if cause != "" || resolution != "" {
 				pk := &providers.PriorKnowledge{Cause: cause, Resolution: resolution, EntryPath: e.Path}

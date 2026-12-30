@@ -415,6 +415,18 @@ func TestValidateScopeLists(t *testing.T) {
 				wantField: "environments",
 				wantMsg:   "environments must be a list",
 			},
+			{
+				name:      "mapping element in environments list",
+				raw:       "---\ntype: Playbook\ntitle: T\ndescription: d\nenvironments:\n  - name: production\n---\nbody\n",
+				wantField: "environments",
+				wantMsg:   "environments entries must be strings",
+			},
+			{
+				name:      "nested sequence element in clusters list",
+				raw:       "---\ntype: Playbook\ntitle: T\ndescription: d\nclusters:\n  - [prod-eu]\n---\nbody\n",
+				wantField: "clusters",
+				wantMsg:   "clusters entries must be strings",
+			},
 		}
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
