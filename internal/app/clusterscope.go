@@ -21,6 +21,7 @@ import (
 	"github.com/Smana/runlore/internal/network/hubble"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/providers/cluster"
+	"github.com/Smana/runlore/internal/signalscope"
 	"github.com/Smana/runlore/internal/telemetry"
 )
 
@@ -139,12 +140,23 @@ func BuildClusterScope(ctx context.Context, cfg *config.Config, t clusterTarget,
 		log.Info("workload_ownership enabled", "inspector", insp != nil)
 	}
 
+	var signals signalscope.Scope
+	if t.Entry.Name != "" {
+		signals = signalscope.Scope{
+			Cluster:     t.Entry.Name,
+			Environment: t.Entry.Environment,
+			Metrics:     t.Entry.MetricsScope(),
+			Logs:        t.Entry.LogsScope(),
+		}
+	}
+
 	return investigate.ClusterScope{
 		Name:        t.Entry.Name,
 		Environment: t.Entry.Environment,
 		Tools:       tools,
 		Culprit:     culprit,
 		KindScope:   kindScoperFromTools(tools),
+		Signals:     signals,
 	}, gp
 }
 

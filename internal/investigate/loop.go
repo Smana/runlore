@@ -29,6 +29,7 @@ import (
 	"github.com/Smana/runlore/internal/provenance"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/redact"
+	"github.com/Smana/runlore/internal/signalscope"
 	"github.com/Smana/runlore/internal/telemetry"
 	"github.com/Smana/runlore/internal/untrusted"
 )
@@ -430,6 +431,9 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 	// consults the set to guard executable targets (see guardUnobservedTargets).
 	// The limited log clients read this namespace in addition to log_namespaces.
 	ctx = logs.WithIncidentNamespace(ctx, req.Workload.Namespace)
+	if !scope.Signals.Empty() {
+		ctx = signalscope.With(ctx, scope.Signals)
+	}
 	ctx = WithObservedResources(ctx, req.Workload)
 	ctx = WithObservedChanges(ctx)
 	// What the tools could not read, named on whatever finding this run delivers.
@@ -629,7 +633,7 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 	// catalog prose and the known-recurrence block's quoted prior conclusion.
 	messages := []providers.Message{{Role: "user",
 		Content: redact.Secrets(seedPrompt(req, seedContext{
-			nearMiss: nearMiss, prior: li.replayableStandingAnswer(prior)}))}}
+			nearMiss: nearMiss, prior: li.replayableStandingAnswer(prior), signals: scope.Signals}))}}
 	maxSteps := li.MaxSteps
 	if maxSteps <= 0 {
 		// Enough headroom to query every signal source (gitops/cloud/logs/metrics/
@@ -1936,6 +1940,9 @@ type seedContext struct {
 	// been investigated and what the last CONCLUSIVE one of those runs concluded.
 	// Zero value when the ledger is disabled or the request carries no trigger key.
 	prior outcome.TriggerRecurrence
+	// signals is the resolved cluster's observability filter scope, rendered as a
+	// trusted line outside the untrusted alert block in multi-cluster mode.
+	signals signalscope.Scope
 }
 
 func seedPrompt(req Request, sc seedContext) string {
@@ -1973,6 +1980,11 @@ func seedPrompt(req Request, sc seedContext) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Investigate this incident:\n%s",
 		untrusted.Wrap("alert", alert.String()))
+	if req.Cluster != "" {
+		if line := sc.signals.HintLine(); line != "" {
+			fmt.Fprintf(&b, "\n%s", line)
+		}
+	}
 	// Coalesced blast radius: when this incident represents a batch of correlated
 	// alerts, the representative's Workload names only one of them — surface the OTHER
 	// distinct constituent workloads so the model investigates the whole storm, not a

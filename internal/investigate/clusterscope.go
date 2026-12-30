@@ -2,7 +2,10 @@
 
 package investigate
 
-import "github.com/Smana/runlore/internal/providers"
+import (
+	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/signalscope"
+)
 
 // ClusterScope holds the cluster-bound tools and discovery capabilities for one
 // Kubernetes cluster. In single-cluster mode a single scope is keyed under "".
@@ -12,6 +15,9 @@ type ClusterScope struct {
 	Tools       []Tool               // cluster-bound tools in registration order
 	Culprit     CulpritChecker       // nil without a cluster reader
 	KindScope   providers.KindScoper // nil without cluster discovery
+	// Signals carries the cluster's observability filter scope propagated through
+	// the investigation context and rendered into the trusted seed prompt line.
+	Signals signalscope.Scope
 }
 
 // ClusterScopes maps a resolved cluster name ("" in single-cluster mode) to its
