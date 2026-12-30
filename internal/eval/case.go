@@ -45,6 +45,14 @@ type Case struct {
 	// request and — when a catalog fixture is present — drives the recall structural
 	// gate (resource agreement). Optional; zero for alerts without a workload.
 	Workload *CaseWorkload `yaml:"workload,omitempty"`
+	// Labels are alert labels carried by a recorded incident (e.g. Alertmanager
+	// labels such as cluster or target_cluster) used to route the replay through
+	// the multi-cluster resolver when Cluster is also set.
+	Labels map[string]string `yaml:"labels,omitempty"`
+	// Cluster optionally declares a single-entry cluster registry stub for
+	// replaying multi-cluster routing and signal scoping hermetically. Absent ⇒
+	// the case replays without cluster routing, unchanged.
+	Cluster *CaseCluster `yaml:"cluster,omitempty"`
 	// CatalogDir, when set, points at a directory of knowledge-base markdown entries
 	// RELATIVE to the case file. Its presence seeds an instant-recall catalog for this
 	// case and wires Recall + the adversarial verify pass into the replay loop exactly
@@ -113,6 +121,15 @@ type Case struct {
 type CaseWorkload struct {
 	Namespace string `yaml:"namespace"`
 	Name      string `yaml:"name"`
+}
+
+// CaseCluster declares a single-entry cluster registry stub for a replay case.
+type CaseCluster struct {
+	Name        string            `yaml:"name"`
+	Environment string            `yaml:"environment"`
+	Labels      []string          `yaml:"cluster_labels,omitempty"`
+	Metrics     map[string]string `yaml:"metrics_scope,omitempty"`
+	Logs        map[string]string `yaml:"logs_scope,omitempty"`
 }
 
 // CaseRecall tunes the recall gates for a replay case. A zero field takes the same
