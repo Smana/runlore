@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/Smana/runlore/internal/action"
+	"github.com/Smana/runlore/internal/clusters"
 	"github.com/Smana/runlore/internal/config"
 	"github.com/Smana/runlore/internal/investigate"
 	"github.com/Smana/runlore/internal/logging"
@@ -32,6 +33,7 @@ type investigateOptions struct {
 	effort      string
 	metricsURL  string
 	logsURL     string
+	cluster     string
 	kubeContext string
 	jsonOut     bool
 	quiet       bool
@@ -71,6 +73,7 @@ func parseInvestigateArgs(args []string) (investigateOptions, error) {
 	fs.StringVar(&opts.effort, "effort", "", "override model reasoning effort level")
 	fs.StringVar(&opts.metricsURL, "metrics-url", "", "PromQL endpoint — enables query_metrics")
 	fs.StringVar(&opts.logsURL, "logs-url", "", "logs endpoint — enables query_logs")
+	fs.StringVar(&opts.cluster, "cluster", "", "target a named cluster from clusters.registry")
 	fs.StringVar(&opts.kubeContext, "kube-context", "", "kubeconfig context to use")
 	fs.BoolVar(&opts.jsonOut, "json", false, "emit final investigation findings as JSON on stdout")
 	fs.BoolVar(&opts.quiet, "quiet", false, "suppress stderr progress and startup notices")
@@ -172,6 +175,11 @@ func RunInvestigate(args []string) error {
 	if err != nil {
 		return err
 	}
+	if opts.cluster != "" && opts.kubeContext != "" {
+		if _, err := resolveCLICluster(nil, opts.cluster, opts.kubeContext); err != nil {
+			return err
+		}
+	}
 	explicit := opts.cfgPath != ""
 	cfg, source, err := resolveInvestigateConfig(cmp.Or(opts.cfgPath, defaultConfigPath), explicit, opts.provider)
 	if err != nil {
@@ -179,6 +187,14 @@ func RunInvestigate(args []string) error {
 	}
 	if err := applyInvestigateOverrides(cfg, opts); err != nil {
 		return err
+	}
+	var targetEntry *config.ClusterEntry
+	if opts.cluster != "" {
+		entry, err := resolveCLICluster(cfg, opts.cluster, opts.kubeContext)
+		if err != nil {
+			return err
+		}
+		targetEntry = &entry
 	}
 	if opts.kubeContext != "" {
 		if _, err := RestConfigForContext(opts.kubeContext); err != nil {
@@ -197,8 +213,42 @@ func RunInvestigate(args []string) error {
 	log := logging.FromConfig(os.Stderr, cfg.Logging.Format, cfg.Logging.Level)
 	ctx := context.Background()
 
-	gp := GitOpsFromKubeContext(cfg, opts.kubeContext, log)
-	deps := BuildDeps(withKubeContext(ctx, opts.kubeContext), cfg, gp, nil, nil, log)
+	var deps *Deps
+	if targetEntry != nil {
+		roles, err := newRoleCacheIfNeeded(ctx, []config.ClusterEntry{*targetEntry}, cfg.Cloud)
+		if err != nil {
+			return err
+		}
+		restCfg, err := clusters.RestConfig(*targetEntry, clusters.Sources{
+			Roles:     roles,
+			UserAgent: clusterUserAgent(),
+		})
+		if err != nil {
+			return fmt.Errorf("cluster %q: %w", targetEntry.Name, err)
+		}
+		apiKey := ""
+		if cfg.Model.APIKeyEnv != "" {
+			apiKey = os.Getenv(cfg.Model.APIKeyEnv)
+		}
+		model := BuildModel(cfg, apiKey)
+		shared, recall, cat := buildSharedTools(ctx, cfg, model, nil, log)
+		wireRecall(recall, nil, nil, log)
+		scope, _ := BuildClusterScope(ctx, cfg, clusterTarget{
+			Entry:   *targetEntry,
+			Rest:    restCfg,
+			Network: targetEntry.Auth.Type == config.ClusterAuthInCluster,
+		}, roles, nil, log)
+		deps = &Deps{
+			Model:   model,
+			Tools:   shared,
+			Scopes:  investigate.ClusterScopes{targetEntry.Name: scope},
+			Recall:  recall,
+			Catalog: cat,
+		}
+	} else {
+		gp := GitOpsFromKubeContext(cfg, opts.kubeContext, log)
+		deps = BuildDeps(withKubeContext(ctx, opts.kubeContext), cfg, gp, nil, nil, log)
+	}
 	if deps == nil {
 		return fmt.Errorf("investigate requires a configured model (set config.model)")
 	}
@@ -231,6 +281,10 @@ func RunInvestigate(args []string) error {
 		Title:    opts.title,
 		Message:  opts.message,
 		Workload: opts.workload,
+	}
+	if targetEntry != nil {
+		req.Cluster = targetEntry.Name
+		req.Environment = targetEntry.Environment
 	}
 	if err := li.Investigate(ctx, req); err != nil {
 		return err

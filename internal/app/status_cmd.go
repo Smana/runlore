@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -21,7 +22,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
+	"github.com/Smana/runlore/internal/clusters"
+	"github.com/Smana/runlore/internal/config"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/providers/gitops/argocd"
 	"github.com/Smana/runlore/internal/providers/gitops/flux"
@@ -85,10 +89,12 @@ type StatusEvent struct {
 }
 
 // RunStatus runs a zero-LLM read-only triage snapshot against the active cluster
-// (or --kube-context) and prints unhealthy pods, failing GitOps objects, recent
-// Warning events, and ready-to-run `lore investigate` commands.
+// (or --cluster / --kube-context) and prints unhealthy pods, failing GitOps objects,
+// recent Warning events, and ready-to-run `lore investigate` commands.
 func RunStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	cfgPath := fs.String("config", "", "path to config file (default: ./runlore.yaml when --cluster is set)")
+	clusterName := fs.String("cluster", "", "target a named cluster from clusters.registry")
 	namespace := fs.String("namespace", "", "scope snapshot to one namespace (default: all namespaces)")
 	kubeContext := fs.String("kube-context", "", "kubeconfig context to use")
 	jsonOut := fs.Bool("json", false, "emit status snapshot as JSON on stdout")
@@ -101,26 +107,73 @@ func RunStatus(args []string) error {
 	if len(restArgs) > 0 {
 		return fmt.Errorf("status takes no positional arguments, got %q", strings.Join(restArgs, " "))
 	}
-
-	restCfg, err := RestConfigForContext(*kubeContext)
-	if err != nil {
-		return fmt.Errorf("load kubeconfig: %w", err)
+	if *clusterName != "" && *kubeContext != "" {
+		if _, err := resolveCLICluster(nil, *clusterName, *kubeContext); err != nil {
+			return err
+		}
 	}
+
+	ctx := context.Background()
+	var (
+		restCfg *rest.Config
+		listers []providers.GitOpsFailureLister
+	)
+	if *clusterName != "" {
+		cfg, err := config.Load(cmp.Or(*cfgPath, defaultConfigPath))
+		if err != nil {
+			return err
+		}
+		entry, err := resolveCLICluster(cfg, *clusterName, *kubeContext)
+		if err != nil {
+			return err
+		}
+		roles, err := newRoleCacheIfNeeded(ctx, []config.ClusterEntry{entry}, cfg.Cloud)
+		if err != nil {
+			return err
+		}
+		restCfg, err = clusters.RestConfig(entry, clusters.Sources{
+			Roles:     roles,
+			UserAgent: clusterUserAgent(),
+		})
+		if err != nil {
+			return fmt.Errorf("cluster %q: %w", entry.Name, err)
+		}
+		if dc, derr := dynamic.NewForConfig(restCfg); derr == nil {
+			log := slog.New(slog.DiscardHandler)
+			gp := BuildGitOpsForEngine(cfg, effectiveEngine(entry.Engine(cfg.GitOps)), dc, log)
+			if lister, ok := gp.(providers.GitOpsFailureLister); ok {
+				listers = append(listers, lister)
+			}
+		}
+	} else {
+		if *cfgPath != "" {
+			if _, err := config.Load(*cfgPath); err != nil {
+				return err
+			}
+		}
+		restCfg, err = RestConfigForContext(*kubeContext)
+		if err != nil {
+			return fmt.Errorf("load kubeconfig: %w", err)
+		}
+		if dc, derr := dynamic.NewForConfig(restCfg); derr == nil {
+			listers = append(listers,
+				flux.New(flux.NewDynamicReader(dc), nil),
+				argocd.New(argocd.NewDynamicReader(dc), nil),
+			)
+		}
+	}
+
 	cs, err := kubernetes.NewForConfig(restCfg)
 	if err != nil {
 		return fmt.Errorf("build kubernetes client: %w", err)
 	}
-	var listers []providers.GitOpsFailureLister
-	if dc, derr := dynamic.NewForConfig(restCfg); derr == nil {
-		listers = append(listers,
-			flux.New(flux.NewDynamicReader(dc), nil),
-			argocd.New(argocd.NewDynamicReader(dc), nil),
-		)
-	}
 
-	report, err := collectStatus(context.Background(), cs, listers, *namespace, time.Now())
+	report, err := collectStatus(ctx, cs, listers, *namespace, time.Now())
 	if err != nil {
 		return err
+	}
+	if *clusterName != "" || *cfgPath != "" {
+		report.Suggestions = buildStatusSuggestions(report, *clusterName, *cfgPath)
 	}
 	if err := renderStatus(os.Stdout, report, *jsonOut); err != nil {
 		return err
@@ -235,7 +288,7 @@ func collectStatus(ctx context.Context, cs kubernetes.Interface, listers []provi
 		report.WarningEvents = report.WarningEvents[:statusMaxWarningEvents]
 	}
 
-	report.Suggestions = buildStatusSuggestions(report)
+	report.Suggestions = buildStatusSuggestions(report, "", "")
 	return report, nil
 }
 
@@ -311,7 +364,20 @@ func eventTimestamp(ev *corev1.Event) time.Time {
 	return ev.CreationTimestamp.Time
 }
 
-func buildStatusSuggestions(r StatusReport) []string {
+func buildStatusSuggestions(r StatusReport, clusterName, cfgPath string) []string {
+	var flags strings.Builder
+	if clusterName != "" {
+		fmt.Fprintf(&flags, " --cluster %s", clusterName)
+	}
+	if cfgPath != "" {
+		if strings.ContainsAny(cfgPath, " \t'\"") {
+			fmt.Fprintf(&flags, " --config %q", cfgPath)
+		} else {
+			fmt.Fprintf(&flags, " --config %s", cfgPath)
+		}
+	}
+	suffix := flags.String()
+
 	out := make([]string, 0, statusMaxSuggestions)
 	seen := map[string]bool{}
 	add := func(cmd string) {
@@ -322,10 +388,10 @@ func buildStatusSuggestions(r StatusReport) []string {
 		out = append(out, cmd)
 	}
 	for _, g := range r.GitOpsFailures {
-		add(fmt.Sprintf("lore investigate %s/%s/%s", g.Kind, g.Namespace, g.Name))
+		add(fmt.Sprintf("lore investigate %s/%s/%s%s", g.Kind, g.Namespace, g.Name, suffix))
 	}
 	for _, p := range r.UnhealthyPods {
-		add(fmt.Sprintf("lore investigate Pod/%s/%s", p.Namespace, p.Name))
+		add(fmt.Sprintf("lore investigate Pod/%s/%s%s", p.Namespace, p.Name, suffix))
 	}
 	return out
 }
