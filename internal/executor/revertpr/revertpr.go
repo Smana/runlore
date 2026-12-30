@@ -116,6 +116,7 @@ func (e *Executor) Execute(ctx context.Context, a providers.Action) error {
 			Actor:    "revert_pr",
 			Op:       a.Op,
 			Target:   p.req.Repo + "@" + p.short,
+			Cluster:  a.Cluster,
 			Decision: audit.DecisionExecuted,
 			Reason:   "reused_existing_pr: " + p.openURL,
 		}); err != nil {

@@ -41,8 +41,9 @@ type Executor interface {
 
 // Pending is an action awaiting human approval.
 type Pending struct {
-	ID     string
-	Action providers.Action
+	ID      string
+	Action  providers.Action
+	Cluster string `json:"cluster,omitempty"`
 }
 
 // Approvals queues actions proposed under "approve" mode until a human approves
@@ -58,10 +59,11 @@ type Approvals struct {
 	log              *slog.Logger
 	now              func() time.Time
 
-	mu      sync.Mutex
-	pending map[string]*entry
-	running int
-	idle    chan struct{} // closed when running drops to zero
+	mu             sync.Mutex
+	clusterAllowed func(string) bool
+	pending        map[string]*entry
+	running        int
+	idle           chan struct{} // closed when running drops to zero
 }
 
 type entry struct {
@@ -77,6 +79,26 @@ func NewApprovals(exec Executor, policy *Policy, aud audit.Auditor, log *slog.Lo
 	}
 	return &Approvals{exec: exec, policy: policy, audit: aud, ttl: 30 * time.Minute,
 		timeout: actionTimeout, preflightTimeout: preflightTimeout, log: log, now: time.Now, pending: map[string]*entry{}}
+}
+
+// SetClusterAllowed installs a predicate controlling which clusters are eligible
+// for cluster-mutating approvals. A nil predicate allows every cluster.
+func (a *Approvals) SetClusterAllowed(fn func(string) bool) {
+	a.mu.Lock()
+	a.clusterAllowed = fn
+	a.mu.Unlock()
+}
+
+// ClusterAllowed reports whether cluster-mutating actions are allowed on cluster.
+// Returns true when no predicate is configured.
+func (a *Approvals) ClusterAllowed(cluster string) bool {
+	a.mu.Lock()
+	fn := a.clusterAllowed
+	a.mu.Unlock()
+	if fn == nil {
+		return true
+	}
+	return fn(cluster)
 }
 
 // Offer registers an action for approval, unless approving it could not work: the reason
@@ -150,7 +172,7 @@ func (a *Approvals) List() []Pending {
 	out := make([]Pending, 0, len(a.pending))
 	for id, e := range a.pending {
 		if !e.running {
-			out = append(out, Pending{ID: id, Action: clone(e.action)})
+			out = append(out, Pending{ID: id, Action: clone(e.action), Cluster: e.action.Cluster})
 		}
 	}
 	return out
@@ -268,7 +290,7 @@ func (a *Approvals) Refuse(id, actor, reason string) {
 }
 
 func (a *Approvals) record(actor string, act providers.Action, d audit.Decision, reason string) {
-	r := audit.Record{Actor: actor, Op: act.Op, Decision: d, Reason: reason}
+	r := audit.Record{Actor: actor, Op: act.Op, Cluster: act.Cluster, Decision: d, Reason: reason}
 	if act.Op != "" {
 		r.Target = target(act)
 	}
