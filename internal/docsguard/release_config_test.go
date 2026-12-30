@@ -95,6 +95,35 @@ func TestContributingExplainsHowToMarkABreakingChange(t *testing.T) {
 	}
 }
 
+// TestReleaseConfigBumpsReaderChart pins that release-please bumps both version and
+// appVersion of deploy/helm/runlore-reader/Chart.yaml in lockstep with the main chart.
+func TestReleaseConfigBumpsReaderChart(t *testing.T) {
+	pkg := releasePackageConfig(t)
+	extras, ok := pkg["extra-files"].([]any)
+	if !ok {
+		t.Fatalf("release-please-config.json has no extra-files array")
+	}
+	const readerChartPath = "deploy/helm/runlore-reader/Chart.yaml"
+	found := map[string]bool{}
+	for _, entry := range extras {
+		m, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		if m["path"] == readerChartPath && m["type"] == "yaml" {
+			if jp, ok := m["jsonpath"].(string); ok {
+				found[jp] = true
+			}
+		}
+	}
+	for _, want := range []string{"$.version", "$.appVersion"} {
+		if !found[want] {
+			t.Errorf("release-please-config.json extra-files must bump %s (%s) so the reader chart "+
+				"stays in lockstep with the main chart", readerChartPath, want)
+		}
+	}
+}
+
 // releasePackageConfig returns the "." package block of release-please-config.json.
 func releasePackageConfig(t *testing.T) map[string]any {
 	t.Helper()

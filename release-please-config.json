@@ -18,6 +18,16 @@
           "jsonpath": "$.appVersion"
         },
         {
+          "type": "yaml",
+          "path": "deploy/helm/runlore-reader/Chart.yaml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "yaml",
+          "path": "deploy/helm/runlore-reader/Chart.yaml",
+          "jsonpath": "$.appVersion"
+        },
+        {
           "type": "json",
           "path": "plugins/kb-steward/.claude-plugin/plugin.json",
           "jsonpath": "$.version"

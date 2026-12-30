@@ -1,7 +1,8 @@
 name: Release Chart
 
-# Publishes deploy/helm/runlore to GHCR as an OCI artifact:
+# Publishes deploy/helm/runlore and deploy/helm/runlore-reader to GHCR as OCI artifacts:
 #   helm install runlore oci://ghcr.io/smana/charts/runlore
+#   helm install runlore-reader oci://ghcr.io/smana/charts/runlore-reader
 #
 # Triggered by the v* tag (created by release-please via its PAT, same as
 # release-binaries.yml). No separate chart versioning exists: release-please
@@ -20,13 +21,16 @@ on:
 permissions:
   contents: read
 
-env:
-  CHART: deploy/helm/runlore
-
 jobs:
   publish:
-    name: Package, push and sign
+    name: Package, push and sign (${{ matrix.chart }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chart: [runlore, runlore-reader]
+    env:
+      CHART: deploy/helm/${{ matrix.chart }}
     permissions:
       contents: read
       # Push the chart OCI artifact to GHCR (GitHub Packages).
@@ -50,7 +54,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           set -euo pipefail
-          chart_version="$(awk '/^version:/ {print $2}' "$CHART/Chart.yaml")"
+          chart_version="$(awk '/^version:/ {print $2}' "$CHART/Chart.yaml" | tr -d '"')"
           if [[ "v${chart_version}" != "${GITHUB_REF_NAME}" ]]; then
             echo "Chart.yaml version v${chart_version} does not match tag ${GITHUB_REF_NAME}" >&2
             exit 1
@@ -67,7 +71,8 @@ jobs:
         run: |
           set -euo pipefail
           helm lint "$CHART"
-          helm package "$CHART" -d dist/
+          mkdir -p "dist/${{ matrix.chart }}"
+          helm package "$CHART" -d "dist/${{ matrix.chart }}"
 
       # ghcr/OCI refs must be lowercase; github.repository_owner can contain
       # uppercase (e.g. "Smana") — same normalization as build-image.yml.
@@ -78,14 +83,14 @@ jobs:
           set -euo pipefail
           owner="${{ github.repository_owner }}"
           repo="ghcr.io/${owner,,}/charts"
-          out="$(helm push dist/runlore-*.tgz "oci://${repo}" 2>&1)"
+          out="$(helm push "dist/${{ matrix.chart }}/${{ matrix.chart }}"-*.tgz "oci://${repo}" 2>&1)"
           echo "$out"
           digest="$(sed -n 's/^Digest: //p' <<< "$out")"
           if [[ -z "$digest" ]]; then
             echo "could not parse pushed digest from helm output" >&2
             exit 1
           fi
-          echo "ref=${repo}/runlore" >> "$GITHUB_OUTPUT"
+          echo "ref=${repo}/${{ matrix.chart }}" >> "$GITHUB_OUTPUT"
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
       - name: Install cosign
@@ -109,10 +114,10 @@ jobs:
       - name: Publish summary
         run: |
           {
-            echo "## Helm chart published"
+            echo "## Helm chart published (${{ matrix.chart }})"
             echo ""
             echo '```bash'
-            echo "helm install runlore oci://${{ steps.push.outputs.ref }} --version <version> -n runlore --create-namespace -f values.yaml"
+            echo "helm install ${{ matrix.chart }} oci://${{ steps.push.outputs.ref }} --version <version> -n ${{ matrix.chart }} --create-namespace"
             echo '```'
             echo ""
             echo "**Digest**: \`${{ steps.push.outputs.digest }}\`"
