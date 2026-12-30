@@ -605,7 +605,7 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 	kbEnrich := kbSearchEnrichment(req)
 	for i, t := range tools {
 		if kb, ok := t.(KBSearchTool); ok {
-			tools[i] = kb.withHitTracker(kbHits).withEnrichment(kbEnrich)
+			tools[i] = kb.withHitTracker(kbHits).withEnrichment(kbEnrich).withScope(req.Environment, req.Cluster)
 		}
 	}
 	byName := map[string]Tool{}

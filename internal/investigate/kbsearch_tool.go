@@ -32,6 +32,12 @@ type KBSearchTool struct {
 	// vocabulary mismatch (recall.go). Set per investigation via withEnrichment; the
 	// shared li.Tools copy leaves it empty, so a bare tool searches raw text.
 	enrich string
+
+	// environment and cluster scope kb_search to the active incident's context
+	// (bound per investigation via withScope). Out-of-scope entries are still
+	// rendered to the model with an explicit scope note, while observeTopHit
+	// ignores them so they never become Investigation.MatchedKnowledge.
+	environment, cluster string
 }
 
 // kbClearMatchScoreDefault is the FALLBACK BM25 bar a kb_search hit's top score must
@@ -119,6 +125,14 @@ func (t KBSearchTool) withEnrichment(s string) KBSearchTool {
 	return t
 }
 
+// withScope returns a copy of the tool bound to the incident's environment and
+// cluster. Used per investigation so the shared li.Tools copy stays unscoped.
+func (t KBSearchTool) withScope(environment, cluster string) KBSearchTool {
+	t.environment = environment
+	t.cluster = cluster
+	return t
+}
+
 // kbSearchEnrichment builds the server-side query suffix for a request's kb_search
 // calls: the discriminating structured entity — namespace, normalized workload
 // name, and alertname — the SAME expansion buildRecallQuery folds in front of BM25.
@@ -202,7 +216,7 @@ func (t KBSearchTool) Call(_ context.Context, args string) (string, error) {
 		for i, s := range scored {
 			hits[i] = s.Entry
 		}
-		return renderHits(hits), nil
+		return renderHitsInScope(hits, t.environment, t.cluster), nil
 	}
 	hits, err := t.Catalog.Search(query, 3)
 	if err != nil {
@@ -211,41 +225,62 @@ func (t KBSearchTool) Call(_ context.Context, args string) (string, error) {
 	if len(hits) == 0 {
 		return "no matching catalog entries", nil
 	}
-	return renderHits(hits), nil
+	return renderHitsInScope(hits, t.environment, t.cluster), nil
 }
 
-// observeTopHit records the top hit into the tracker when it clears the clear-match
-// bar. SearchScored returns hits in descending score order, so scored[0] is the top.
-// No-op when no tracker is bound (a bare tool) or nothing cleared the bar.
+// observeTopHit records the highest-scoring in-scope hit into the tracker when it
+// clears the clear-match bar. SearchScored returns hits in descending score order,
+// so scanning stops as soon as a hit falls below the bar. Out-of-scope entries are
+// skipped so an entry scoped to another environment or cluster never becomes
+// Investigation.MatchedKnowledge. No-op when no tracker is bound (a bare tool) or
+// no in-scope hit cleared the bar.
 func (t KBSearchTool) observeTopHit(scored []catalog.ScoredEntry) {
 	if t.hits == nil || len(scored) == 0 {
 		return
 	}
-	top := scored[0]
-	if top.Score < t.hits.clearMatchScore {
-		return // not confidently a known-runbook match — surfacing it would be noise
+	for _, s := range scored {
+		if s.Score < t.hits.clearMatchScore {
+			break // not confidently a known-runbook match — surfacing it would be noise
+		}
+		if !entryInScope(s.Entry, t.environment, t.cluster) {
+			continue
+		}
+		// Carry Path + Title (+ Score) and a #resolution anchor when the entry
+		// contains a non-empty ## Resolution section. URL is deliberately left empty:
+		// the entry's web link needs the forge repo, which isn't reachable from the
+		// tool without new plumbing — the notifier shows Path instead (see MatchedEntry).
+		anchor := ""
+		if s.Entry.Section("Resolution") != "" {
+			anchor = "#resolution"
+		}
+		t.hits.observe(providers.MatchedEntry{
+			Path:          s.Entry.Path,
+			Title:         s.Entry.Title,
+			SectionAnchor: anchor,
+			Score:         s.Score,
+		})
+		return
 	}
-	// Carry Path + Title (+ Score) and a #resolution anchor when the entry
-	// contains a non-empty ## Resolution section. URL is deliberately left empty:
-	// the entry's web link needs the forge repo, which isn't reachable from the
-	// tool without new plumbing — the notifier shows Path instead (see MatchedEntry).
-	anchor := ""
-	if top.Entry.Section("Resolution") != "" {
-		anchor = "#resolution"
-	}
-	t.hits.observe(providers.MatchedEntry{
-		Path:          top.Entry.Path,
-		Title:         top.Entry.Title,
-		SectionAnchor: anchor,
-		Score:         top.Score,
-	})
 }
 
-// renderHits formats catalog hits into the markdown the model reads.
+// renderHits formats catalog hits into the markdown the model reads without
+// incident scope context.
 func renderHits(hits []catalog.Entry) string {
+	return renderHitsInScope(hits, "", "")
+}
+
+// renderHitsInScope formats catalog hits into the markdown the model reads,
+// emitting a scope mismatch note directly under the heading of any entry that does
+// not match the incident's environment and cluster.
+func renderHitsInScope(hits []catalog.Entry, environment, cluster string) string {
 	var b strings.Builder
 	for _, e := range hits {
-		fmt.Fprintf(&b, "## %s  (%s)\n%s\n%s\n\n", e.Title, e.Path, e.Description, e.Body)
+		fmt.Fprintf(&b, "## %s  (%s)\n", e.Title, e.Path)
+		if note := scopeNote(e, environment, cluster); note != "" {
+			b.WriteString(note)
+			b.WriteByte('\n')
+		}
+		fmt.Fprintf(&b, "%s\n%s\n\n", e.Description, e.Body)
 	}
 	return b.String()
 }
