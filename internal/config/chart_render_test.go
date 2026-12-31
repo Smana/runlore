@@ -161,6 +161,7 @@ var chartAddressSettings = map[string]string{
 	"notify.matrix.homeserver":                urlAddress,
 	"forge.github_api_url":                    urlAddress,
 	"forge.gitlab.base_url":                   urlAddress,
+	"gitops.clone.github_app.api_url":         urlAddress,
 	"actions.revert_pr.forge.github_api_url":  urlAddress,
 	"actions.revert_pr.forge.gitlab.base_url": urlAddress,
 	"catalog.git.url":                         gitAddress,
@@ -173,7 +174,8 @@ var chartAddressSettings = map[string]string{
 
 // addressesNotRead are the address settings the chart opens nothing for, and why.
 var addressesNotRead = map[string]string{
-	"forge.git_host": "a bare host name, always cloned over 443",
+	"forge.git_host":                          "a bare host name, always cloned over 443",
+	"gitops.clone.github_app.git_host":        "a bare host name, always cloned over 443",
 	"actions.revert_pr.forge.gitlab.git_host": "a bare host name, always cloned over 443",
 	"notify.slack.webhook_url_env":            "the address is in an environment variable, which the chart cannot read",
 	"notify.webhook.url_env":                  "the address is in an environment variable, which the chart cannot read",

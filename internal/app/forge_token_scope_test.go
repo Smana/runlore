@@ -86,7 +86,7 @@ func TestForgeTokensAreNarrow(t *testing.T) {
 			}
 		}, want: github.CloneRead},
 		"what_changed": {use: func(t *testing.T, cfg *config.Config) {
-			if _, err := buildGitOpsDiffer(cfg, discardLog()).TokenSource(ctx); err != nil {
+			if _, err := buildGitOpsDiffer(cfg, discardLog()).TokenSource(ctx, "https://github.com/acme/gitops.git"); err != nil {
 				t.Fatal(err)
 			}
 		}, want: github.CloneRead},

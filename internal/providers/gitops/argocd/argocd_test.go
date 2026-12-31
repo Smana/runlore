@@ -318,7 +318,7 @@ func TestProviderChangesSkipsWindowAfterCtxDone(t *testing.T) {
 	var cloneAttempts atomic.Int32
 	differ := &whatchanged.Differ{
 		TokenOverHTTP: true,
-		TokenSource: func(context.Context) (string, error) {
+		TokenSource: func(context.Context, string) (string, error) {
 			cloneAttempts.Add(1)
 			return "", nil
 		},

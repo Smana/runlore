@@ -3,6 +3,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -10,11 +11,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/Smana/runlore/internal/config"
 	"github.com/Smana/runlore/internal/curator"
+	github "github.com/Smana/runlore/internal/forge/github"
 	"github.com/Smana/runlore/internal/notify"
 	"github.com/Smana/runlore/internal/source"
 	"github.com/Smana/runlore/internal/source/pagerduty"
@@ -48,6 +51,15 @@ func CheckConfig(path string, w io.Writer) error {
 			return a
 		},
 	}))
+
+	// Capture the clone App private key before missingEnv injects stand-in
+	// placeholder values for unset *_env variables.
+	var cloneKeyPEM string
+	if ga := cfg.GitOps.Clone.GitHubApp; ga != nil {
+		if env := strings.TrimSpace(ga.PrivateKeyEnv); env != "" {
+			cloneKeyPEM = os.Getenv(env)
+		}
+	}
 
 	missing, err := missingEnv(path)
 	if err != nil {
@@ -117,7 +129,58 @@ func CheckConfig(path string, w io.Writer) error {
 	if cfg.Forge.KBRepo != "" {
 		wireComparer(&curator.Curator{}, cfg, nil, log)
 	}
+	checkGitOpsClonePermissions(cfg, cloneKeyPEM, w, log)
 	return nil
+}
+
+// checkGitOpsClonePermissions performs a live read-only check against the
+// GitHub API for each installation in gitops.clone.github_app and warns if any
+// installation grants permissions above read-only. Unset private keys skip the
+// live check with a note; API failures warn without failing `lore config check`.
+func checkGitOpsClonePermissions(cfg *config.Config, keyPEM string, w io.Writer, log *slog.Logger) {
+	ga := cfg.GitOps.Clone.GitHubApp
+	if ga == nil {
+		return
+	}
+	envLabel := safeEnvLabel(strings.TrimSpace(ga.PrivateKeyEnv), "gitops.clone.github_app.private_key_env")
+	if keyPEM == "" {
+		_, _ = fmt.Fprintf(w, "note: skipped live gitops.clone.github_app permission check because %s is not set here\n", envLabel)
+		return
+	}
+	key, err := github.ParsePrivateKey(keyPEM)
+	if err != nil {
+		log.Warn("gitops.clone.github_app: cannot parse private key; skipping live permission check",
+			"env", envLabel, "err", err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, inst := range ga.Installations {
+		src := github.NewAppTokenSource(ga.APIURL, ga.AppID, inst.InstallationID, key, github.CloneRead, log)
+		perms, err := src.InstallationPermissions(ctx)
+		if err != nil {
+			log.Warn("gitops.clone.github_app: live installation permission check failed",
+				"owner", inst.Owner, "installation_id", inst.InstallationID, "err", err)
+			continue
+		}
+		if writes := perms.WritePermissions(); len(writes) > 0 {
+			log.Warn("gitops.clone.github_app installation has write permissions; "+
+				"use a read-only GitHub App (contents: read, metadata: read) for clone credentials",
+				"owner", inst.Owner,
+				"installation_id", inst.InstallationID,
+				"write_permissions", strings.Join(writes, ", "))
+		}
+	}
+}
+
+// safeEnvLabel returns name when it looks like an environment variable name
+// (printableName), or fallback otherwise so a secret pasted into a *_env field
+// is never echoed into config check output, logs, or error messages.
+func safeEnvLabel(name, fallback string) string {
+	if printableName.MatchString(name) {
+		return name
+	}
+	return fallback
 }
 
 // identifier is what a variable can be called. printableName is narrower: a *_env

@@ -57,11 +57,16 @@ RunLore never asks for a token with everything the App was granted:
 | read the pull request of a fix (`factory.curation.defer`) | all those of the installation | contents and pull requests: read |
 | open a revert (`actions.revert_pr`) | the one of the revert | contents and pull requests: write |
 
-**The limit.** GitHub gives an App the same permissions on every repository it is installed on, so
-whoever holds the App's private key can write to your source repositories too. RunLore has no setting
-for a second App that only reads them. On those repositories, require a review on the default branch.
-Or install the App on the KB repository only: `what_changed` and `source_diff` then show no diff for a
-private repository.
+**Isolating GitOps clones.** GitHub gives an App the same permissions on every repository it is
+installed on, so installing the write-capable curation App on your GitOps repositories grants its
+private key write access there too. To avoid that — or to clone GitOps repos across multiple GitHub
+organizations — configure a dedicated **read-only** GitHub App (`contents: read`, `metadata: read`)
+under [`gitops.clone.github_app`]({{< relref "/docs/configuration/configuration.md#gitopsclone--dedicated-read-only-clone-credential" >}}),
+and keep `forge.github_app` installed on the KB repository only. Run `lore config check` with the
+clone App's private key in the environment to verify none of its installations grant write
+permissions. Note that `source_diff` (`source_repos.allow`) still uses `forge.github_app`, so
+private source repos listed there still require branch protection or installing the forge App on
+those repos.
 
 **A missing permission** does not stop RunLore. It logs `msg="the GitHub App lacks permissions RunLore
 asks for; what needs them will fail"` with their names, and goes on with the others. GitHub asks the

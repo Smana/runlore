@@ -326,6 +326,7 @@ A new address setting belongs here (TestEveryAddressIsConsidered).
 {{- $catalog := $c.catalog | default dict -}}
 {{- $network := $c.network | default dict -}}
 {{- $revert := (($c.actions | default dict).revert_pr | default dict).forge | default dict -}}
+{{- $gitopsClone := (($c.gitops | default dict).clone | default dict).github_app | default dict -}}
 {{- $all := list
       (list "model.base_url" $model.base_url "url")
       (list "model.verify.base_url" ($model.verify | default dict).base_url "url")
@@ -343,6 +344,7 @@ A new address setting belongs here (TestEveryAddressIsConsidered).
       (list "notify.matrix.homeserver" (($c.notify | default dict).matrix | default dict).homeserver "url")
       (list "forge.github_api_url" $forge.github_api_url "url")
       (list "forge.gitlab.base_url" ($forge.gitlab | default dict).base_url "url")
+      (list "gitops.clone.github_app.api_url" $gitopsClone.api_url "url")
       (list "actions.revert_pr.forge.github_api_url" $revert.github_api_url "url")
       (list "actions.revert_pr.forge.gitlab.base_url" ($revert.gitlab | default dict).base_url "url")
       (list "catalog.git.url" ($catalog.git | default dict).url "git")

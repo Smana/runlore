@@ -26,7 +26,7 @@ import (
 // TestBuildGitOpsDifferConfinesTheForgeCredential.
 func armedDiffer(host string) *Differ {
 	return &Differ{
-		TokenSource:    func(context.Context) (string, error) { return "ghs_SECRET", nil },
+		TokenSource:    func(context.Context, string) (string, error) { return "ghs_SECRET", nil },
 		SSHRewriteHost: host,
 	}
 }
@@ -152,7 +152,7 @@ func TestSSHToHTTPS(t *testing.T) {
 func TestEffectiveCloneURLGating(t *testing.T) {
 	const ssh = "git@github.com:acme/x.git"
 	const https = "https://github.com/acme/x.git"
-	tok := func(context.Context) (string, error) { return "ghs_tok", nil }
+	tok := func(context.Context, string) (string, error) { return "ghs_tok", nil }
 
 	tests := []struct {
 		name string

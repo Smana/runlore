@@ -208,7 +208,7 @@ func TestWhatChangedCredentialNeverReachesAForeignHost(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			attacker := newRecordingRemote(t)
 			d := buildGitOpsDiffer(tc.cfg(t), discardLog())
-			d.TokenSource = func(context.Context) (string, error) { return cloneSecret, nil }
+			d.TokenSource = func(context.Context, string) (string, error) { return cloneSecret, nil }
 			d.TokenOverHTTP = true // the stub serves http: only the host may withhold here
 
 			if _, err := d.Remote(context.Background(), attacker.cloneURL(), "a", "b", ""); err == nil {
@@ -242,7 +242,7 @@ func TestWhatChangedAuthenticatesItsOwnGitHost(t *testing.T) {
 	cfg.Forge.GitHost = forge.host(t)
 
 	d := buildGitOpsDiffer(cfg, discardLog())
-	d.TokenSource = func(context.Context) (string, error) { return cloneSecret, nil }
+	d.TokenSource = func(context.Context, string) (string, error) { return cloneSecret, nil }
 
 	if _, err := d.Remote(context.Background(), forge.cloneURL(), "a", "b", ""); err == nil {
 		t.Fatal("want a clone error from the stub remote, got nil")
