@@ -158,8 +158,11 @@ helm install runlore-reader oci://ghcr.io/smana/charts/runlore-reader \
 The chart creates:
 
 - A `ClusterRole` whose default rules match the main `runlore` chart's read-only rules — no
-  `secrets` and no `configmaps`. If you set `rbac.resourceSpecRules` on the main chart, set the same
-  value on `runlore-reader`'s `resourceSpecRules`.
+  `secrets` and no `configmaps`. To append custom kinds, set `rbac.extraResourceSpecRules` on the
+  main chart and the matching `extraResourceSpecRules` on `runlore-reader` (or mirror
+  `rbac.resourceSpecRules` / `resourceSpecRules` to replace the defaults outright). Both charts'
+  schemas restrict `verbs` to `get`, `list`, or `watch` only and reject `*` or `secrets` in
+  `resources`.
 - A `ClusterRoleBinding` targeting `subjects` (default: `[{kind: Group, name: runlore-reader}]`).
 - One namespaced `Role` per `podLogNamespaces` entry (default: `[flux-system]`) granting `get`
   and `list` on `pods` and `pods/log`.

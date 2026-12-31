@@ -90,8 +90,10 @@ kubectl -n runlore logs deploy/runlore | grep 'clientset unavailable'
   installs the same read-only `ClusterRole` rules as the main chart (no `secrets`, no `configmaps`),
   a `ClusterRoleBinding` (default subject: `Group` `runlore-reader`), namespaced `pods/log` `Role`s
   over `podLogNamespaces` (default `[flux-system]`), and an optional `ServiceAccount` + token Secret
-  for `bearer_token_file` auth. If you customise `rbac.resourceSpecRules` on the main chart, set the
-  same `resourceSpecRules` on `runlore-reader` so remote `resource_spec` reads match.
+  for `bearer_token_file` auth. To add custom kinds, set `rbac.extraResourceSpecRules` on the main
+  chart and the matching `extraResourceSpecRules` on `runlore-reader` so remote `resource_spec`
+  reads match (or mirror `rbac.resourceSpecRules` / `resourceSpecRules` if you replace the
+  defaults).
 - **`resource_spec` reads one object's `.spec`/`.status` for any kind the cluster serves**, CRDs
   included, resolving a bare `Kind` through discovery rather than a compiled-in table. Its **six**
   endings are kept apart deliberately — `found`, `absent`, `forbidden`, `kind_unknown`, `refused`
@@ -99,24 +101,28 @@ kubectl -n runlore logs deploy/runlore | grep 'clientset unavailable'
   kind served by several API groups (`Event` everywhere, `NetworkPolicy` on a Calico cluster) reads
   nothing and names the candidates; pass `group` to pick one.
 - **`resource_spec` is bounded by an RBAC allowlist, not by a wildcard.** `rbac.resourceSpecRules`
-  (chart values) grants `get` on the spec-bearing kinds it reads. **It ships populated**, so a stock
-  `helm install` already grants those kinds cluster-wide; `rbac.resourceSpecRules: []` declines the
-  whole grant and costs you this tool alone. `Secret` is refused by the tool
-  outright — before and after kind resolution — but the ClusterRole is the real boundary, so
-  **never** widen the list to `resources: ["*"]`: that includes `secrets`. A kind you have not
-  granted comes back as a *denial*, never as a missing object.
+  (chart values) grants `get` and `list` on the spec-bearing kinds it reads. **It ships populated**,
+  so a stock `helm install` already grants those kinds cluster-wide; use
+  `rbac.extraResourceSpecRules` (`extraResourceSpecRules` on `runlore-reader`) to append custom
+  kinds without replacing the defaults, or set `rbac.resourceSpecRules: []` to decline the whole
+  grant (which costs you this tool alone). `Secret` is refused by the tool outright — before and
+  after kind resolution — and both charts' schemas restrict `verbs` to `get`/`list`/`watch` and
+  reject `*` or `secrets` in `resources`, because the ClusterRole is the real boundary. A kind you
+  have not granted comes back as a *denial*, never as a missing object.
 - **A recalled answer reads the paused state** with `resource_spec` before it is reviewed:
   `spec.suspend`, `crossplane.io/paused` and `spec.replicas` of the workload, of what manages it,
   and of the resources the knowledge-base entry names. The chart already grants `get` on
   Deployments, StatefulSets, Flux `Kustomization`s and `HelmRelease`s. **Crossplane objects need a
-  rule of your own** (`get` and `list` on your composite kinds, appended to a *copy* of
-  `rbac.resourceSpecRules`), for example:
+  rule of your own** (`get` and `list` on your composite kinds via `rbac.extraResourceSpecRules`),
+  for example:
 
-  <!-- docsguard:ignore Helm values, one entry of rbac.resourceSpecRules -->
+  <!-- docsguard:ignore Helm chart values, not a runlore.yaml -->
   ```yaml
-  - apiGroups: ["cloud.example.com"]   # your composite's API group
-    resources: ["apps"]
-    verbs: ["get", "list"]
+  rbac:
+    extraResourceSpecRules:
+      - apiGroups: ["cloud.example.com"]   # your composite's API group
+        resources: ["apps"]
+        verbs: ["get", "list"]
   ```
 
   Without it the object is reported as not checked. A composite is found as the owner of the

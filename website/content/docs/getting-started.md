@@ -534,15 +534,14 @@ cases:
 
 ### Permissions
 
-To read a custom resource, such as a paused Crossplane composite, add a rule to
-`rbac.resourceSpecRules`. A list replaces the chart's default list, so copy that list first and append
-your rule:
+To read a custom resource, such as a paused Crossplane composite, append a rule via
+`rbac.extraResourceSpecRules` — it merges on top of the chart's default `rbac.resourceSpecRules` so
+you do not need to copy the default list:
 
 <!-- docsguard:ignore Helm chart values, not a runlore.yaml -->
 ```yaml
 rbac:
-  resourceSpecRules:
-    # … every rule from the chart's values.yaml, then:
+  extraResourceSpecRules:
     - apiGroups: ["cloud.example.com"]
       resources: ["xsqlinstances", "sqlinstances"]
       verbs: ["get", "list"]

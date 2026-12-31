@@ -90,6 +90,10 @@ rules:
   {{- with .Values.rbac.resourceSpecRules }}
   {{- toYaml . | nindent 2 }}
   {{- end }}
+  {{- /* Append rbac.extraResourceSpecRules so operators can add CRDs without replacing the defaults. */}}
+  {{- with .Values.rbac.extraResourceSpecRules }}
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

@@ -63,35 +63,13 @@
     "resourceSpecRules": {
       "type": "array",
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["apiGroups", "resources", "verbs"],
-        "properties": {
-          "apiGroups": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "resources": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "verbs": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "resourceNames": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        }
+        "$ref": "#/definitions/resourceSpecRule"
+      }
+    },
+    "extraResourceSpecRules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/resourceSpecRule"
       }
     },
     "serviceAccount": {
@@ -118,6 +96,50 @@
       "properties": {
         "create": {
           "type": "boolean"
+        }
+      }
+    }
+  },
+  "definitions": {
+    "resourceSpecRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["apiGroups", "resources", "verbs"],
+      "properties": {
+        "apiGroups": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\s*]*$"
+          }
+        },
+        "resources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\s*]+$",
+            "not": {
+              "pattern": "^[Ss][Ee][Cc][Rr][Ee][Tt][Ss](/.*)?$"
+            }
+          }
+        },
+        "verbs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "enum": ["get", "list", "watch"]
+          }
+        },
+        "resourceNames": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     }

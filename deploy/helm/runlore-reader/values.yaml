@@ -36,10 +36,11 @@ skipMissingPodLogNamespaces: true
 # `runlore` chart so remote clusters expose the same read surface as the local
 # cluster.
 #
-# Adding a rule replaces this list wholesale (YAML lists do not merge). If you
-# customise this list, set the same value on both the `runlore` and
-# `runlore-reader` charts. Set `resourceSpecRules: []` to decline the grant and
-# keep only the base rules. Never use `resources: ["*"]` (that includes secrets).
+# Adding a rule to `resourceSpecRules` replaces this list wholesale (YAML lists
+# do not merge). Prefer `extraResourceSpecRules` below to append custom CRDs
+# without copying these defaults. Set `resourceSpecRules: []` to decline the
+# default grant and keep only the base rules. Never use `resources: ["*"]` or
+# `secrets` (rejected by values.schema.json).
 resourceSpecRules:
   - apiGroups: [""]
     resources: ["services", "persistentvolumeclaims", "persistentvolumes", "nodes", "namespaces"]
@@ -71,6 +72,21 @@ resourceSpecRules:
   - apiGroups: ["monitoring.coreos.com"]
     resources: ["servicemonitors", "podmonitors", "prometheusrules", "probes"]
     verbs: ["get", "list"]
+
+# Additional read-only rules appended to `resourceSpecRules`, so you can grant
+# operator CRDs without copying the default list above or keeping it in sync
+# across chart upgrades. Set the same list on `rbac.extraResourceSpecRules` in
+# the main `runlore` chart so remote clusters expose the same read surface.
+#
+# Validated by values.schema.json:
+#   - allowed verbs: get, list, watch
+#   - forbidden resources: "*", "secrets"
+# Example:
+#   extraResourceSpecRules:
+#     - apiGroups: ["postgresql.cnpg.io"]
+#       resources: ["clusters"]
+#       verbs: ["get", "list"]
+extraResourceSpecRules: []
 
 # Optional ServiceAccount for `bearer_token_file` authentication on clusters
 # without IAM/OIDC group mapping. Off by default.

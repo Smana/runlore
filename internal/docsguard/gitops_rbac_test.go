@@ -24,9 +24,10 @@ var helmAction = regexp.MustCompile(`{{-?.*?-?}}`)
 
 // clusterRoleRule is one entry of a ClusterRole's rules[].
 type clusterRoleRule struct {
-	APIGroups []string `yaml:"apiGroups"`
-	Resources []string `yaml:"resources"`
-	Verbs     []string `yaml:"verbs"`
+	APIGroups     []string `yaml:"apiGroups"`
+	Resources     []string `yaml:"resources"`
+	Verbs         []string `yaml:"verbs"`
+	ResourceNames []string `yaml:"resourceNames,omitempty"`
 }
 
 type clusterRoleDoc struct {
