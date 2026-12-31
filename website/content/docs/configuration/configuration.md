@@ -1443,17 +1443,27 @@ mcp:
 persistent **bare mirror** per repo and fetches incrementally, instead of a full clone on every
 call — repeated investigations on the same (mono)repo reuse one on-disk mirror. Full history is
 preserved (the history walks behind the `#239` fallback and time-window enumeration keep working).
+Mirrors fetch only `refs/heads/*` and `refs/tags/*` — skipping forge-specific refs such as
+`refs/pull/*`, `refs/merge-requests/*`, and `refs/notes/*` — so monorepos with large pull-request
+histories stay fast and small.
 - `enabled` — **default `true`**. Set `false` to restore the legacy clone-per-call behavior
   (the escape hatch). A mirror error at runtime already falls back to clone-per-call on its own, so
   `what_changed` never gets *worse* because a mirror misbehaved.
-- `dir` — mirror root. **Default `<tmpdir>/runlore-mirrors`** (ephemeral: wiped on pod restart).
-  Point it at a **PersistentVolume** to keep mirrors warm across restarts.
+- `dir` — mirror root. **Default `<tmpdir>/runlore-mirrors`** in standalone runs (ephemeral: wiped
+  on pod restart). In the **Helm chart**, when `persistence.enabled: true` and `catalog.configMap`
+  is unset, `config.gitops.mirror.dir` automatically defaults to `<catalog.mountPath>/.mirrors`
+  (e.g. `/var/lib/runlore/catalog/.mirrors`) so pod restarts preserve warm mirrors. Set
+  `config.gitops.mirror.dir: ""` explicitly to opt out and keep mirrors on the ephemeral `/tmp`
+  `emptyDir`. **PVC sizing:** `persistence.size` defaults to `1Gi` and is shared with
+  `outcomes.jsonl`, `audit.jsonl`, and the catalog git-sync checkout — size the PVC accordingly
+  when mirroring large or multiple GitOps repositories.
 - `max` — maximum mirrors kept on disk; **default `10`**. When exceeded, the oldest-mtime mirror is
   evicted. Must be `>= 0` (`0` = use the default).
 
 One tool call at a time holds a mirror. Another that needs it waits at most 10 s, and at most half
-of its remaining tool timeout, then clones for itself. A clone or fetch that cannot finish in time is
-reported as a data gap naming the repository, without any credential from its URL.
+of its remaining tool timeout, then clones for itself. Every clone and fetch is bounded by the
+investigation's tool deadline; a clone or fetch that times out is reported as a data gap naming the
+repository, without any credential from its URL.
 
 **Size limit.** RunLore downloads at most **2 GiB** in one clone or fetch, and 64 MiB of branch and
 tag names. The same limits apply to `source_diff`, the knowledge base (`catalog.git`) and the

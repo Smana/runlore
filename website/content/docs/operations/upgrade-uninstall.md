@@ -419,16 +419,18 @@ When `persistence.enabled: true`, the chart creates one PVC, `<release>-data`, m
 mount the same data, the PVC defaults to `accessModes: [ReadWriteMany]` — back it with an RWX class
 (EFS on EKS, Filestore on GKE, etc.), default size `1Gi`.
 
-Three things live on that volume; point their config keys inside the mount path:
+Four things live on that volume; point the first three config keys inside the mount path (the chart
+auto-defaults the mirror cache for you):
 
 | What | Config key | Notes |
 |---|---|---|
 | **Catalog git-sync mirror** | `catalog.dir` (= the mount path) | the local clone of your KB repo, re-synced on an interval |
 | **Outcome ledger** | `outcome.ledger_path` (e.g. `/var/lib/runlore/catalog/outcomes.jsonl`) | append-only JSONL written by `serve` |
 | **Audit log** | `actions.audit_log_path` | hash-chained, required for both `actions.mode=approve` and `actions.mode=auto` (all executing rungs must be audited) |
+| **GitOps clone mirrors** | `gitops.mirror.dir` (auto-defaulted to `<catalog.mountPath>/.mirrors` when `catalog.configMap` is unset) | bare `refs/heads/*` + `refs/tags/*` mirrors for `what_changed` and `source_diff`; set `config.gitops.mirror.dir: ""` to opt out to `/tmp` `emptyDir`, and size `persistence.size` above the `1Gi` default for large or multiple GitOps repos |
 
-The ledger and the audit log sit inside the clone of your KB repository. The repository must not
-track them: RunLore refuses to sync a revision that does, and
+The ledger, audit log, and `.mirrors` cache sit inside the clone of your KB repository. The
+repository must not track them: RunLore refuses to sync a revision that does, and
 [says so]({{< relref "/docs/operations/troubleshooting.md#the-catalog-repository-is-refused" >}}).
 
 The **bleve search index is *not* persisted** — it is built in memory (`NewMemOnly`) and rebuilt from

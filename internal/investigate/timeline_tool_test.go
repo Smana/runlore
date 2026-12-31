@@ -311,3 +311,63 @@ func TestTimelineUnreadSourceIsAGap(t *testing.T) {
 		t.Fatalf("an unread source is not an empty one: %+v\n%s", gapsFrom(ctx), out)
 	}
 }
+
+// TestTimelineToolGitOpsTimeoutRecordsGap proves Bug 5: when GitOps window
+// history enumeration hits the deadline (even if the provider swallows the error
+// and falls back to current-revision metadata), incident_timeline records a
+// timeout data gap instead of presenting the fallback as complete.
+func TestTimelineToolGitOpsTimeoutRecordsGap(t *testing.T) {
+	t.Run("fallback changes after ctx deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(WithGaps(t.Context()), 50*time.Millisecond)
+		defer cancel()
+		tool := IncidentTimelineTool{
+			GitOps: slowGitOps{timelineGitOps{changes: []providers.Change{{
+				Engine:   providers.EngineFlux,
+				Workload: providers.Workload{Kind: "Kustomization", Name: "apps", Namespace: "flux-system"},
+				When:     time.Now(),
+			}}}},
+		}
+		out, err := tool.Call(ctx, `{"namespace":"apps"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "[flux]") {
+			t.Fatalf("fallback row should still render:\n%s", out)
+		}
+		gaps := gapsFrom(ctx)
+		if len(gaps) != 1 || gaps[0].Why != "timed out" {
+			t.Fatalf("gaps = %+v, want 1 timeout gap", gaps)
+		}
+	})
+
+	t.Run("empty changes after ctx deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(WithGaps(t.Context()), 50*time.Millisecond)
+		defer cancel()
+		tool := IncidentTimelineTool{GitOps: slowGitOps{}}
+		out, err := tool.Call(ctx, `{"namespace":"apps"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "no dated GitOps/cloud changes") {
+			t.Fatalf("timed-out GitOps read must not be reported as empty:\n%s", out)
+		}
+		gaps := gapsFrom(ctx)
+		if len(gaps) != 1 || gaps[0].Why != "timed out" {
+			t.Fatalf("gaps = %+v, want 1 timeout gap", gaps)
+		}
+	})
+
+	t.Run("DeadlineExceeded error returned by Changes", func(t *testing.T) {
+		ctx := WithGaps(t.Context())
+		tool := IncidentTimelineTool{
+			GitOps: timelineGitOps{err: fmt.Errorf("mirror clone: %w", context.DeadlineExceeded)},
+		}
+		if _, err := tool.Call(ctx, `{"namespace":"apps"}`); err != nil {
+			t.Fatal(err)
+		}
+		gaps := gapsFrom(ctx)
+		if len(gaps) != 1 || gaps[0].Why != "timed out" {
+			t.Fatalf("gaps = %+v, want 1 timeout gap", gaps)
+		}
+	})
+}

@@ -103,7 +103,7 @@ func (t WhatChangedTool) Call(ctx context.Context, args string) (string, error) 
 		renderChange(&b, c, d)
 		if derr != nil {
 			why := whatchanged.ScrubURLs(derr.Error())
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(derr, context.DeadlineExceeded) {
 				why = "timed out"
 			}
 			recordGap(ctx, t.Name(), diffSubject(c), why)

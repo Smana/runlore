@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -104,4 +105,119 @@ func TestMirrorDropsPartialDownloads(t *testing.T) {
 	if _, err := os.Stat(partial); err == nil {
 		t.Error("the partial download is still there")
 	}
+}
+
+// slowUploadPackTransport serves a valid info/refs advertisement and blocks on
+// POST /git-upload-pack until r.Context() expires. That triggers go-git's
+// upload_pack.go doRequest path, which wraps the timeout in
+// plumbing.UnexpectedError (lacking Unwrap()).
+type slowUploadPackTransport struct {
+	uploadPackRequests atomic.Int32
+	infoRefsRequests   atomic.Int32
+}
+
+const minimalInfoRefs = "001e# service=git-upload-pack\n" +
+	"0000" +
+	"004b1111111111111111111111111111111111111111 refs/heads/main\x00side-band-64k\n" +
+	"0000"
+
+func (s *slowUploadPackTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.Contains(r.URL.Path, "info/refs") {
+		s.infoRefsRequests.Add(1)
+		if err := r.Context().Err(); err != nil {
+			return nil, err
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Request:    r,
+			Header:     http.Header{"Content-Type": {"application/x-git-upload-pack-advertisement"}},
+			Body:       io.NopCloser(strings.NewReader(minimalInfoRefs)),
+		}, nil
+	}
+	s.uploadPackRequests.Add(1)
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+// TestMirrorTimeoutPreservesDeadlineExceeded proves Bug 1: go-git's
+// plumbing.UnexpectedError does not implement Unwrap(), so an HTTP clone
+// timeout during git-upload-pack loses context.DeadlineExceeded unless wrapped
+// back in.
+func TestMirrorTimeoutPreservesDeadlineExceeded(t *testing.T) {
+	old := client.Protocols["http"]
+	defer client.InstallProtocol("http", old)
+	tr := &slowUploadPackTransport{}
+	client.InstallProtocol("http", githttp.NewClient(&http.Client{Transport: tr}))
+
+	mc, err := NewMirrorCache(t.TempDir(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("mirror Acquire", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		_, _, err := mc.Acquire(ctx, "http://git.invalid/org/repo.git", nil)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Acquire timeout err = %v, want errors.Is(context.DeadlineExceeded)", err)
+		}
+	})
+
+	t.Run("plain clone Remote", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		_, err := (&Differ{}).Remote(ctx, "http://git.invalid/org/repo.git", "a", "b", "")
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Remote timeout err = %v, want errors.Is(context.DeadlineExceeded)", err)
+		}
+	})
+}
+
+// TestCloneToDiskNoFallbackAfterDeadline proves Bug 2: once the caller ctx has
+// expired, Differ.cloneToDisk must not fall back from mirror to plain clone (which
+// would fail again or start a second download), while still falling back when the
+// mirror is merely busy and the caller ctx has headroom.
+func TestCloneToDiskNoFallbackAfterDeadline(t *testing.T) {
+	t.Run("expired ctx skips fallback", func(t *testing.T) {
+		old := client.Protocols["http"]
+		defer client.InstallProtocol("http", old)
+		tr := &slowUploadPackTransport{}
+		client.InstallProtocol("http", githttp.NewClient(&http.Client{Transport: tr}))
+
+		mc, err := NewMirrorCache(t.TempDir(), 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		_, err = (&Differ{Mirrors: mc}).Remote(ctx, "http://git.invalid/org/repo.git", "a", "b", "")
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+		}
+		if got := tr.infoRefsRequests.Load(); got != 1 {
+			t.Fatalf("info/refs requests = %d, want 1 (must not fall back to plain clone after deadline)", got)
+		}
+	})
+
+	t.Run("busy mirror with headroom still falls back", func(t *testing.T) {
+		src, v1, v2 := buildRepo(t)
+		mc, err := NewMirrorCache(t.TempDir(), 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Hold the mirror lock so Acquire hits mirror busy after half the ctx deadline.
+		e := mc.entry(mirrorKey(src))
+		e.held <- struct{}{}
+		defer e.unlock()
+
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		defer cancel()
+		d, err := (&Differ{Mirrors: mc}).Remote(ctx, src, v1.String(), v2.String(), "apps/harbor")
+		if err != nil {
+			t.Fatalf("busy mirror with headroom should fall back to plain clone: %v", err)
+		}
+		if len(d.Files) != 1 {
+			t.Fatalf("unexpected fallback diff: %v", paths(d.Files))
+		}
+	})
 }

@@ -524,3 +524,154 @@ func TestFullProfileSlack(t *testing.T) {
 		}
 	}
 }
+
+// renderedRunloreConfig extracts and decodes data["runlore.yaml"] from the
+// rendered ConfigMap manifest, returning both the raw YAML and decoded map.
+func renderedRunloreConfig(t *testing.T, docs []map[string]any) (string, map[string]any) {
+	t.Helper()
+	cms := ofKind(docs, "ConfigMap")
+	if len(cms) != 1 {
+		t.Fatalf("want one ConfigMap, got %d", len(cms))
+	}
+	data, _ := cms[0]["data"].(map[string]any)
+	raw, _ := data["runlore.yaml"].(string)
+	if raw == "" {
+		t.Fatal("ConfigMap data[runlore.yaml] is empty")
+	}
+	var cfg map[string]any
+	if err := yaml.Unmarshal([]byte(raw), &cfg); err != nil {
+		t.Fatalf("ConfigMap runlore.yaml is not valid YAML: %v\n%s", err, raw)
+	}
+	return raw, cfg
+}
+
+// renderedMirrorDir reads config.gitops.mirror.dir from a decoded runlore.yaml
+// map, reporting whether the dir key was present at all.
+func renderedMirrorDir(cfg map[string]any) (string, bool) {
+	gitops, _ := cfg["gitops"].(map[string]any)
+	mirror, _ := gitops["mirror"].(map[string]any)
+	v, ok := mirror["dir"]
+	if !ok {
+		return "", false
+	}
+	s, _ := v.(string)
+	return s, true
+}
+
+func TestMirrorDirDefaultsToPVC(t *testing.T) {
+	tests := []struct {
+		name    string
+		values  string
+		wantDir string
+		wantSet bool
+		wantEng string
+		wantMax int
+	}{
+		{
+			name:    "persistence enabled default mountPath",
+			values:  "persistence: {enabled: true}\n",
+			wantDir: "/var/lib/runlore/catalog/.mirrors",
+			wantSet: true,
+		},
+		{
+			name:    "persistence enabled custom mountPath",
+			values:  "persistence: {enabled: true}\ncatalog: {mountPath: /data/kb}\n",
+			wantDir: "/data/kb/.mirrors",
+			wantSet: true,
+		},
+		{
+			name:    "persistence enabled custom mountPath with trailing slash",
+			values:  "persistence: {enabled: true}\ncatalog: {mountPath: /data/kb/}\n",
+			wantDir: "/data/kb/.mirrors",
+			wantSet: true,
+		},
+		{
+			name:    "persistence disabled does not default to PVC",
+			values:  "persistence: {enabled: false}\n",
+			wantDir: "",
+			wantSet: false,
+		},
+		{
+			name:    "persistence enabled with static catalog ConfigMap stays read-only",
+			values:  "persistence: {enabled: true}\ncatalog: {configMap: my-kb}\n",
+			wantDir: "",
+			wantSet: false,
+		},
+		{
+			name:    "persistence enabled explicit empty opt-out keeps emptyDir",
+			values:  "persistence: {enabled: true}\nconfig:\n  gitops:\n    mirror:\n      dir: \"\"\n",
+			wantDir: "",
+			wantSet: true,
+		},
+		{
+			name:    "persistence enabled explicit custom dir is preserved",
+			values:  "persistence: {enabled: true}\nconfig:\n  gitops:\n    mirror:\n      dir: /custom/mirrors\n",
+			wantDir: "/custom/mirrors",
+			wantSet: true,
+		},
+		{
+			name:    "persistence enabled preserves sibling gitops and mirror fields",
+			values:  "persistence: {enabled: true}\nconfig:\n  gitops:\n    engine: argocd\n    mirror:\n      max: 20\n",
+			wantDir: "/var/lib/runlore/catalog/.mirrors",
+			wantSet: true,
+			wantEng: "argocd",
+			wantMax: 20,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw, cfgMap := renderedRunloreConfig(t, renderChart(t, tt.values))
+			gotDir, gotSet := renderedMirrorDir(cfgMap)
+			if gotSet != tt.wantSet || gotDir != tt.wantDir {
+				t.Errorf("gitops.mirror.dir = (%q, present=%v), want (%q, present=%v)\nrendered:\n%s",
+					gotDir, gotSet, tt.wantDir, tt.wantSet, raw)
+			}
+			// Every rendered runlore.yaml must pass the strict loader and validator.
+			p := filepath.Join(t.TempDir(), "runlore.yaml")
+			if err := os.WriteFile(p, []byte(raw), 0o600); err != nil {
+				t.Fatalf("write rendered config: %v", err)
+			}
+			cfg, err := Load(p)
+			if err != nil {
+				t.Fatalf("strict Load rejected rendered config: %v\n%s", err, raw)
+			}
+			if err := cfg.Validate(); err != nil {
+				t.Fatalf("Validate rejected rendered config: %v\n%s", err, raw)
+			}
+			if tt.wantEng != "" && cfg.GitOps.Engine != tt.wantEng {
+				t.Errorf("gitops.engine = %q, want %q", cfg.GitOps.Engine, tt.wantEng)
+			}
+			if tt.wantMax != 0 && cfg.GitOps.Mirror.Max != tt.wantMax {
+				t.Errorf("gitops.mirror.max = %d, want %d", cfg.GitOps.Mirror.Max, tt.wantMax)
+			}
+		})
+	}
+
+	t.Run("cli --set empty opt-out", func(t *testing.T) {
+		out, err := runChartHelm(t, "persistence: {enabled: true}\n",
+			"template", "runlore", chartDir, "--set", "config.gitops.mirror.dir=")
+		if err != nil {
+			t.Fatalf("helm template: %v", err)
+		}
+		var docs []map[string]any
+		dec := yaml.NewDecoder(strings.NewReader(out))
+		for {
+			var d map[string]any
+			if err := dec.Decode(&d); errors.Is(err, io.EOF) {
+				break
+			} else if err != nil {
+				t.Fatalf("decode manifest: %v", err)
+			}
+			if d != nil {
+				docs = append(docs, d)
+			}
+		}
+		raw, cfgMap := renderedRunloreConfig(t, docs)
+		gotDir, gotSet := renderedMirrorDir(cfgMap)
+		if !gotSet || gotDir != "" {
+			t.Errorf("gitops.mirror.dir with --set opt-out = (%q, present=%v), want (\"\", present=true)\n%s",
+				gotDir, gotSet, raw)
+		}
+	})
+}

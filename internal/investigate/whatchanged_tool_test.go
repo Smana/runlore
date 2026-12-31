@@ -5,11 +5,14 @@ package investigate
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/whatchanged"
 )
 
 // fakeGitOps returns canned changes/diffs.
@@ -137,4 +140,76 @@ func TestWhatChangedToolBoundsDiff(t *testing.T) {
 	if strings.Contains(out, "+line 690") {
 		t.Fatalf("per-file patch was not capped — late lines present")
 	}
+}
+
+type errDiffGitOps struct {
+	fakeGitOps
+	diffFn func(context.Context, providers.Change) (providers.Diff, error)
+}
+
+func (f errDiffGitOps) Diff(ctx context.Context, c providers.Change) (providers.Diff, error) {
+	return f.diffFn(ctx, c)
+}
+
+// TestWhatChangedToolRecordsTimeoutGap proves Bug 4: when Diff fails with a
+// timeout (whether via ctx.Err() or a wrapped context.DeadlineExceeded from a
+// mirror/clone), what_changed records a "timed out" data gap.
+func TestWhatChangedToolRecordsTimeoutGap(t *testing.T) {
+	change := providers.Change{
+		Workload: providers.Workload{Kind: "Kustomization", Name: "apps", Namespace: "flux-system"},
+		Engine:   providers.EngineFlux, Type: providers.ChangeSync, ToRev: "bbb",
+		Source: providers.SourceRef{RepoURL: "https://git.example/org/repo.git", Path: "apps"},
+	}
+
+	t.Run("wrapped DeadlineExceeded error with live ctx", func(t *testing.T) {
+		gp := errDiffGitOps{
+			fakeGitOps: fakeGitOps{changes: []providers.Change{change}},
+			diffFn: func(context.Context, providers.Change) (providers.Diff, error) {
+				return providers.Diff{}, fmt.Errorf("mirror clone: %w", context.DeadlineExceeded)
+			},
+		}
+		ctx := WithGaps(t.Context())
+		out, err := WhatChangedTool{GitOps: gp}.Call(ctx, `{"namespace":"flux-system"}`)
+		if err != nil {
+			t.Fatalf("Call: %v", err)
+		}
+		if !strings.Contains(out, "(diff error: timed out)") {
+			t.Fatalf("output missing timed out diff error:\n%s", out)
+		}
+		gaps := gapsFrom(ctx)
+		if len(gaps) != 1 || gaps[0].Why != "timed out" {
+			t.Fatalf("gaps = %+v, want 1 gap with Why=%q", gaps, "timed out")
+		}
+	})
+
+	t.Run("real mirror clone timeout records timed out gap", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			<-r.Context().Done()
+		}))
+		defer srv.Close()
+		mc, err := whatchanged.NewMirrorCache(t.TempDir(), 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		differ := &whatchanged.Differ{Mirrors: mc}
+		c := change
+		c.Source.RepoURL = srv.URL + "/org/repo.git"
+		gp := errDiffGitOps{
+			fakeGitOps: fakeGitOps{changes: []providers.Change{c}},
+			diffFn:     differ.ForChange,
+		}
+		ctx, cancel := context.WithTimeout(WithGaps(t.Context()), 50*time.Millisecond)
+		defer cancel()
+		out, err := WhatChangedTool{GitOps: gp}.Call(ctx, `{"namespace":"flux-system"}`)
+		if err != nil {
+			t.Fatalf("Call: %v", err)
+		}
+		if !strings.Contains(out, "(diff error: timed out)") {
+			t.Fatalf("output missing timed out diff error:\n%s", out)
+		}
+		gaps := gapsFrom(ctx)
+		if len(gaps) != 1 || gaps[0].Why != "timed out" {
+			t.Fatalf("gaps = %+v, want 1 gap with Why=%q", gaps, "timed out")
+		}
+	})
 }

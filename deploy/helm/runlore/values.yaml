@@ -472,6 +472,22 @@ config:
   #     gcloud projects add-iam-policy-binding MY_PROJECT --role="$ROLE" \
   #       --member="principal://iam.googleapis.com/projects/$PN/locations/global/workloadIdentityPools/MY_PROJECT.svc.id.goog/subject/ns/runlore/sa/runlore"
   #   done
+  # GitOps engine and persistent what_changed / source_diff bare mirror cache.
+  # Mirrors fetch only refs/heads/* and refs/tags/* (skipping PR/MR/notes refs) and
+  # are bounded by the investigation deadline (reporting a timeout as a data gap).
+  #
+  # When persistence.enabled is true and catalog.configMap is unset, the chart
+  # defaults gitops.mirror.dir to <catalog.mountPath>/.mirrors so pod restarts keep
+  # warm mirrors (sharing the PVC with audit.jsonl and outcomes.jsonl — size
+  # persistence.size above the 1Gi default for large or multiple GitOps repos).
+  # Set `dir: ""` explicitly to opt out and keep mirrors on the ephemeral /tmp
+  # emptyDir instead.
+  # gitops:
+  #   engine: flux                    # flux (default) | argocd
+  #   mirror:
+  #     enabled: true                 # false restores legacy clone-per-call
+  #     dir: ""                       # explicit "" opts out of the chart's PVC default (<catalog.mountPath>/.mirrors)
+  #     max: 10                       # max bare mirrors kept on disk (LRU eviction by mtime)
   # Source-repo allowlist (source_diff). OPT-IN — unset ⇒ the tool is not registered.
   # Lets the agent diff app/module source between two versions a bump names (e.g.
   # image v1.2.2→v1.2.3), reading the offending commit. Patterns are host/org/repo
@@ -529,10 +545,14 @@ catalog:
   mountPath: /var/lib/runlore/catalog
 
 # Durability for the writable data path (catalog.mountPath) where the outcome
-# ledger and the hash-chained audit log live. Disabled by default: the data path
-# is an emptyDir and is DESTROYED on pod restart, upgrade, or leader failover.
-# Enable to back it with a volume so the outcome ledger + audit log survive pod
-# restarts. Two HA shapes, picked via workloadKind above:
+# ledger, the hash-chained audit log, and (by default) the GitOps clone mirrors
+# live. Disabled by default: the data path is an emptyDir and is DESTROYED on pod
+# restart, upgrade, or leader failover. Enable to back it with a volume so state
+# survives pod restarts. When enabled without catalog.configMap, the chart also
+# defaults config.gitops.mirror.dir to <catalog.mountPath>/.mirrors (set
+# config.gitops.mirror.dir: "" to opt out to /tmp emptyDir); size `size` above
+# the 1Gi default if you mirror large or multiple GitOps repos alongside
+# outcomes.jsonl and audit.jsonl. Two HA shapes, picked via workloadKind above:
 #   - workloadKind: Deployment (default) + accessModes: [ReadWriteMany] (e.g. EFS) —
 #     every replica shares the SAME volume, so a new leader keeps the ledger/audit
 #     log with zero data loss on failover. Requires an RWX-capable StorageClass.

@@ -258,8 +258,8 @@ func (d *Differ) cloneToDisk(ctx context.Context, rawURL string) (*git.Repositor
 				return winner, noop, nil
 			}
 			return repo, release, nil
-		} else if errors.Is(merr, gittransport.ErrTooLarge) {
-			return nil, noop, merr // a plain clone would download as much again
+		} else if errors.Is(merr, gittransport.ErrTooLarge) || ctx.Err() != nil {
+			return nil, noop, wrapCtxErr(ctx, merr) // a plain clone would download as much again, or the deadline already passed
 		}
 		// fall through: a broken mirror must never break what_changed
 	}
@@ -270,7 +270,7 @@ func (d *Differ) cloneToDisk(ctx context.Context, rawURL string) (*git.Repositor
 	repo, err := git.PlainCloneContext(ctx, dir, false, &git.CloneOptions{URL: url, Auth: auth, NoCheckout: true})
 	if err != nil {
 		_ = os.RemoveAll(dir)
-		return nil, noop, scrubbedError{fmt.Errorf("clone %s: %w", url, err)}
+		return nil, noop, scrubbedError{fmt.Errorf("clone %s: %w", url, wrapCtxErr(ctx, err))}
 	}
 	if cc != nil {
 		winner, kept := cc.put(url, repo, dir)

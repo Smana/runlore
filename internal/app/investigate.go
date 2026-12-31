@@ -450,6 +450,16 @@ func kbMatchScore(recall *investigate.Recall) float64 {
 // still allowing legitimately slow queries (log scans, range PromQL) to finish.
 const defaultToolTimeout = 60 * time.Second
 
+// effectiveToolTimeout returns the per-tool call timeout from cfg, defaulting to
+// defaultToolTimeout (60s) when unset (0) so one hung tool cannot consume the
+// entire per-investigation budget on any LoopInvestigator construction path.
+func effectiveToolTimeout(cfg *config.Config) time.Duration {
+	if d := cfg.Investigation.ToolTimeout.Std(); d > 0 {
+		return d
+	}
+	return defaultToolTimeout
+}
+
 // wireRecall attaches the runtime dependencies BuildModelAndTools cannot supply,
 // for every path that builds a Recall.
 //
@@ -701,10 +711,7 @@ func BuildInvestigator(ctx context.Context, cfg *config.Config, deps *Deps, appr
 	}
 	// Per-tool timeout: default to 60s when unset (0) so one hung tool can't eat the
 	// whole per-investigation budget; an explicit config value flows through as-is.
-	toolTimeout := cfg.Investigation.ToolTimeout.Std()
-	if toolTimeout == 0 {
-		toolTimeout = defaultToolTimeout
-	}
+	toolTimeout := effectiveToolTimeout(cfg)
 	// Interim progress notifications (opt-in). Wire the loop's callback to any
 	// notifier that implements the ProgressNotifier capability (Multi type-asserts
 	// per sink); delivery is best-effort — a failing ping is logged and swallowed,

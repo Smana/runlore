@@ -226,7 +226,11 @@ func (p *Provider) changesFor(ctx context.Context, w providers.TimeWindow, ks []
 			continue
 		}
 		c := mapKustomization(k, url, fromRev, toRev)
-		c.When = p.changeTime(ctx, url, toRev, k.ReadyTime)
+		if ctx.Err() == nil {
+			c.When = p.changeTime(ctx, url, toRev, k.ReadyTime)
+		} else {
+			c.When = k.ReadyTime
+		}
 		changes = append(changes, c)
 	}
 	return changes, lk
@@ -240,7 +244,7 @@ func (p *Provider) changesFor(ctx context.Context, w providers.TimeWindow, ks []
 // single-revision behavior — when the window is zero, the source is not diffable Git,
 // no Differ is wired, or the enumeration finds/​resolves nothing.
 func (p *Provider) windowChanges(ctx context.Context, w providers.TimeWindow, k kustomization, url string, isGit bool, toRev string) []providers.Change {
-	if p.differ == nil || !isGit || url == "" || toRev == "" || (w.Start.IsZero() && w.End.IsZero()) {
+	if ctx.Err() != nil || p.differ == nil || !isGit || url == "" || toRev == "" || (w.Start.IsZero() && w.End.IsZero()) {
 		return nil
 	}
 	revs, err := p.differ.RevisionsInWindow(ctx, url, toRev, k.Path, w, whatchanged.MaxWindowRevisions)
@@ -270,7 +274,7 @@ func matchesNamespace(k kustomization, ns string) bool {
 // Ready-condition reconcile time when the commit can't be resolved (no diffable
 // URL, clone failure, or unresolvable rev). Zero when neither is available.
 func (p *Provider) changeTime(ctx context.Context, url, toRev string, readyTime time.Time) time.Time {
-	if url != "" && toRev != "" && p.differ != nil {
+	if ctx.Err() == nil && url != "" && toRev != "" && p.differ != nil {
 		if t, err := p.differ.CommitTime(ctx, url, toRev); err == nil && !t.IsZero() {
 			return t
 		}

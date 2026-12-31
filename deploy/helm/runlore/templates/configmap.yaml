@@ -7,11 +7,15 @@ metadata:
 data:
   runlore.yaml: |
     {{- /*
-      Render the agent config verbatim from .Values.config, but auto-default the
-      pod_logs app-layer allowlist (investigation.pod_log_namespaces) to the RBAC
-      scope (rbac.controllerLogNamespaces) when the operator has NOT set it.
-      pod_logs is constrained at the app layer to {incident namespace} ∪ this list;
-      tracking the RBAC namespaces by default keeps the two in sync (no foot-gun).
+      Render the agent config verbatim from .Values.config, with two chart-level
+      defaults applied only when the operator has NOT set the corresponding key:
+      1. investigation.pod_log_namespaces tracks rbac.controllerLogNamespaces so
+         the app-layer allowlist ({incident namespace} ∪ this list) stays in sync
+         with the pods/log RBAC scope.
+      2. gitops.mirror.dir defaults to <catalog.mountPath>/.mirrors when a
+         writable PVC backs the catalog path (persistence.enabled &&
+         !catalog.configMap), preserving bare mirrors across pod restarts. An
+         explicit `config.gitops.mirror.dir: ""` opts out back to /tmp emptyDir.
       deepCopy so we never mutate the shared .Values tree.
     */}}
     {{- $config := deepCopy .Values.config }}
@@ -19,5 +23,14 @@ data:
     {{- if not (hasKey $investigation "pod_log_namespaces") }}
     {{-   $investigation = set $investigation "pod_log_namespaces" (.Values.rbac.controllerLogNamespaces | default list) }}
     {{-   $config = set $config "investigation" $investigation }}
+    {{- end }}
+    {{- $persistence := .Values.persistence | default dict }}
+    {{- $catalog := .Values.catalog | default dict }}
+    {{- $gitops := $config.gitops | default dict }}
+    {{- $mirror := $gitops.mirror | default dict }}
+    {{- if and $persistence.enabled (not $catalog.configMap) $catalog.mountPath (not (hasKey $mirror "dir")) }}
+    {{-   $mirror = set $mirror "dir" (printf "%s/.mirrors" (trimSuffix "/" $catalog.mountPath)) }}
+    {{-   $gitops = set $gitops "mirror" $mirror }}
+    {{-   $config = set $config "gitops" $gitops }}
     {{- end }}
     {{- toYaml $config | nindent 4 }}

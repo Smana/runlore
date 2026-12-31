@@ -10,11 +10,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	git "github.com/go-git/go-git/v5"
+	gitconfig "github.com/go-git/go-git/v5/config"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 
 	"github.com/Smana/runlore/internal/gittransport"
@@ -41,6 +45,13 @@ type mirrorEntry struct {
 // maxMirrorWait is the longest a caller waits for a mirror another one holds
 // before it gives up and clones for itself.
 const maxMirrorWait = 10 * time.Second
+
+// mirrorRefSpecs restricts mirror fetches to branches and tags, skipping
+// forge-specific refs such as refs/pull/*, refs/merge-requests/*, and refs/notes/*.
+var mirrorRefSpecs = []gitconfig.RefSpec{
+	"+refs/heads/*:refs/heads/*",
+	"+refs/tags/*:refs/tags/*",
+}
 
 // entry returns the lock and path of the mirror named key.
 func (m *MirrorCache) entry(key string) *mirrorEntry {
@@ -109,10 +120,17 @@ func (m *MirrorCache) Acquire(ctx context.Context, url string, auth transport.Au
 func (m *MirrorCache) syncLocked(ctx context.Context, e *mirrorEntry, url string, auth transport.AuthMethod) (*git.Repository, error) {
 	if _, statErr := os.Stat(e.path); statErr != nil {
 		m.evictLocked(e.path)
-		repo, err := git.PlainCloneContext(ctx, e.path, true, &git.CloneOptions{URL: url, Auth: auth, Mirror: true})
+		// Clone bare without Mirror:true so go-git fetches only heads+tags in a single
+		// round-trip and sets HEAD accurately, then normalize refs/remotes/origin/*
+		// into refs/heads/* locally.
+		repo, err := git.PlainCloneContext(ctx, e.path, true, &git.CloneOptions{URL: url, Auth: auth, Tags: git.AllTags})
 		if err != nil {
 			_ = os.RemoveAll(e.path)
-			return nil, fmt.Errorf("mirror clone %s: %w", url, err)
+			return nil, fmt.Errorf("mirror clone %s: %w", url, wrapCtxErr(ctx, err))
+		}
+		if err := normalizeBareMirror(repo); err != nil {
+			_ = os.RemoveAll(e.path)
+			return nil, fmt.Errorf("mirror normalize %s: %w", url, err)
 		}
 		return repo, nil
 	}
@@ -120,13 +138,94 @@ func (m *MirrorCache) syncLocked(ctx context.Context, e *mirrorEntry, url string
 	if err != nil {
 		return nil, fmt.Errorf("mirror open: %w", err)
 	}
-	// Mirror clones configure a +refs/*:refs/* refspec, so a plain fetch
-	// force-updates every ref (rewritten branches included).
-	if err := repo.FetchContext(ctx, &git.FetchOptions{Auth: auth}); err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
+	if err := ensureMirrorConfig(repo); err != nil {
+		return nil, fmt.Errorf("mirror config %s: %w", url, err)
+	}
+	// Explicit heads+tags refspecs force-update rewritten branches/tags and prune
+	// deleted ones while ignoring refs/pull/*, refs/notes/*, etc. Tags: NoTags
+	// avoids go-git's implicit tag fetch duplicating the +refs/tags/* refspec.
+	if err := repo.FetchContext(ctx, &git.FetchOptions{
+		Auth:     auth,
+		RefSpecs: mirrorRefSpecs,
+		Tags:     git.NoTags,
+		Prune:    true,
+		Force:    true,
+	}); err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		gittransport.RemovePartialPacks(e.path)
-		return nil, fmt.Errorf("mirror fetch %s: %w", url, err)
+		return nil, fmt.Errorf("mirror fetch %s: %w", url, wrapCtxErr(ctx, err))
 	}
 	return repo, nil
+}
+
+// normalizeBareMirror promotes refs/remotes/origin/* created by a non-mirror
+// bare clone into refs/heads/*, deletes refs/remotes/origin/*, and persists
+// origin's heads+tags fetch refspecs with Mirror=false.
+func normalizeBareMirror(repo *git.Repository) error {
+	const prefix = "refs/remotes/origin/"
+	iter, err := repo.References()
+	if err != nil {
+		return err
+	}
+	var remotes []*plumbing.Reference
+	if err := iter.ForEach(func(ref *plumbing.Reference) error {
+		if strings.HasPrefix(ref.Name().String(), prefix) {
+			remotes = append(remotes, ref)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, ref := range remotes {
+		if ref.Type() == plumbing.HashReference {
+			branch := strings.TrimPrefix(ref.Name().String(), prefix)
+			if err := repo.Storer.SetReference(plumbing.NewHashReference(plumbing.NewBranchReferenceName(branch), ref.Hash())); err != nil {
+				return err
+			}
+		}
+		if err := repo.Storer.RemoveReference(ref.Name()); err != nil {
+			return err
+		}
+	}
+	return ensureMirrorConfig(repo)
+}
+
+// ensureMirrorConfig rewrites origin's remote config (including legacy
+// Mirror=true mirrors already on disk) to Mirror=false with mirrorRefSpecs.
+func ensureMirrorConfig(repo *git.Repository) error {
+	cfg, err := repo.Config()
+	if err != nil {
+		return err
+	}
+	rc, ok := cfg.Remotes["origin"]
+	if !ok {
+		return nil
+	}
+	if !rc.Mirror && slices.Equal(rc.Fetch, mirrorRefSpecs) {
+		return nil
+	}
+	// Build a fresh RemoteConfig rather than mutating rc in place: go-git's
+	// RemoteConfig.marshal() only sets "mirror" when Mirror is true and never
+	// removes a stale "mirror = true" from rc.raw when flipping it to false.
+	cfg.Remotes["origin"] = &gitconfig.RemoteConfig{
+		Name:   rc.Name,
+		URLs:   slices.Clone(rc.URLs),
+		Fetch:  slices.Clone(mirrorRefSpecs),
+		Mirror: false,
+	}
+	return repo.SetConfig(cfg)
+}
+
+// wrapCtxErr restores ctx.Err() in err's unwrap chain when the underlying
+// transport dropped it (go-git's plumbing.UnexpectedError lacks Unwrap, so an
+// HTTPS upload-pack timeout breaks errors.Is against context.DeadlineExceeded).
+func wrapCtxErr(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if cerr := ctx.Err(); cerr != nil && !errors.Is(err, cerr) {
+		return fmt.Errorf("%w: %w", cerr, err)
+	}
+	return err
 }
 
 // mirrorKey derives a filesystem-safe dir name from a remote URL.

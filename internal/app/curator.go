@@ -290,6 +290,7 @@ func reinvestigateRun(cfg *config.Config, deps *Deps, metrics *telemetry.Metrics
 			MaxTokensPerInvestigation: cfg.Investigation.MaxTokensPerInvestigation,
 			MaxCostPerInvestigation:   cfg.Investigation.MaxCostPerInvestigation,
 			Timeout:                   cfg.Investigation.Timeout.Std(),
+			ToolTimeout:               effectiveToolTimeout(cfg),
 			KBMatchScore:              kbMatchScore(recall),      // visibility bar tracks the configured recall floor
 			HostStyles:                provenanceHostStyles(cfg), // server-derived Git provenance permalinks
 			Scopes:                    deps.Scopes,               // per-cluster tools, culprit checker, and discovery kind scoper

@@ -5,8 +5,11 @@ package flux
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -530,5 +533,62 @@ func TestProviderChangesTimeWindow(t *testing.T) {
 	}
 	if len(changes) != 1 || changes[0].ToRev != head {
 		t.Fatalf("zero window: want 1 current-revision change, got %d: %+v", len(changes), changes)
+	}
+}
+
+// TestProviderChangesSkipsChangeTimeAfterCtxDone proves Bug 5 (flux.go): once
+// ctx is done (e.g. RevisionsInWindow timed out on a slow remote), changesFor
+// must stop invoking changeTime / CommitTime and fall back to ReadyTime without
+// issuing further clone attempts.
+func TestProviderChangesSkipsChangeTimeAfterCtxDone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	var cloneAttempts atomic.Int32
+	differ := &whatchanged.Differ{
+		TokenOverHTTP: true,
+		TokenSource: func(context.Context) (string, error) {
+			cloneAttempts.Add(1)
+			return "", nil
+		},
+	}
+
+	readyAt := time.Unix(7000, 0)
+	r := fakeReader{
+		ks: []kustomization{
+			{
+				Name: "app-a", Namespace: "flux-system", Path: "apps/a", TargetNamespace: "apps",
+				SourceKind: "GitRepository", SourceName: "repo", SourceNamespace: "flux-system",
+				Revision: "main@sha1:aaa", ReadyStatus: "True", ReadyTime: readyAt,
+			},
+			{
+				Name: "app-b", Namespace: "flux-system", Path: "apps/b", TargetNamespace: "apps",
+				SourceKind: "GitRepository", SourceName: "repo", SourceNamespace: "flux-system",
+				Revision: "main@sha1:bbb", ReadyStatus: "True", ReadyTime: readyAt,
+			},
+		},
+		grs: map[string]gitRepository{"flux-system/repo": {URL: srv.URL + "/org/repo.git"}},
+	}
+	p := New(r, differ)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	w := providers.TimeWindow{Start: time.Unix(500, 0), End: time.Unix(2500, 0)}
+	changes, err := p.Changes(ctx, w, providers.Selector{Namespace: "apps"})
+	if err != nil {
+		t.Fatalf("Changes: %v", err)
+	}
+	if len(changes) != 2 {
+		t.Fatalf("want 2 fallback changes, got %d", len(changes))
+	}
+	for _, c := range changes {
+		if !c.When.Equal(readyAt) {
+			t.Errorf("%s When = %v, want ReadyTime %v", c.Workload.Name, c.When, readyAt)
+		}
+	}
+	if got := cloneAttempts.Load(); got != 1 {
+		t.Fatalf("clone attempts = %d, want 1 (must not invoke changeTime or extra clones after ctx deadline)", got)
 	}
 }

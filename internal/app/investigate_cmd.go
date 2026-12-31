@@ -267,6 +267,7 @@ func RunInvestigate(args []string) error {
 		MaxTokensPerInvestigation: cfg.Investigation.MaxTokensPerInvestigation,
 		MaxCostPerInvestigation:   cfg.Investigation.MaxCostPerInvestigation,
 		Timeout:                   cfg.Investigation.Timeout.Std(),
+		ToolTimeout:               effectiveToolTimeout(cfg),
 		KBMatchScore:              kbMatchScore(deps.Recall), // visibility bar tracks the configured recall floor
 		HostStyles:                provenanceHostStyles(cfg), // server-derived Git provenance permalinks
 		OnComplete:                func(inv providers.Investigation) { result = &inv },
