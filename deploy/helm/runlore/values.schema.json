@@ -1128,6 +1128,20 @@
                       "null"
                     ]
                   },
+                  "pod_log_namespaces": {
+                    "items": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
                   "proxy_url": {
                     "type": [
                       "string",

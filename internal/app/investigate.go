@@ -250,26 +250,27 @@ type clusterReader interface {
 }
 
 // clusterTools assembles the read-only cluster tools (controller_logs + pod_logs +
-// pod_status + kube_events) from a cluster reader using the top-level GitOps engine.
+// pod_status + kube_events) from a cluster reader using the top-level GitOps engine
+// and global pod_log_namespaces allowlist.
 func clusterTools(reader clusterReader, cfg *config.Config) []investigate.Tool {
-	return clusterToolsForEngine(reader, cfg, GitopsEngine(cfg))
+	return clusterToolsForEngine(reader, GitopsEngine(cfg), cfg.Investigation.PodLogNamespaces)
 }
 
 // clusterToolsForEngine assembles the read-only cluster tools for a specific GitOps
-// engine. controller_logs enumerates Flux controllers in flux-system, so it is
-// registered ONLY when engine resolves to flux.
-func clusterToolsForEngine(reader clusterReader, cfg *config.Config, engine string) []investigate.Tool {
+// engine and pod_logs namespace allowlist. controller_logs enumerates Flux controllers
+// in flux-system, so it is registered ONLY when engine resolves to flux.
+func clusterToolsForEngine(reader clusterReader, engine string, podLogNamespaces []string) []investigate.Tool {
 	var tools []investigate.Tool
 	if effectiveEngine(engine) == "flux" {
 		tools = append(tools, investigate.ControllerLogsTool{Logs: reader})
 	}
 	// pod_logs streams raw pod logs (secrets/PII) to the LLM, so it is
-	// constrained at the app layer by investigation.pod_log_namespaces:
+	// constrained at the app layer by the resolved pod_log_namespaces allowlist:
 	//   - nil (omitted): incident namespace only (set per request by the loop).
 	//   - non-nil, non-empty: strictly those namespaces.
 	//   - non-nil, empty ([]): disabled — omit the tool entirely.
-	if cfg.Investigation.PodLogNamespaces == nil || len(cfg.Investigation.PodLogNamespaces) > 0 {
-		tools = append(tools, investigate.PodLogsTool{Logs: reader, AllowedNamespaces: cfg.Investigation.PodLogNamespaces})
+	if podLogNamespaces == nil || len(podLogNamespaces) > 0 {
+		tools = append(tools, investigate.PodLogsTool{Logs: reader, AllowedNamespaces: slices.Clone(podLogNamespaces)})
 	}
 	tools = append(tools,
 		investigate.PodStatusTool{Kube: reader},

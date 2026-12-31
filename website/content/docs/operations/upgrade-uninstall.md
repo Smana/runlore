@@ -5,6 +5,44 @@ weight: 30
 
 How to upgrade RunLore in place, what survives a restart, and how to remove it cleanly.
 
+## Changes in 0.26.0
+
+### From v0.26.0-rc.2
+
+- **Per-cluster `pod_log_namespaces` overrides.** Each entry in `clusters.registry[]` can now set
+  its own `pod_log_namespaces`:
+  - **Omitted or `null`** keeps the `v0.26.0-rc.2` behavior and inherits
+    `investigation.pod_log_namespaces`.
+  - **A non-nil list** sets a strict per-spoke allowlist for `pod_logs` — match it to that spoke's
+    `runlore-reader` chart `podLogNamespaces`.
+  - **`[]`** disables `pod_logs` on that spoke completely.
+  - `lore clusters` now probes each cluster against its own `pod_log_namespaces` list only.
+
+```yaml
+clusters:
+  registry:
+    - name: platform
+      environment: platform
+      auth:
+        type: in_cluster
+    - name: prod-a
+      environment: production
+      server: https://prod-a-api.example.net:6443
+      ca_file: /etc/runlore/clusters/prod-a.crt
+      auth:
+        type: bearer_token_file
+        token_file: /etc/runlore/clusters/prod-a.token
+      pod_log_namespaces: [flux-system, payments]
+    - name: staging-a
+      environment: staging
+      server: https://staging-a-api.example.net:6443
+      ca_file: /etc/runlore/clusters/staging-a.crt
+      auth:
+        type: bearer_token_file
+        token_file: /etc/runlore/clusters/staging-a.token
+      pod_log_namespaces: []
+```
+
 ## Changes in 0.25.0
 
 **A security and reliability release: upgrade soon.** No setting is added or removed.

@@ -741,3 +741,109 @@ func TestChartConfigMapPodLogNamespaces(t *testing.T) {
 		})
 	}
 }
+
+func TestChartConfigMapClusterPodLogNamespaces(t *testing.T) {
+	t.Run("rc.2 multi-cluster values without per-cluster pod_log_namespaces", func(t *testing.T) {
+		values := `
+config:
+  clusters:
+    registry:
+      - name: platform
+        environment: production
+        auth:
+          type: in_cluster
+      - name: prod-a
+        environment: production
+        server: https://api.prod-a.example.net
+        ca_file: /etc/runlore-cluster-cas/prod-a.crt
+        auth:
+          type: eks
+        cloud:
+          provider: aws
+          region: eu-central-1
+          cluster_name: prod-a-eks
+          role_arn: arn:aws:iam::111122223333:role/runlore-reader
+`
+		raw, _ := renderedRunloreConfig(t, renderChart(t, values))
+		cfg, err := loadLogs(t, raw)
+		if err != nil {
+			t.Fatalf("Load(rendered rc.2 multi-cluster config): %v\n%s", err, raw)
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate(rendered rc.2 multi-cluster config): %v\n%s", err, raw)
+		}
+		if len(cfg.Clusters.Registry) != 2 {
+			t.Fatalf("registry len = %d, want 2", len(cfg.Clusters.Registry))
+		}
+		for i, e := range cfg.Clusters.Registry {
+			if e.PodLogNamespaces != nil {
+				t.Errorf("registry[%d] (%s) PodLogNamespaces = %#v, want nil", i, e.Name, e.PodLogNamespaces)
+			}
+		}
+	})
+
+	t.Run("per-cluster pod_log_namespaces populated, empty, omitted, and null", func(t *testing.T) {
+		values := `
+config:
+  clusters:
+    registry:
+      - name: prod-a
+        environment: production
+        server: https://api.prod-a.example.net
+        ca_file: /etc/runlore-cluster-cas/prod-a.crt
+        auth:
+          type: eks
+        cloud:
+          provider: aws
+          region: eu-central-1
+          cluster_name: prod-a-eks
+          role_arn: arn:aws:iam::111122223333:role/runlore-reader
+        pod_log_namespaces: [payments, flux-system]
+      - name: prod-b
+        environment: production
+        server: https://api.prod-b.example.net
+        ca_file: /etc/runlore-cluster-cas/prod-b.crt
+        auth:
+          type: bearer_token_file
+          token_file: /var/run/secrets/prod-b/token
+        pod_log_namespaces: []
+      - name: staging-a
+        environment: staging
+        auth:
+          type: kubeconfig
+          kubeconfig:
+            path: /etc/runlore/kubeconfigs/staging.yaml
+      - name: staging-b
+        environment: staging
+        auth:
+          type: kubeconfig
+          kubeconfig:
+            path: /etc/runlore/kubeconfigs/staging-b.yaml
+        pod_log_namespaces: null
+`
+		raw, _ := renderedRunloreConfig(t, renderChart(t, values))
+		cfg, err := loadLogs(t, raw)
+		if err != nil {
+			t.Fatalf("Load(rendered per-cluster pod_log_namespaces config): %v\n%s", err, raw)
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate(rendered per-cluster pod_log_namespaces config): %v\n%s", err, raw)
+		}
+		if len(cfg.Clusters.Registry) != 4 {
+			t.Fatalf("registry len = %d, want 4", len(cfg.Clusters.Registry))
+		}
+
+		if got := cfg.Clusters.Registry[0].PodLogNamespaces; !slices.Equal(got, []string{"payments", "flux-system"}) {
+			t.Errorf("registry[0] PodLogNamespaces = %#v, want [payments flux-system]", got)
+		}
+		if got := cfg.Clusters.Registry[1].PodLogNamespaces; got == nil || len(got) != 0 {
+			t.Errorf("registry[1] PodLogNamespaces = %#v (nil=%v), want non-nil empty []string{}", got, got == nil)
+		}
+		if got := cfg.Clusters.Registry[2].PodLogNamespaces; got != nil {
+			t.Errorf("registry[2] PodLogNamespaces = %#v, want nil", got)
+		}
+		if got := cfg.Clusters.Registry[3].PodLogNamespaces; got != nil {
+			t.Errorf("registry[3] PodLogNamespaces = %#v, want nil", got)
+		}
+	})
+}

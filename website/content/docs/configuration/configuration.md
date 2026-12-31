@@ -363,7 +363,9 @@ incident webhook. Known keys: `alertmanager`, `gitops`, `pagerduty`, `custom`.
   `pod_logs`). Installs that grant `pods/log` RBAC out-of-band in other namespaces must add those
   namespaces to `config.investigation.pod_log_namespaces` explicitly. See
   [Security model → least-privilege RBAC]({{< relref "security-model.md" >}}). It limits `pod_logs`
-  only. The log database has its own list, `log_namespaces`.
+  only. The log database has its own list, `log_namespaces`. In multi-cluster setups, individual
+  entries in `clusters.registry[]` can override this with their own `pod_log_namespaces` (see
+  [Clusters](#clusters)).
 - `log_namespaces` — **limit on the log database** (`query_logs`, `logs_error_summary`,
   `discover_log_fields`). When set, every search reads only these namespaces plus the incident's own.
   **Absent ⇒ no limit** (the default). **`[]` ⇒ the incident's namespace only**; an incident without a
@@ -1611,6 +1613,7 @@ clusters:
           exclude_event_names: [CreateTags, PutMetricAlarm]
           exclude_principals: ["karpenter-*", "aws-load-balancer-*"]
       gitops: {engine: "", watch: null}       # default: gitops.engine, sources.gitops enablement
+      pod_log_namespaces: [flux-system, payments] # optional; null inherits investigation.pod_log_namespaces, [] disables pod_logs
       scope:
         metrics: {cluster: prod-a}            # default {cluster: <name>}
         logs: {cluster: prod-a}               # default {cluster: <name>}
@@ -1618,8 +1621,15 @@ clusters:
       max_investigations_per_hour: 0          # overrides the default above
 ```
 
-No field holds a secret; tokens and kubeconfigs are mounted files. Validation is fatal at config
-load:
+No field holds a secret; tokens and kubeconfigs are mounted files.
+
+`pod_log_namespaces` on a registry entry sets that cluster's `pod_logs` allowlist: omitted or
+`null` inherits `investigation.pod_log_namespaces`, a non-nil list strictly restricts `pod_logs`
+to those namespaces on that cluster (the incident namespace is not implicitly added), and `[]`
+disables `pod_logs` on that cluster. Empty, whitespace-containing, or duplicate namespace names are
+rejected at config load (and by `lore config check`).
+
+Validation is fatal at config load:
 
 | Rule | Error names |
 |---|---|
@@ -1634,6 +1644,7 @@ load:
 | `proxy_url` scheme is `http`, `https`, or `socks5` | the entry |
 | `actions.enabled: true` only on the `in_cluster` entry | the entry |
 | `cluster_labels` has no empty name | the index |
+| `pod_log_namespaces` has no empty, whitespace-containing, or duplicate namespace names | the entry and index |
 
 #### Cluster authentication (`auth.type`)
 

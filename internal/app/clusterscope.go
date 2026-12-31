@@ -110,7 +110,8 @@ func BuildClusterScope(ctx context.Context, cfg *config.Config, t clusterTarget,
 			cr := cluster.New(cs)
 			kubeReader = cr
 			clusterReader = cr
-			tools = append(tools, clusterToolsForEngine(cr, cfg, engine)...)
+			podLogNS := t.Entry.PodLogNamespacesFor(cfg.Investigation.PodLogNamespaces)
+			tools = append(tools, clusterToolsForEngine(cr, engine, podLogNS)...)
 			// Recall answers for a resource an entry's cause only affects once the
 			// blamed one shows the fault. Set from the concrete reader, so a typed nil
 			// never reaches the interface.

@@ -91,9 +91,17 @@ func buildRoleCacheIfNeeded(ctx context.Context, entries []config.ClusterEntry, 
 	return clusters.NewRoleCache(awsCfg, clusters.SessionName(PodName()), nil), nil
 }
 
-func clusterProbeLogNamespaces(cfg *config.Config, engine string) []string {
-	if len(cfg.Investigation.PodLogNamespaces) > 0 {
-		return cfg.Investigation.PodLogNamespaces
+func clusterProbeLogNamespaces(cfg *config.Config, entry config.ClusterEntry, engine string) []string {
+	var global []string
+	if cfg != nil {
+		global = cfg.Investigation.PodLogNamespaces
+	}
+	ns := entry.PodLogNamespacesFor(global)
+	if ns != nil && len(ns) == 0 {
+		return nil
+	}
+	if len(ns) > 0 {
+		return ns
 	}
 	if effectiveEngine(engine) == "argocd" {
 		return []string{"argocd"}
@@ -104,6 +112,10 @@ func clusterProbeLogNamespaces(cfg *config.Config, engine string) []string {
 // RunClusters probes every cluster registered in clusters.registry concurrently
 // for reachability and required RBAC permissions and prints a table or JSON report.
 func RunClusters(args []string) error {
+	return runClustersWith(args, clusters.Sources{UserAgent: clusterUserAgent()}, os.Stdout)
+}
+
+func runClustersWith(args []string, sourcesBase clusters.Sources, out io.Writer) error {
 	fs := flag.NewFlagSet("clusters", flag.ContinueOnError)
 	cfgPath := fs.String("config", defaultConfigPath, "path to config file")
 	jsonOut := fs.Bool("json", false, "emit cluster probe results as JSON on stdout")
@@ -123,17 +135,24 @@ func RunClusters(args []string) error {
 	}
 	if !cfg.Clusters.Enabled() {
 		if *jsonOut {
-			return renderClusters(os.Stdout, nil, nil, true)
+			return renderClusters(out, nil, nil, true)
 		}
-		_, err = fmt.Fprintln(os.Stdout, "No clusters registered (clusters.registry is empty; single-cluster mode).")
+		_, err = fmt.Fprintln(out, "No clusters registered (clusters.registry is empty; single-cluster mode).")
 		return err
 	}
 
 	ctx := context.Background()
 	entries := cfg.Clusters.Registry
-	roles, err := newAuthRoleCacheIfNeeded(ctx, entries)
-	if err != nil {
-		return err
+	sources := sourcesBase
+	if sources.Roles == nil {
+		roles, err := newAuthRoleCacheIfNeeded(ctx, entries)
+		if err != nil {
+			return err
+		}
+		sources.Roles = roles
+	}
+	if sources.UserAgent == "" {
+		sources.UserAgent = clusterUserAgent()
 	}
 
 	rows := make([]clusters.ProbeResult, len(entries))
@@ -145,10 +164,7 @@ func RunClusters(args []string) error {
 			pctx, cancel := context.WithTimeout(ctx, clusterProbeTimeout)
 			defer cancel()
 
-			restCfg, err := clusters.RestConfig(entry, clusters.Sources{
-				Roles:     roles,
-				UserAgent: clusterUserAgent(),
-			})
+			restCfg, err := clusters.RestConfig(entry, sources)
 			if err != nil {
 				rows[idx] = clusters.ProbeResult{Cluster: entry.Name, Reachable: false, Err: err}
 				return
@@ -162,13 +178,13 @@ func RunClusters(args []string) error {
 				return
 			}
 			engine := effectiveEngine(entry.Engine(cfg.GitOps))
-			need := clusters.RequiredPermissions(engine, clusterProbeLogNamespaces(cfg, engine))
+			need := clusters.RequiredPermissions(engine, clusterProbeLogNamespaces(cfg, entry, engine))
 			rows[idx] = clusters.Probe(pctx, cs, entry.Name, need)
 		}(i, e)
 	}
 	wg.Wait()
 
-	if err := renderClusters(os.Stdout, rows, entries, *jsonOut); err != nil {
+	if err := renderClusters(out, rows, entries, *jsonOut); err != nil {
 		return err
 	}
 	return clustersExitError(rows, *exitCode)

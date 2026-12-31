@@ -7,9 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"k8s.io/client-go/rest"
 
 	"github.com/Smana/runlore/internal/clusters"
 	"github.com/Smana/runlore/internal/config"
@@ -324,5 +329,201 @@ func TestParseInvestigateArgsClusterFlag(t *testing.T) {
 	}
 	if opts.cluster != "prod-eu" {
 		t.Errorf("opts.cluster = %q, want %q", opts.cluster, "prod-eu")
+	}
+}
+
+func TestClusterProbeLogNamespaces(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		global []string
+		entry  []string
+		engine string
+		want   []string
+	}{
+		{
+			name:   "entry overrides global",
+			global: []string{"flux-system"},
+			entry:  []string{"payments", "orders"},
+			engine: "flux",
+			want:   []string{"payments", "orders"},
+		},
+		{
+			name:   "entry explicit empty disables despite global",
+			global: []string{"flux-system"},
+			entry:  []string{},
+			engine: "flux",
+			want:   nil,
+		},
+		{
+			name:   "entry nil inherits global populated",
+			global: []string{"flux-system"},
+			entry:  nil,
+			engine: "flux",
+			want:   []string{"flux-system"},
+		},
+		{
+			name:   "entry nil inherits global explicit empty (flux)",
+			global: []string{},
+			entry:  nil,
+			engine: "flux",
+			want:   nil,
+		},
+		{
+			name:   "entry nil inherits global explicit empty (argocd)",
+			global: []string{},
+			entry:  nil,
+			engine: "argocd",
+			want:   nil,
+		},
+		{
+			name:   "entry nil and global nil falls back to flux default",
+			global: nil,
+			entry:  nil,
+			engine: "flux",
+			want:   []string{"flux-system"},
+		},
+		{
+			name:   "entry nil and global nil falls back to argocd default",
+			global: nil,
+			entry:  nil,
+			engine: "argocd",
+			want:   []string{"argocd"},
+		},
+		{
+			name:   "entry explicit empty disables even when global nil",
+			global: nil,
+			entry:  []string{},
+			engine: "argocd",
+			want:   nil,
+		},
+		{
+			name:   "entry populated overrides global explicit empty",
+			global: []string{},
+			entry:  []string{"payments"},
+			engine: "flux",
+			want:   []string{"payments"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &config.Config{
+				Investigation: config.Investigation{
+					PodLogNamespaces: tc.global,
+				},
+			}
+			entry := config.ClusterEntry{
+				PodLogNamespaces: tc.entry,
+			}
+			got := clusterProbeLogNamespaces(cfg, entry, tc.engine)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("clusterProbeLogNamespaces(global=%#v, entry=%#v, engine=%q) = %#v, want %#v",
+					tc.global, tc.entry, tc.engine, got, tc.want)
+			}
+			if tc.want == nil && got != nil {
+				t.Fatalf("clusterProbeLogNamespaces() = %#v (non-nil), want nil", got)
+			}
+		})
+	}
+}
+
+func TestRunClustersPerClusterPodLogProbing(t *testing.T) {
+	t.Parallel()
+
+	// Hub: allows pods/log ONLY in flux-system.
+	hubSrv, hubProbed := newSSARTestServer(t, map[string]bool{"flux-system": true})
+	// Spoke A: allows pods/log ONLY in payments (explicitly denies flux-system!).
+	spokeASrv, spokeAProbed := newSSARTestServer(t, map[string]bool{"payments": true})
+	// Spoke B: denies ALL pods/log requests.
+	spokeBSrv, spokeBProbed := newSSARTestServer(t, map[string]bool{})
+
+	tmpDir := t.TempDir()
+	writeCA := func(name, pemData string) string {
+		p := filepath.Join(tmpDir, name+"-ca.crt")
+		if err := os.WriteFile(p, []byte(pemData), 0o600); err != nil {
+			t.Fatalf("write ca %s: %v", name, err)
+		}
+		return p
+	}
+	spokeACA := writeCA("spoke-a", tlsServerCertPEM(spokeASrv))
+	spokeBCA := writeCA("spoke-b", tlsServerCertPEM(spokeBSrv))
+	spokeATok := writeTokenFile(t, "tok-a")
+	spokeBTok := writeTokenFile(t, "tok-b")
+
+	cfgYAML := fmt.Sprintf(`investigation:
+  pod_log_namespaces:
+    - flux-system
+clusters:
+  registry:
+    - name: hub
+      environment: production
+      auth:
+        type: in_cluster
+    - name: spoke-a
+      environment: production
+      server: %q
+      ca_file: %q
+      auth:
+        type: bearer_token_file
+        token_file: %q
+      pod_log_namespaces:
+        - payments
+    - name: spoke-b
+      environment: staging
+      server: %q
+      ca_file: %q
+      auth:
+        type: bearer_token_file
+        token_file: %q
+      pod_log_namespaces: []
+`, spokeASrv.URL, spokeACA, spokeATok, spokeBSrv.URL, spokeBCA, spokeBTok)
+
+	cfgPath := filepath.Join(tmpDir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	sources := clusters.Sources{
+		InCluster: func() (*rest.Config, error) {
+			return &rest.Config{
+				Host:            hubSrv.URL,
+				TLSClientConfig: rest.TLSClientConfig{CAData: []byte(tlsServerCertPEM(hubSrv))},
+			}, nil
+		},
+	}
+
+	var out bytes.Buffer
+	err := runClustersWith([]string{"--config", cfgPath, "--json", "--exit-code"}, sources, &out)
+	if err != nil {
+		t.Fatalf("runClustersWith() unexpected error: %v\noutput:\n%s", err, out.String())
+	}
+
+	var rows []clusterProbeRowJSON
+	if err := json.Unmarshal(out.Bytes(), &rows); err != nil {
+		t.Fatalf("unmarshal JSON output: %v\n%s", err, out.String())
+	}
+	if len(rows) != 3 {
+		t.Fatalf("len(rows) = %d, want 3", len(rows))
+	}
+	for _, r := range rows {
+		if !r.Reachable {
+			t.Errorf("cluster %q: Reachable = false (err=%q), want true", r.Cluster, r.Error)
+		}
+		if len(r.Missing) != 0 {
+			t.Errorf("cluster %q: Missing = %v, want empty", r.Cluster, r.Missing)
+		}
+	}
+
+	if got := hubProbed(); !slices.Equal(got, []string{"flux-system"}) {
+		t.Errorf("hub SSAR pods/log namespaces = %v, want [flux-system]", got)
+	}
+	if got := spokeAProbed(); !slices.Equal(got, []string{"payments"}) {
+		t.Errorf("spoke-a SSAR pods/log namespaces = %v, want [payments]", got)
+	}
+	if got := spokeBProbed(); len(got) != 0 {
+		t.Errorf("spoke-b SSAR pods/log namespaces = %v, want none", got)
 	}
 }

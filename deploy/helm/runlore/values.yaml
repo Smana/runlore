@@ -535,6 +535,11 @@ config:
   #         region: eu-central-1
   #         cluster_name: prod-a-eks
   #         role_arn: arn:aws:iam::111122223333:role/runlore-reader
+  #       # Optional per-cluster override of investigation.pod_log_namespaces:
+  #       #   - omitted / null: inherit investigation.pod_log_namespaces
+  #       #   - [payments, flux-system]: strictly those namespaces on this cluster
+  #       #   - []: disable pod_logs completely on this cluster
+  #       # pod_log_namespaces: [payments, flux-system]
 
 # Secret-backed env vars (model API key, Slack webhook, Matrix token, GitHub key).
 # Reference an existing Secret — RunLore never inlines credentials.
