@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Smana/runlore/internal/investigate"
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/telemetry"
 )
 
@@ -126,8 +127,8 @@ func (d *incidentDebouncer) wait(ctx context.Context, r investigate.Request, enq
 		// the drain grace period, so draining cannot rescue it. A silent drop here would
 		// make a routine `helm upgrade` look like a clean restart while a page was
 		// quietly discarded — hence Warn, naming the alert.
-		if d.log != nil {
-			d.log.Warn("held incident DROPPED: shutting down before its debounce window elapsed",
+		if l := logging.WithCluster(d.log, r.Cluster); l != nil {
+			l.Warn("held incident DROPPED: shutting down before its debounce window elapsed",
 				"alert", r.Title, "fingerprint", r.Fingerprint, "severity", r.Severity, "window", d.window,
 				"impact", "the alert was accepted (200 to Alertmanager) but never investigated; it will not be retried until Alertmanager's repeat_interval re-fires it",
 				"remedy", "shorten triggers.incidents.debounce, or set it to 0s to investigate on admission")
@@ -156,8 +157,8 @@ func (d *incidentDebouncer) wait(ctx context.Context, r investigate.Request, enq
 
 // dropResolved records a held alert that resolved before it was enqueued.
 func (d *incidentDebouncer) dropResolved(ctx context.Context, r investigate.Request) {
-	if d.log != nil {
-		d.log.Debug("alert resolved within debounce window; dropping self-resolving incident",
+	if l := logging.WithCluster(d.log, r.Cluster); l != nil {
+		l.Debug("alert resolved within debounce window; dropping self-resolving incident",
 			"alert", r.Title, "fingerprint", r.Fingerprint, "window", d.window)
 	}
 	if d.metrics != nil {

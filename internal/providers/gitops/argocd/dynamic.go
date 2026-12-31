@@ -9,14 +9,17 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/Smana/runlore/internal/providers"
@@ -65,9 +68,11 @@ type WatchState func(up bool)
 
 // dynamicReader reads Argo CD Applications as unstructured objects.
 type dynamicReader struct {
-	client  dynamic.Interface
-	onState WatchState
-	watchMu sync.Mutex
+	client       dynamic.Interface
+	onState      WatchState
+	resyncPeriod time.Duration
+	watchMu      sync.Mutex
+	watchGen     uint64
 }
 
 // NewDynamicReader builds a Reader backed by a client-go dynamic client.
@@ -79,17 +84,32 @@ func NewDynamicReader(client dynamic.Interface) Reader {
 // client and reports watch health changes to onState.
 func NewDynamicReaderWithWatchState(client dynamic.Interface, onState WatchState) Reader {
 	return &dynamicReader{
-		client:  client,
-		onState: onState,
+		client:       client,
+		onState:      onState,
+		resyncPeriod: 10 * time.Minute,
 	}
 }
 
-func (r *dynamicReader) reportWatch(up bool) {
+func (r *dynamicReader) registerWatch() uint64 {
+	r.watchMu.Lock()
+	defer r.watchMu.Unlock()
+	r.watchGen++
+	gen := r.watchGen
+	if r.onState != nil {
+		r.onState(false)
+	}
+	return gen
+}
+
+func (r *dynamicReader) reportWatch(gen uint64, up bool) {
 	if r.onState == nil {
 		return
 	}
 	r.watchMu.Lock()
 	defer r.watchMu.Unlock()
+	if r.watchGen != gen {
+		return
+	}
 	r.onState(up)
 }
 
@@ -334,87 +354,175 @@ func trimUnstructured(u *unstructured.Unstructured) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: root}
 }
 
-// resourceVersionChanged reports whether oldObj and newObj are unstructured
-// objects with different resource versions. client-go's periodic resync invokes
-// UpdateFunc with the same cached object (identical ResourceVersion), which must
-// not be treated as proof that the watch stream is alive.
-func resourceVersionChanged(oldObj, newObj any) bool {
-	oldU, okOld := oldObj.(*unstructured.Unstructured)
-	newU, okNew := newObj.(*unstructured.Unstructured)
-	return okOld && okNew && oldU != nil && newU != nil && oldU.GetResourceVersion() != newU.GetResourceVersion()
+func isInitialEventsEndBookmark(obj runtime.Object) bool {
+	acc, err := meta.Accessor(obj)
+	if err != nil {
+		return false
+	}
+	return acc.GetAnnotations()[metav1.InitialEventsAnnotationKey] == "true"
 }
 
-// WatchApplications watches all Applications via a dynamic informer (list-watch
-// with reconnection + periodic resync) and forwards each add/update. The channel
-// closes when ctx is done.
+type observingWatch struct {
+	ch   chan watch.Event
+	stop func()
+}
+
+func (w *observingWatch) Stop() {
+	w.stop()
+}
+
+func (w *observingWatch) ResultChan() <-chan watch.Event {
+	return w.ch
+}
+
+func newObservingWatch(
+	ctx context.Context,
+	inner watch.Interface,
+	waitForInitialEnd bool,
+	onUp func(),
+	onErr func(error),
+) watch.Interface {
+	ch := make(chan watch.Event)
+	stopCh := make(chan struct{})
+	var stopped atomic.Bool
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			stopped.Store(true)
+			close(stopCh)
+			inner.Stop()
+		})
+	}
+	go func() {
+		defer close(ch)
+		defer stop()
+		src := inner.ResultChan()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ctx.Done():
+				return
+			case ev, ok := <-src:
+				if !ok || stopped.Load() || ctx.Err() != nil {
+					return
+				}
+				switch ev.Type {
+				case watch.Error:
+					if onErr != nil {
+						onErr(apierrors.FromObject(ev.Object))
+					}
+				case watch.Bookmark:
+					if waitForInitialEnd && isInitialEventsEndBookmark(ev.Object) {
+						waitForInitialEnd = false
+						if onUp != nil {
+							onUp()
+						}
+					}
+				}
+				select {
+				case ch <- ev:
+				case <-stopCh:
+					return
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+	return &observingWatch{ch: ch, stop: stop}
+}
+
+// WatchApplications watches all Applications via a shared index informer built
+// directly over a wrapped ListWatch so watch health tracks real stream liveness:
+//   - List and Watch errors (including retriable 5xx/timeout errors that
+//     client-go's Reflector retries internally) immediately mark watch_up down.
+//   - Only an open Watch stream (or the initial-events-end bookmark in
+//     WatchList mode) marks watch_up healthy, so list-only RBAC (watch 403)
+//     never flips healthy, and quiet/0-object clusters recover on reconnect.
+//   - In-stream watch.Error events mark watch_up down before being forwarded.
 func (r *dynamicReader) WatchApplications(ctx context.Context) (<-chan ApplicationEvent, error) {
-	factory := dynamicinformer.NewDynamicSharedInformerFactory(r.client, 10*time.Minute)
-	informer := factory.ForResource(applicationGVR).Informer()
+	gen := r.registerWatch()
+	reportErr := func(error) {
+		if ctx.Err() == nil {
+			r.reportWatch(gen, false)
+		}
+	}
+	reportUp := func() {
+		if ctx.Err() == nil {
+			r.reportWatch(gen, true)
+		}
+	}
+
+	listFn := func(callCtx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
+		obj, err := r.client.Resource(applicationGVR).Namespace(metav1.NamespaceAll).List(callCtx, opts)
+		if err != nil {
+			reportErr(err)
+			return nil, err
+		}
+		return obj, nil
+	}
+	watchFn := func(callCtx context.Context, opts metav1.ListOptions) (watch.Interface, error) {
+		w, err := r.client.Resource(applicationGVR).Namespace(metav1.NamespaceAll).Watch(callCtx, opts)
+		if err != nil {
+			reportErr(err)
+			return nil, err
+		}
+		if w == nil {
+			return nil, nil
+		}
+		waitForInitialEnd := opts.SendInitialEvents != nil && *opts.SendInitialEvents
+		if !waitForInitialEnd {
+			reportUp()
+		}
+		return newObservingWatch(ctx, w, waitForInitialEnd, reportUp, reportErr), nil
+	}
+
+	lw := cache.ToListWatcherWithWatchListSemantics(&cache.ListWatch{
+		ListWithContextFunc:  listFn,
+		WatchFuncWithContext: watchFn,
+	}, r.client)
+
+	informer := cache.NewSharedIndexInformerWithOptions(
+		lw,
+		&unstructured.Unstructured{},
+		cache.SharedIndexInformerOptions{
+			ResyncPeriod:      r.resyncPeriod,
+			Indexers:          cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc},
+			ObjectDescription: applicationGVR.String(),
+		},
+	)
 
 	if err := informer.SetTransform(trimForCache); err != nil {
 		return nil, fmt.Errorf("set cache transform: %w", err)
 	}
 
-	var (
-		stateMu      sync.Mutex
-		errAfterSync bool
-	)
 	if err := informer.SetWatchErrorHandlerWithContext(func(wctx context.Context, ref *cache.Reflector, err error) {
-		stateMu.Lock()
-		if ctx.Err() == nil {
-			if informer.HasSynced() {
-				errAfterSync = true
-			}
-			r.reportWatch(false)
-		}
-		stateMu.Unlock()
+		reportErr(err)
 		cache.DefaultWatchErrorHandler(wctx, ref, err)
 	}); err != nil {
 		return nil, fmt.Errorf("set watch error handler: %w", err)
 	}
 
 	out := make(chan ApplicationEvent, 128)
-	send := func(obj any, markHealthy bool) {
+	send := func(obj any) {
 		u, ok := obj.(*unstructured.Unstructured)
-		if !ok {
+		if !ok || ctx.Err() != nil {
 			return
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		if markHealthy {
-			stateMu.Lock()
-			if ctx.Err() == nil {
-				r.reportWatch(true)
-			}
-			stateMu.Unlock()
 		}
 		ev := ApplicationEvent{Application: applicationFromUnstructured(u)}
 		sendEvent(ctx, out, ev)
 	}
 	if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc: func(obj any) { send(obj, true) },
-		UpdateFunc: func(oldObj, newObj any) {
-			send(newObj, resourceVersionChanged(oldObj, newObj))
-		},
+		AddFunc:    func(obj any) { send(obj) },
+		UpdateFunc: func(_, newObj any) { send(newObj) },
 	}); err != nil {
 		return nil, fmt.Errorf("add event handler: %w", err)
 	}
 
 	go func() {
 		defer close(out)
-		factory.Start(ctx.Done())
-		go func() {
-			if cache.WaitForCacheSync(ctx.Done(), informer.HasSynced) {
-				stateMu.Lock()
-				if ctx.Err() == nil && !errAfterSync {
-					r.reportWatch(true)
-				}
-				stateMu.Unlock()
-			}
-		}()
-		<-ctx.Done()
-		factory.Shutdown()
+		informer.RunWithContext(ctx)
 	}()
 	return out, nil
 }

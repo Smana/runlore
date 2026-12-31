@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/redact"
 	"github.com/Smana/runlore/internal/telemetry"
@@ -58,6 +59,7 @@ func retryAfter(resp *http.Response) time.Duration {
 type delivery struct {
 	send    func(context.Context) error
 	title   string
+	cluster string
 	sink    string
 	start   time.Time     // when the first attempt failed
 	evicted chan struct{} // closed when newer deliveries push this one out
@@ -98,11 +100,11 @@ func (m *Multi) Drain(ctx context.Context) {
 }
 
 // failed decides what becomes of a first attempt that returned err.
-func (m *Multi) failed(sink providers.Notifier, title string, send func(context.Context) error, err error) {
+func (m *Multi) failed(sink providers.Notifier, title, cluster string, send func(context.Context) error, err error) {
 	if errors.Is(err, errSummaryDelivered) {
 		return
 	}
-	d := &delivery{send: send, title: redact.Secrets(title), sink: fmt.Sprintf("%T", sink), evicted: make(chan struct{})}
+	d := &delivery{send: send, title: redact.Secrets(title), cluster: cluster, sink: fmt.Sprintf("%T", sink), evicted: make(chan struct{})}
 	if !m.WillRetry(err) {
 		m.abandon(d, 1, "cannot be retried", err)
 		return
@@ -159,11 +161,12 @@ func (m *Multi) retry(d *delivery, err error) {
 
 // landed logs and reports a retry that leaves nothing more to send.
 func (m *Multi) landed(d *delivery, tries int, err error) bool {
+	log := logging.WithCluster(m.log, d.cluster)
 	switch {
 	case err == nil:
-		m.log.Info("delivery succeeded after retrying", "tries", tries, "title", d.title, "sink", d.sink)
+		log.Info("delivery succeeded after retrying", "tries", tries, "title", d.title, "sink", d.sink)
 	case errors.Is(err, errSummaryDelivered):
-		m.log.Warn("delivery succeeded in part after retrying", "tries", tries, "title", d.title, "sink", d.sink, "err", err)
+		log.Warn("delivery succeeded in part after retrying", "tries", tries, "title", d.title, "sink", d.sink, "err", err)
 	default:
 		return false
 	}
@@ -171,7 +174,7 @@ func (m *Multi) landed(d *delivery, tries int, err error) bool {
 }
 
 func (m *Multi) abandon(d *delivery, tries int, reason string, err error) {
-	m.log.Error("delivery abandoned", "reason", reason, "tries", tries, "title", d.title, "sink", d.sink, "err", err)
+	logging.WithCluster(m.log, d.cluster).Error("delivery abandoned", "reason", reason, "tries", tries, "title", d.title, "sink", d.sink, "err", err)
 	if m.metrics != nil && m.metrics.DeliveriesAbandoned != nil {
 		m.metrics.DeliveriesAbandoned.Add(context.Background(), 1)
 	}

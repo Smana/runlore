@@ -12,6 +12,7 @@ import (
 
 	"github.com/Smana/runlore/internal/audit"
 	"github.com/Smana/runlore/internal/config"
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/redact"
 )
@@ -99,8 +100,9 @@ func (a *Auto) Run(ctx context.Context, inv providers.Investigation) []providers
 }
 
 func (a *Auto) runOne(ctx context.Context, inv providers.Investigation, act providers.Action) providers.Action {
+	log := logging.WithCluster(a.log, act.Cluster)
 	if act.Op != "" && act.Op != "revert_pr" && !a.ClusterAllowed(act.Cluster) {
-		a.log.Info("auto skipped: actions not enabled for cluster", "op", act.Op, "target", target(act), "cluster", act.Cluster)
+		log.Info("auto skipped: actions not enabled for cluster", "op", act.Op, "target", target(act))
 		a.record(act, audit.DecisionSkipped, fmt.Sprintf("actions are not enabled for cluster %q", act.Cluster))
 		return act
 	}
@@ -110,37 +112,37 @@ func (a *Auto) runOne(ctx context.Context, inv providers.Investigation, act prov
 	}
 	switch {
 	case a.Paused():
-		a.log.Warn("auto paused; action not executed (kill-switch)", "op", act.Op, "target", target(act))
+		log.Warn("auto paused; action not executed (kill-switch)", "op", act.Op, "target", target(act))
 		a.record(act, audit.DecisionSkipped, "paused")
 		return annotate("[auto: skipped — paused]")
 	case inv.NotReviewed():
-		a.log.Info("auto skipped: finding not reviewed", "op", act.Op, "target", target(act))
+		log.Info("auto skipped: finding not reviewed", "op", act.Op, "target", target(act))
 		a.record(act, audit.DecisionSkipped, "not reviewed")
 		return annotate("[auto: skipped — not reviewed]")
 	case inv.ActionConfidence < a.minConfidence:
-		a.log.Info("auto skipped: confidence below threshold", "confidence", inv.ActionConfidence, "min", a.minConfidence)
+		log.Info("auto skipped: confidence below threshold", "confidence", inv.ActionConfidence, "min", a.minConfidence)
 		a.record(act, audit.DecisionSkipped, fmt.Sprintf("confidence %.2f < %.2f", inv.ActionConfidence, a.minConfidence))
 		return annotate(fmt.Sprintf("[auto: skipped — confidence %.2f < %.2f]", inv.ActionConfidence, a.minConfidence))
 	case !act.Reversible:
-		a.log.Warn("auto refuses irreversible action", "op", act.Op, "target", target(act))
+		log.Warn("auto refuses irreversible action", "op", act.Op, "target", target(act))
 		a.record(act, audit.DecisionSkipped, "irreversible")
 		return annotate("[auto: skipped — irreversible]")
 	case act.Op == "":
 		a.record(act, audit.DecisionSkipped, "no executable op")
 		return annotate("[auto: skipped — no executable op]")
 	case approveOnlyOp(act.Op):
-		a.log.Warn("auto hard-denies approve-only op", "op", act.Op, "target", target(act))
+		log.Warn("auto hard-denies approve-only op", "op", act.Op, "target", target(act))
 		a.record(act, audit.DecisionDenied, "op "+act.Op+" is approve-only (hard-blocked from auto)")
 		return annotate("[auto: denied — approve-only op]")
 	case a.dryRun:
-		a.log.Info("auto dry-run (would execute)", "op", act.Op, "target", target(act))
+		log.Info("auto dry-run (would execute)", "op", act.Op, "target", target(act))
 		a.record(act, audit.DecisionDryRun, "")
 		return annotate("[auto: dry-run — would execute]")
 	default:
 		// Re-check the kill-switch immediately before executing: Pause() may have
 		// landed between the switch evaluation above and here (gate TOCTOU).
 		if a.Paused() {
-			a.log.Warn("auto paused before execute (kill-switch)", "op", act.Op, "target", target(act))
+			log.Warn("auto paused before execute (kill-switch)", "op", act.Op, "target", target(act))
 			a.record(act, audit.DecisionSkipped, "paused")
 			return annotate("[auto: skipped — paused]")
 		}
@@ -150,7 +152,7 @@ func (a *Auto) runOne(ctx context.Context, inv providers.Investigation, act prov
 		act = deriveSafety(act)
 		if a.policy != nil {
 			if reason := a.policy.violation(act); reason != "" {
-				a.log.Warn("auto denied at exec boundary", "op", act.Op, "target", target(act), "reason", reason)
+				log.Warn("auto denied at exec boundary", "op", act.Op, "target", target(act), "reason", reason)
 				a.record(act, audit.DecisionDenied, reason)
 				return annotate("[auto: denied — " + reason + "]")
 			}
@@ -159,7 +161,7 @@ func (a *Auto) runOne(ctx context.Context, inv providers.Investigation, act prov
 		// re-validation) has passed — so a pause or policy denial landing in the gate
 		// window can't burn a slot for an action that never executed.
 		if !a.reserve() {
-			a.log.Warn("auto rate limit reached; action not executed", "max", a.maxPerWindow, "window", a.window.String())
+			log.Warn("auto rate limit reached; action not executed", "max", a.maxPerWindow, "window", a.window.String())
 			a.record(act, audit.DecisionSkipped, "rate-limited")
 			return annotate("[auto: skipped — rate-limited]")
 		}
@@ -176,10 +178,10 @@ func (a *Auto) runOne(ctx context.Context, inv providers.Investigation, act prov
 			// the only one that needs scrubbing. The log line needs it for the same
 			// reason the curate-failure log does — it lands in the log aggregator.
 			reason := redact.Secrets(err.Error())
-			a.log.Error("auto-execute failed", "op", act.Op, "target", target(act), "err", reason)
+			log.Error("auto-execute failed", "op", act.Op, "target", target(act), "err", reason)
 			return annotate("[auto: FAILED — " + reason + "]")
 		}
-		a.log.Info("auto-executed", "op", act.Op, "target", target(act))
+		log.Info("auto-executed", "op", act.Op, "target", target(act))
 		return annotate("[auto-executed]")
 	}
 }
@@ -187,7 +189,7 @@ func (a *Auto) runOne(ctx context.Context, inv providers.Investigation, act prov
 // record appends an audit entry for an action that a gate withheld.
 func (a *Auto) record(act providers.Action, d audit.Decision, reason string) {
 	if err := recordAttempt(a.audit, "auto", act, d, reason); err != nil {
-		a.log.Error("audit record not written", "op", act.Op, "target", target(act), "decision", d, "err", err)
+		logging.WithCluster(a.log, act.Cluster).Error("audit record not written", "op", act.Op, "target", target(act), "decision", d, "err", err)
 	}
 }
 

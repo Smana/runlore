@@ -26,6 +26,7 @@ type Notifier interface {
 // it as untrusted like any other model text.
 type ProgressUpdate struct {
 	Title     string         // incident title (untrusted alert text)
+	Cluster   string         // target registry cluster name; empty in single-cluster mode
 	Step      int            // current step (1-based)
 	MaxSteps  int            // step ceiling
 	ToolsUsed map[string]int // investigation tool name → call count so far

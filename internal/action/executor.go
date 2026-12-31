@@ -9,6 +9,7 @@ import (
 	"log/slog"
 
 	"github.com/Smana/runlore/internal/audit"
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/telemetry"
 )
@@ -72,9 +73,10 @@ func NewAuditedExecutor(inner Executor, aud audit.Auditor, opts ...ExecutorOptio
 
 func (e *auditedExecutor) Execute(ctx context.Context, a providers.Action) error {
 	actor := actorFromContext(ctx)
+	log := logging.WithCluster(e.log, a.Cluster)
 	if err := recordAttempt(e.aud, actor, a, audit.DecisionAttempting, ""); err != nil {
 		e.countFailure(ctx)
-		e.log.Error("action refused: it cannot be recorded", "actor", actor, "op", a.Op, "target", target(a), "err", err)
+		log.Error("action refused: it cannot be recorded", "actor", actor, "op", a.Op, "target", target(a), "err", err)
 		return fmt.Errorf("%w: %w", ErrNotRecorded, err)
 	}
 	err := e.inner.Execute(ctx, a)
@@ -85,7 +87,7 @@ func (e *auditedExecutor) Execute(ctx context.Context, a providers.Action) error
 	// The action has run: a lost result is reported, and the attempt stays unanswered.
 	if rerr := recordAttempt(e.aud, actor, a, decision, reason); rerr != nil {
 		e.countFailure(ctx)
-		e.log.Error("action result not recorded", "actor", actor, "op", a.Op, "target", target(a), "result", decision, "err", rerr)
+		log.Error("action result not recorded", "actor", actor, "op", a.Op, "target", target(a), "result", decision, "err", rerr)
 	}
 	return err
 }

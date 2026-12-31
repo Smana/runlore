@@ -117,3 +117,78 @@ func TestHealthSetProbeAndWatchSnapshot(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestHealthLateWatchCallbackAfterClearWatches(t *testing.T) {
+	h := NewHealth([]string{"prod-eu", "prod-us"})
+	h.MarkWatched("prod-eu")
+	h.SetWatch("prod-eu", true)
+
+	snap := h.Snapshot()
+	if !snap["prod-eu"].Watched || !snap["prod-eu"].WatchUp {
+		t.Fatalf("before ClearWatches: prod-eu = %+v, want Watched=true WatchUp=true", snap["prod-eu"])
+	}
+
+	// Leadership loss clears all watches.
+	h.ClearWatches()
+
+	// Late callback from shutting-down informer must NOT resurrect Watched=true or WatchUp=true.
+	h.SetWatch("prod-eu", true)
+	h.SetWatch("prod-us", false)
+
+	snap = h.Snapshot()
+	for _, name := range []string{"prod-eu", "prod-us"} {
+		st := snap[name]
+		if st.Watched || st.WatchUp {
+			t.Fatalf("after ClearWatches + late SetWatch: %s = %+v, want Watched=false WatchUp=false", name, st)
+		}
+	}
+}
+
+func TestHealthWatchEpochDemotionAndReelection(t *testing.T) {
+	h := NewHealth([]string{"prod-eu", "prod-us"})
+
+	// Term 1 starts watches for prod-eu.
+	epoch1 := h.BeginWatches("prod-eu")
+	if epoch1 == 0 {
+		t.Fatal("BeginWatches returned epoch 0")
+	}
+	cb1 := h.WatchCallback(epoch1, "prod-eu")
+	cb1(true)
+	if st := h.Snapshot()["prod-eu"]; !st.Watched || !st.WatchUp {
+		t.Fatalf("term 1 active: prod-eu = %+v, want Watched=true WatchUp=true", st)
+	}
+
+	// Term 1 demoted via ClearWatchesForEpoch; late callback from term 1 is ignored.
+	h.ClearWatchesForEpoch(epoch1)
+	cb1(true)
+	if st := h.Snapshot()["prod-eu"]; st.Watched || st.WatchUp {
+		t.Fatalf("after term 1 demotion + late cb1: prod-eu = %+v, want Watched=false WatchUp=false", st)
+	}
+
+	// Rapid re-election: term 2 begins before term 3 takes over, while term 2's cleanup runs late.
+	epoch2 := h.BeginWatches("prod-eu")
+	cb2 := h.WatchCallback(epoch2, "prod-eu")
+	cb2(true)
+
+	// Term 3 takes over immediately (before term 2's goroutine runs ClearWatchesForEpoch(epoch2)).
+	epoch3 := h.BeginWatches("prod-eu")
+	cb3 := h.WatchCallback(epoch3, "prod-eu")
+
+	// Late cleanup from term 2 must NOT wipe term 3's watched state.
+	h.ClearWatchesForEpoch(epoch2)
+	if st := h.Snapshot()["prod-eu"]; !st.Watched || st.WatchUp {
+		t.Fatalf("after stale ClearWatchesForEpoch(epoch2): prod-eu = %+v, want Watched=true WatchUp=false", st)
+	}
+
+	// Late callback from term 2 must NOT flip term 3's WatchUp to true.
+	cb2(true)
+	if st := h.Snapshot()["prod-eu"]; !st.Watched || st.WatchUp {
+		t.Fatalf("after stale cb2(true): prod-eu = %+v, want Watched=true WatchUp=false", st)
+	}
+
+	// Active term 3 callback updates WatchUp cleanly.
+	cb3(true)
+	if st := h.Snapshot()["prod-eu"]; !st.Watched || !st.WatchUp {
+		t.Fatalf("after active cb3(true): prod-eu = %+v, want Watched=true WatchUp=true", st)
+	}
+}

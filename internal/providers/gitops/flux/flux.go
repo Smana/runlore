@@ -324,6 +324,13 @@ func (p *Provider) Diff(ctx context.Context, c providers.Change) (providers.Diff
 	return p.differ.ForChange(ctx, c)
 }
 
+// watchSlotPreparer is implemented by dynamicReader so WatchFailures can
+// pre-register both Flux CRD watch slots (kustomizations + helmreleases)
+// atomically before starting either informer, preventing startup flicker.
+type watchSlotPreparer interface {
+	prepareWatchSlots(slots ...string)
+}
+
 // WatchFailures watches Flux Kustomizations AND HelmReleases and emits a
 // FailureEvent whenever one is Ready=False (a failed/blocked reconcile). Both are
 // watched because a HelmRelease can fail on its own (image pull, failed hook,
@@ -332,6 +339,9 @@ func (p *Provider) Diff(ctx context.Context, c providers.Change) (providers.Diff
 // The two streams are merged onto one channel, which closes when both watches end
 // or ctx is done.
 func (p *Provider) WatchFailures(ctx context.Context) (<-chan providers.FailureEvent, error) {
+	if prep, ok := p.reader.(watchSlotPreparer); ok {
+		prep.prepareWatchSlots(kustomizationGVR.Resource, helmReleaseGVR.Resource)
+	}
 	ksrc, err := p.reader.WatchKustomizations(ctx)
 	if err != nil {
 		return nil, err

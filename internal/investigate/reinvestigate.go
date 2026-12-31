@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/okf"
 	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/providers"
@@ -89,13 +90,14 @@ func (r *Reinvestigator) pollOnce(ctx context.Context) {
 		// is.Number came from ListIssuesByLabel, so it is an ISSUE iid — the
 		// issue-scoped call is mandatory here, not a stylistic choice: on GitLab a
 		// merge request with the same iid usually also exists and is unrelated.
+		invLog := logging.WithCluster(r.Log, inv.Cluster)
 		if err := r.Forge.CommentOnIssue(ctx, is.Number, reinvestComment(inv)); err != nil {
-			r.Log.Warn("reinvestigate: comment failed", "issue", is.Number, "err", err)
+			invLog.Warn("reinvestigate: comment failed", "issue", is.Number, "err", err)
 			continue
 		}
 		// Move the lifecycle forward and clear the trigger so it isn't re-run every tick.
 		_ = r.Forge.ReplaceLabel(ctx, is.Number, ReinvestigateLabel, "investigating")
-		r.Log.Info("reinvestigated", "issue", is.Number, "confidence", inv.Confidence, "root_causes", len(inv.RootCauses))
+		invLog.Info("reinvestigated", "issue", is.Number, "confidence", inv.Confidence, "root_causes", len(inv.RootCauses))
 	}
 }
 

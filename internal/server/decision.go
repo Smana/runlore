@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/Smana/runlore/internal/action"
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/slackcard"
 	"github.com/Smana/runlore/internal/thread"
@@ -131,11 +132,12 @@ func (s *Server) handleSlackDecision(w http.ResponseWriter, r *http.Request, p s
 	// Slack wants an answer within 3 seconds, and an action can take far longer.
 	started := s.actionDispatcher.Go(r.Context(), func(ctx context.Context) {
 		done, err := s.approvals.Approve(ctx, id, actor)
+		log := logging.WithCluster(s.log, done.Cluster)
 		switch {
 		case errors.Is(err, action.ErrNoPending):
 			private(ctx, "⚠️ "+notPending(err))
 		case err != nil:
-			s.log.Warn("slack approve failed", "id", id, "user", p.User.Username, "err", err)
+			log.Warn("slack approve failed", "id", id, "user", p.User.Username, "err", err)
 			s.postFailure(ctx, p.ResponseURL, id, who, done, err)
 		default:
 			result := "✅ approved by " + who + " — executed: " + actionCode(done)
@@ -143,7 +145,7 @@ func (s *Server) handleSlackDecision(w http.ResponseWriter, r *http.Request, p s
 				result = "✅ approved by " + who + " — opened Draft revert PR for " + actionCode(done) + ": " +
 					slackcard.EscapeMrkdwn(done.Revert.ResultURL)
 			}
-			s.log.Info("slack approval executed", "id", id, "user_id", p.User.ID, "user", p.User.Username, "op", done.Op)
+			log.Info("slack approval executed", "id", id, "user_id", p.User.ID, "user", p.User.Username, "op", done.Op)
 			s.decideCard(ctx, p, id, result)
 		}
 	})

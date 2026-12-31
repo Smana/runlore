@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/ratelimit"
 	"github.com/Smana/runlore/internal/telemetry"
@@ -266,9 +267,10 @@ func (q *Queue) CancelByFingerprint(fp string) bool {
 		return false
 	}
 	title := it.req.Title
+	cluster := it.req.Cluster
 	q.removeLocked(k, it.req)
 	q.mu.Unlock()
-	q.log.Info("incident resolved before investigation started; cancelling queued investigation",
+	logging.WithCluster(q.log, cluster).Info("incident resolved before investigation started; cancelling queued investigation",
 		"fingerprint", fp, "title", title)
 	return true
 }
@@ -587,7 +589,7 @@ func (q *Queue) finish(ctx context.Context, k key, seq uint64, err error) {
 	case why != "":
 		q.giveUp(ctx, req, why, err)
 	case err != nil:
-		q.log.Error("investigation failed; retrying", "title", req.Title, "err", err)
+		logging.WithCluster(q.log, req.Cluster).Error("investigation failed; retrying", "title", req.Title, "err", err)
 	}
 }
 
@@ -601,7 +603,7 @@ func (q *Queue) giveUp(ctx context.Context, r Request, why GiveUp, err error) {
 	if err != nil {
 		attrs = append(attrs, "err", err)
 	}
-	q.log.Error("alert will not be investigated", attrs...)
+	logging.WithCluster(q.log, r.Cluster).Error("alert will not be investigated", attrs...)
 	if q.OnGiveUp != nil {
 		q.OnGiveUp(ctx, r, why)
 	}

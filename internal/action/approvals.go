@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Smana/runlore/internal/audit"
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/providers"
 )
 
@@ -245,15 +246,16 @@ func (a *Approvals) Approve(ctx context.Context, id, actor string) (providers.Ac
 		a.record(actor, act, audit.DecisionDenied, reason)
 		return act, fmt.Errorf("action no longer within policy: %s", reason)
 	}
-	a.log.Info("executing approved action", "id", id, "actor", actor, "op", act.Op, "target", target(act))
+	log := logging.WithCluster(a.log, act.Cluster)
+	log.Info("executing approved action", "id", id, "actor", actor, "op", act.Op, "target", target(act))
 	// attempting/executed/failed are audited at the executor seam (NewAuditedExecutor);
 	// the actor is carried in the context so the record attributes the right approver.
 	if err := a.exec.Execute(ContextWithActor(ctx, actor), act); err != nil {
-		a.log.Error("approved action failed", "id", id, "err", err)
+		log.Error("approved action failed", "id", id, "err", err)
 		return act, err
 	}
 	done = true
-	a.log.Info("approved action executed", "id", id)
+	log.Info("approved action executed", "id", id)
 	return act, nil
 }
 
@@ -295,7 +297,7 @@ func (a *Approvals) record(actor string, act providers.Action, d audit.Decision,
 		r.Target = target(act)
 	}
 	if err := a.audit.Log(r); err != nil {
-		a.log.Error("audit record not written", "actor", actor, "decision", d, "err", err)
+		logging.WithCluster(a.log, act.Cluster).Error("audit record not written", "actor", actor, "decision", d, "err", err)
 	}
 }
 

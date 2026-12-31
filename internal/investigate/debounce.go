@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/telemetry"
 )
@@ -78,16 +79,16 @@ func (d *Debouncer) Debounce(ctx context.Context, r Request, q Enqueuer) {
 		if err != nil {
 			// Re-check failed (transient API error): fall back to enqueuing rather
 			// than silently dropping a possibly-real failure.
-			if d.log != nil {
-				d.log.Debug("gitops-failure debounce re-check errored; enqueuing anyway",
+			if l := logging.WithCluster(d.log, r.Cluster); l != nil {
+				l.Debug("gitops-failure debounce re-check errored; enqueuing anyway",
 					"workload", r.Workload.Ref(), "reason", r.Reason, "err", err)
 			}
 			q.Enqueue(r)
 			return
 		}
 		if !stillFailing {
-			if d.log != nil {
-				d.log.Debug("gitops-failure cleared within debounce window; dropping transient",
+			if l := logging.WithCluster(d.log, r.Cluster); l != nil {
+				l.Debug("gitops-failure cleared within debounce window; dropping transient",
 					"workload", r.Workload.Ref(), "reason", r.Reason, "window", d.window)
 			}
 			if d.metrics != nil {

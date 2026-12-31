@@ -6,6 +6,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net/http"
 	_ "net/http/pprof" //nolint:gosec // G108: pprof is opt-in (RUNLORE_PPROF) and bound to 127.0.0.1 only, never the Service
 	"os"
@@ -458,11 +459,12 @@ func RunServe(version string, args []string) error {
 		if firing != nil {
 			go catchUp(workCtx, firing, ledger, pipe, time.Minute, log)
 		}
+		var watchEpoch uint64
 		if sc.Health != nil {
-			sc.MarkWatchesActive()
+			watchEpoch = sc.MarkWatchesActive()
 			go func() {
 				<-workCtx.Done()
-				sc.MarkWatchesInactive()
+				sc.MarkWatchesInactiveForEpoch(watchEpoch)
 			}()
 			go runProbes(workCtx, sc, clusterProbeInterval, log)
 		}
@@ -470,19 +472,7 @@ func RunServe(version string, args []string) error {
 		// cluster-tagged GitOps watcher; in single-cluster mode RunWatchers
 		// drives the single global watcher source unchanged.
 		if cfg.Clusters.Enabled() {
-			for _, entry := range sc.WatchEntries {
-				gp := sc.WatchGitOps[entry.Name]
-				if gp == nil {
-					continue
-				}
-				deb := BuildFailureDebouncer(cfg, gp, metrics, log)
-				src := gitopssrc.New(gp, entry.Name, entry.Environment)
-				log.Info("watching gitops failures",
-					"cluster", entry.Name,
-					"engine", effectiveEngine(entry.Engine(cfg.GitOps)),
-					"debounce", cfg.Triggers.GitOpsFailures.DebounceWindow())
-				go source.RunWatcher(workCtx, "gitops/"+entry.Name, src, queue, failureDedup, deb, log)
-			}
+			startClusterWatchers(workCtx, cfg, sc, watchEpoch, queue, failureDedup, metrics, log)
 		} else if gitops := sc.WatchGitOps[""]; gitops != nil {
 			deb := BuildFailureDebouncer(cfg, gitops, metrics, log)
 			for _, b := range built {
@@ -723,6 +713,33 @@ func RunServe(version string, args []string) error {
 	}
 	<-drained // wait for the graceful drain to finish before exiting
 	return nil
+}
+
+// startClusterWatchers starts the per-cluster GitOps failure watcher and
+// debouncer for every watched cluster entry in multi-cluster serve mode.
+func startClusterWatchers(
+	workCtx context.Context,
+	cfg *config.Config,
+	sc *servedClusters,
+	watchEpoch uint64,
+	enq investigate.Enqueuer,
+	failureDedup *trigger.Deduper,
+	metrics *telemetry.Metrics,
+	log *slog.Logger,
+) {
+	for _, entry := range sc.WatchEntries {
+		gp := sc.WatchProviderForEpoch(entry.Name, watchEpoch)
+		if gp == nil {
+			continue
+		}
+		deb := BuildFailureDebouncer(cfg, gp, metrics, log)
+		src := gitopssrc.New(gp, entry.Name, entry.Environment)
+		log.Info("watching gitops failures",
+			"cluster", entry.Name,
+			"engine", effectiveEngine(entry.Engine(cfg.GitOps)),
+			"debounce", cfg.Triggers.GitOpsFailures.DebounceWindow())
+		go source.RunWatcher(workCtx, "gitops/"+entry.Name, src, enq, failureDedup, deb, logging.WithCluster(log, entry.Name))
+	}
 }
 
 // mergeBatch turns a coalesced batch into the one request that stands for it.

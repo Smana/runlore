@@ -16,6 +16,7 @@ import (
 	"github.com/Smana/runlore/internal/clusters"
 	"github.com/Smana/runlore/internal/config"
 	"github.com/Smana/runlore/internal/investigate"
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/network/awsvpc"
 	"github.com/Smana/runlore/internal/network/gcpfirewall"
 	"github.com/Smana/runlore/internal/network/hubble"
@@ -68,13 +69,14 @@ func wiredGitopsEngineFor(gp providers.GitOpsProvider, fallbackEngine string) st
 func BuildClusterScope(ctx context.Context, cfg *config.Config, t clusterTarget, roles *clusters.RoleCache, metrics *telemetry.Metrics, log *slog.Logger) (investigate.ClusterScope, providers.GitOpsProvider) {
 	// metrics is threaded for future per-cluster instrumentation.
 	_ = metrics
+	log = logging.WithCluster(log, t.Entry.Name)
 
 	engine := effectiveEngine(t.Entry.Engine(cfg.GitOps))
 	gp := t.GitOps
 	if !t.GitOpsSet && gp == nil && t.Rest != nil {
 		dc, err := dynamic.NewForConfig(t.Rest)
 		if err != nil {
-			log.Warn("dynamic client unavailable; what-changed disabled", "cluster", t.Entry.Name, "err", err)
+			log.Warn("dynamic client unavailable; what-changed disabled", "err", err)
 		} else {
 			gp = BuildGitOpsForEngine(cfg, engine, dc, log)
 		}

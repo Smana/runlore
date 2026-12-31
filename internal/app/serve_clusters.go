@@ -21,7 +21,10 @@ import (
 	"github.com/Smana/runlore/internal/clusters"
 	"github.com/Smana/runlore/internal/config"
 	"github.com/Smana/runlore/internal/investigate"
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/providers"
+	"github.com/Smana/runlore/internal/providers/gitops/argocd"
+	"github.com/Smana/runlore/internal/providers/gitops/flux"
 	"github.com/Smana/runlore/internal/telemetry"
 )
 
@@ -34,6 +37,7 @@ type servedClusters struct {
 	Scopes         investigate.ClusterScopes
 	WatchGitOps    map[string]providers.GitOpsProvider
 	WatchEntries   []config.ClusterEntry
+	watchFactory   map[string]func(onState func(bool)) providers.GitOpsProvider
 	Executor       action.Executor
 	ActionsCluster string
 	LocalKube      *kubernetes.Clientset
@@ -49,16 +53,19 @@ func (sc *servedClusters) ActionsAllowed(cluster string) bool {
 	return sc != nil && sc.ActionsCluster != "" && cluster == sc.ActionsCluster
 }
 
-// MarkWatchesActive marks every entry in WatchEntries as watched on Health.
-// Call this only on the elected leader when watchers start so followers do not
-// emit false-zero runlore_cluster_watch_up series.
-func (sc *servedClusters) MarkWatchesActive() {
+// MarkWatchesActive begins a new leadership watch epoch and marks every entry
+// in WatchEntries as watched on Health. Call this only on the elected leader
+// when watchers start so followers do not emit false-zero
+// runlore_cluster_watch_up series.
+func (sc *servedClusters) MarkWatchesActive() uint64 {
 	if sc == nil || sc.Health == nil {
-		return
+		return 0
 	}
-	for _, entry := range sc.WatchEntries {
-		sc.Health.MarkWatched(entry.Name)
+	names := make([]string, len(sc.WatchEntries))
+	for i, entry := range sc.WatchEntries {
+		names[i] = entry.Name
 	}
+	return sc.Health.BeginWatches(names...)
 }
 
 // MarkWatchesInactive clears watched state when leadership stops so a demoted
@@ -68,6 +75,32 @@ func (sc *servedClusters) MarkWatchesInactive() {
 		return
 	}
 	sc.Health.ClearWatches()
+}
+
+// MarkWatchesInactiveForEpoch clears watched state only if epoch still matches
+// the active watch epoch, preventing a late cleanup from an ended leadership
+// term from wiping out a newly elected term's watches.
+func (sc *servedClusters) MarkWatchesInactiveForEpoch(epoch uint64) {
+	if sc == nil || sc.Health == nil {
+		return
+	}
+	sc.Health.ClearWatchesForEpoch(epoch)
+}
+
+// WatchProviderForEpoch returns a GitOpsProvider for cluster whose watch health
+// callback is bound to epoch, reusing the cluster's dynamic client and differ.
+// Late watch callbacks from an ended leadership term are ignored even across
+// rapid re-election.
+func (sc *servedClusters) WatchProviderForEpoch(cluster string, epoch uint64) providers.GitOpsProvider {
+	if sc == nil {
+		return nil
+	}
+	if sc.watchFactory != nil && sc.Health != nil && epoch != 0 {
+		if makeProvider := sc.watchFactory[cluster]; makeProvider != nil {
+			return makeProvider(sc.Health.WatchCallback(epoch, cluster))
+		}
+	}
+	return sc.WatchGitOps[cluster]
 }
 
 func buildServedClusters(ctx context.Context, cfg *config.Config, metrics *telemetry.Metrics, log *slog.Logger) (*servedClusters, error) {
@@ -124,6 +157,7 @@ func buildServedClustersWith(ctx context.Context, cfg *config.Config, sourcesBas
 	sc := &servedClusters{
 		Scopes:       make(investigate.ClusterScopes, len(cfg.Clusters.Registry)),
 		WatchGitOps:  make(map[string]providers.GitOpsProvider),
+		watchFactory: make(map[string]func(onState func(bool)) providers.GitOpsProvider),
 		LocalKube:    localKube,
 		Health:       health,
 		Breakers:     make(map[string]*clusters.Breaker, len(cfg.Clusters.Registry)),
@@ -172,13 +206,18 @@ func buildServedClustersWith(ctx context.Context, cfg *config.Config, sourcesBas
 				return nil, fmt.Errorf("cluster %q: build watch dynamic client: %w", entry.Name, err)
 			}
 			clusterName := entry.Name
-			sc.WatchGitOps[clusterName] = BuildGitOpsForEngineWithWatchState(
-				cfg,
-				engine,
-				dc,
-				func(up bool) { health.SetWatch(clusterName, up) },
-				log,
-			)
+			clusterLog := logging.WithCluster(log, clusterName)
+			differ := buildGitOpsDiffer(cfg, clusterLog)
+			eng := effectiveEngine(engine)
+			clusterLog.Info("gitops engine", "engine", eng)
+			makeProvider := func(onState func(bool)) providers.GitOpsProvider {
+				if eng == "argocd" {
+					return argocd.New(argocd.NewDynamicReaderWithWatchState(dc, onState), differ)
+				}
+				return flux.New(flux.NewDynamicReaderWithWatchState(dc, onState), differ)
+			}
+			sc.WatchGitOps[clusterName] = makeProvider(func(up bool) { health.SetWatch(clusterName, up) })
+			sc.watchFactory[clusterName] = makeProvider
 			sc.WatchEntries = append(sc.WatchEntries, entry)
 		}
 

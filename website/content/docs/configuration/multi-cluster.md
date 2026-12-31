@@ -47,7 +47,7 @@ Every design choice has a default and follows an established convention where on
 | Target cluster comes from an ordered label list; first present wins; exact match on entry `name` | `cluster_labels: [cluster]` | Alertmanager label routing |
 | Each entry holds connection, auth, `environment`, and its own `cloud:` block; one AWS identity serves both the Kubernetes token and AWS reads | — | kubeconfig field names, snake_case |
 | Cluster resolves before trigger policy; registry `environment` wins; unroutable alerts report only when they would have been investigated | report | — |
-| One isolated, trimmed informer set per cluster on the leader | `watch: true` | client-go per-cluster informers |
+| One isolated, trimmed informer set per cluster on the leader | `gitops.watch: null` (inherits `sources.gitops.enabled`) | client-go per-cluster informers |
 | Cluster mutations only on the `in_cluster` entry; cluster stamped server-side on every action; `revert_pr` works for any cluster | `actions.enabled: false` everywhere | GitOps: the agent advises, a human merges |
 | Scope line in the seed prompt and flag on mixed results; opt-in enforcement where the backend supports it | `scope: hint` | VictoriaMetrics `extra_label`, VictoriaLogs `extra_filters` |
 | KB entries take optional `environments:` and `clusters:`; absent means everywhere | unscoped | Kubernetes: an empty selector matches all |
@@ -266,8 +266,12 @@ reads become investigation gaps while central signals (metrics, logs, Git, KB) s
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `runlore_cluster_up` | observable gauge (`1` or `0`) | `cluster` | Latest `/version` and RBAC probe state for the entry |
-| `runlore_cluster_watch_up` | observable gauge (`1` or `0`) | `cluster` | Whether the entry's GitOps informer watch is healthy |
+| `runlore_cluster_watch_up` | observable gauge (`1` or `0`) | `cluster` | Whether the entry's GitOps informer watch is healthy (emitted only for watched clusters) |
 | `runlore_alerts_unrouted_total` | counter | `reason` (`no_label`, `not_configured`), `reported` (`true`, `false`) | Alerts that failed cluster routing |
+
+In multi-cluster mode, structured logs carry a `cluster` field naming the target registry entry
+across cluster probes, GitOps watchers, investigation lifecycle, progress updates, and notification
+delivery. In single-cluster mode the `cluster` field is omitted.
 
 ### CLI commands
 

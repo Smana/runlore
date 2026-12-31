@@ -18,6 +18,7 @@ import (
 
 	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/kbvalidate"
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/redact"
 	"github.com/Smana/runlore/internal/samecause"
@@ -81,6 +82,11 @@ type Curator struct {
 // Curate applies the three-step gate. It returns the created PR ref, or an empty
 // ref when the finding was coalesced (duplicate) or dropped (below the bar).
 func (c *Curator) Curate(ctx context.Context, inv providers.Investigation) (providers.Ref, error) {
+	if inv.Cluster != "" {
+		scoped := *c
+		scoped.Log = logging.WithCluster(c.Log, inv.Cluster)
+		c = &scoped
+	}
 	// A recall is a match against an existing entry — not novel; never re-curate it
 	// (chat delivery still happens upstream). Avoids drafting near-duplicate PRs.
 	if inv.Recalled {
