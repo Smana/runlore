@@ -77,11 +77,13 @@ kubectl -n runlore logs deploy/runlore | grep 'clientset unavailable'
   and **nothing else** — no `pods/log` at cluster scope.
 - **`pod_logs` is namespace-restricted at two layers**, because raw log bodies can carry secrets/PII
   that would otherwise flow straight to the LLM: a namespaced RBAC Role scoped to
-  `rbac.controllerLogNamespaces` (chart default `[flux-system]`), and an app-layer allowlist
+  `rbac.controllerLogNamespaces` (chart default `[flux-system]`), and a strict app-layer allowlist
   (`config.investigation.pod_log_namespaces`) enforced *before* the cluster is even queried — a
-  request for any other namespace is rejected at the app layer, not just denied by RBAC. The chart
-  auto-defaults the app-layer allowlist to the RBAC namespace list, so the two stay in sync unless you
-  override one.
+  request for any namespace outside the list is rejected at the app layer, not just denied by RBAC
+  (setting `[]` omits the tool completely; omitting/`null` falls back to the incident namespace only).
+  The chart auto-defaults the app-layer allowlist to `rbac.controllerLogNamespaces`, so the two stay in
+  sync unless you override one (installs with out-of-band `pods/log` RBAC in other namespaces should
+  add them to `config.investigation.pod_log_namespaces`).
 - **Remote-cluster RBAC uses the `runlore-reader` Helm chart** (`deploy/helm/runlore-reader`). It
   installs the same read-only `ClusterRole` rules as the main chart (no `secrets`, no `configmaps`),
   a `ClusterRoleBinding` (default subject: `Group` `runlore-reader`), namespaced `pods/log` `Role`s

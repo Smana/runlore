@@ -9,9 +9,12 @@ data:
     {{- /*
       Render the agent config verbatim from .Values.config, with two chart-level
       defaults applied only when the operator has NOT set the corresponding key:
-      1. investigation.pod_log_namespaces tracks rbac.controllerLogNamespaces so
-         the app-layer allowlist ({incident namespace} ∪ this list) stays in sync
-         with the pods/log RBAC scope.
+      1. investigation.pod_log_namespaces tracks rbac.controllerLogNamespaces.
+         A non-nil pod_log_namespaces list is strictly enforced (only those
+         namespaces are allowed; [] disables pod_logs completely; null/omitted
+         falls back to the incident namespace only), so tracking
+         rbac.controllerLogNamespaces by default keeps the app guard aligned
+         with RBAC and prevents doomed pods/log calls.
       2. gitops.mirror.dir defaults to <catalog.mountPath>/.mirrors when a
          writable PVC backs the catalog path (persistence.enabled &&
          !catalog.configMap), preserving bare mirrors across pod restarts. An

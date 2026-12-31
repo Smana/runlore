@@ -39,25 +39,29 @@ type Tool interface {
 }
 
 // incidentScoped is implemented by tools that must be bound to the incident's own
-// namespace before use (currently pod_logs, whose namespace allowlist includes the
-// incident namespace). The loop calls this per investigation when assembling tools,
-// since a single LoopInvestigator instance serves many requests. A tool not
-// implementing this interface is used unchanged.
+// namespace before use (currently pod_logs when AllowedNamespaces is nil, and
+// source_diff for its per-investigation budget). The loop calls this per
+// investigation when assembling tools, since a single LoopInvestigator instance
+// serves many requests. A tool not implementing this interface is used unchanged.
 type incidentScoped interface {
 	withIncidentNamespace(ns string) Tool
 }
 
 // scopeTools binds any incident-scoped tools to this investigation's namespace,
-// returning a fresh slice so the shared li.Tools is never mutated. Non-scoped tools
-// pass through unchanged.
+// omits tools disabled for this configuration (e.g. pod_logs with an explicit
+// empty allowlist), and returns a fresh slice so the shared li.Tools is never
+// mutated. Non-scoped tools pass through unchanged.
 func scopeTools(tools []Tool, incidentNamespace string) []Tool {
-	scoped := make([]Tool, len(tools))
-	for i, t := range tools {
-		if s, ok := t.(incidentScoped); ok {
-			scoped[i] = s.withIncidentNamespace(incidentNamespace)
+	scoped := make([]Tool, 0, len(tools))
+	for _, t := range tools {
+		if p, ok := t.(PodLogsTool); ok && p.disabled() {
 			continue
 		}
-		scoped[i] = t
+		if s, ok := t.(incidentScoped); ok {
+			scoped = append(scoped, s.withIncidentNamespace(incidentNamespace))
+			continue
+		}
+		scoped = append(scoped, t)
 	}
 	return scoped
 }
@@ -93,7 +97,7 @@ func submitFindingsSpec() providers.ToolSpec {
 "unresolved":{"type":"array","items":{"type":"string"},"description":"genuine open questions only a human can answer - put tool or data limitations in data_gaps instead"},
 "verdict":{"type":"string","enum":["no_action","action_suggested","action_required","inconclusive"],"description":"actionability for the on-call: no_action (benign/self-healed/synthetic, nothing to fix; NOT a false positive caused by a rule/config defect in Git), action_suggested (a human should follow the next steps), action_required (live impact needing prompt action), inconclusive (you genuinely could not determine the cause, and data_gaps/unresolved say what blocked you). A recurrence of a fault you DID identify is NOT inconclusive - naming a known cause again is still a conclusion, so restate it with the actionability verdict it deserves. The converse also holds: if you could not name the failing resource or the cause THIS time, the verdict is inconclusive however sure you are of everything around it - do not report a high-confidence action_suggested whose actual finding is that you could not identify what failed"},
 "ruled_out":{"type":"array","items":{"type":"string"},"description":"hypotheses you considered and REJECTED, one line each naming the disproving evidence"},
-"data_gaps":{"type":"array","items":{"type":"string"},"description":"signals you could not obtain (tool errors, RBAC denials, truncated output) that limited the investigation - data limitations, NOT questions for a human. State the tool you called and the ACTUAL error it returned. Do NOT speculate about a cause you did not verify: if a metrics query returned nothing, call discover_metrics before claiming a metric or its name is absent; if a logs query returned nothing, call discover_log_fields; if a tool was refused, report the refusal rather than guessing why. An empty result is not evidence that the data does not exist."},
+"data_gaps":{"type":"array","items":{"type":"string"},"description":"signals you could not obtain (tool errors, RBAC denials, truncated output) - data limitations, NOT questions for a human. Name the tool and ACTUAL error. Omit pod_logs RBAC/allowlist refusals if query_logs or logs_error_summary succeeded for that namespace (brief note in evidence/reasoning at most). Do NOT speculate: on empty metrics call discover_metrics; on empty logs call discover_log_fields; on refusal state the refusal, don't guess why. Empty results do not prove absence."},
 "actions":{"type":"array","description":"proposed remediations; prefer reversible, low-blast-radius","items":{"type":"object","properties":{
 "description":{"type":"string"},"op":{"type":"string","enum":` + opEnumJSON() + `,"description":"executable op; omit for suggestion"},
 "change_ref":{"type":"string"},

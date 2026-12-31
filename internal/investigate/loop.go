@@ -951,6 +951,7 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 				inv.Actions[i].Cluster = req.Cluster
 			}
 			attachProvenance(&inv, observedChangesFrom(ctx), li.HostStyles)
+			inv.DataGaps = dropCoveredPodLogDataGaps(ctx, inv.DataGaps)
 			// A submission produced only because the final step asked for it is a
 			// degraded verdict, not a genuine resolution — label it distinctly (mirrors
 			// the "budget_exceeded" convention) so the completed-total metric separates

@@ -603,6 +603,12 @@ func (t QueryLogsTool) Call(ctx context.Context, args string) (string, error) {
 	if len(lines) == 0 {
 		return noLogLinesMatched + limitNote(ctx, t.Namespaces), nil
 	}
+	explicitNS := in.Namespace
+	if in.Query != "" {
+		// buildLogsQLWith ignores structured params when a raw query is given.
+		explicitNS = ""
+	}
+	recordCollectorLogsOK(ctx, queryLogsCoveredNamespaces(explicitNS, lines, t.Fields)...)
 	var b strings.Builder
 	renderLogLinesWith(&b, lines, "more lines", t.Fields)
 	if sc, ok := signalscope.From(ctx); ok {
@@ -657,4 +663,39 @@ func limitNote(ctx context.Context, configured []string) string {
 		return ""
 	}
 	return " (only these namespaces were searched: " + strings.Join(namespaces, ", ") + ")"
+}
+
+// logNamespaceFieldKeys lists common collector field names carrying a Kubernetes
+// namespace on returned log lines, checked alongside the configured NamespaceField.
+var logNamespaceFieldKeys = []string{
+	"namespace",
+	"k8s_namespace_name",
+	"kubernetes_namespace",
+	"kubernetes.pod_namespace",
+	"kubernetes.namespace",
+	"k8s.namespace.name",
+}
+
+func queryLogsCoveredNamespaces(explicitNS string, lines providers.LogResult, fields LogFields) []string {
+	resolvedField := fields.resolved().NamespaceField
+	var out []string
+	if explicitNS != "" {
+		out = append(out, explicitNS)
+	}
+	for _, l := range lines {
+		if len(l.Fields) == 0 {
+			continue
+		}
+		if resolvedField != "" {
+			if v := l.Fields[resolvedField]; v != "" {
+				out = append(out, v)
+			}
+		}
+		for _, k := range logNamespaceFieldKeys {
+			if v := l.Fields[k]; v != "" {
+				out = append(out, v)
+			}
+		}
+	}
+	return out
 }
