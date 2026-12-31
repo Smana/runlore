@@ -246,12 +246,25 @@ const (
 // a second cloud; GCP is nested, matching the per-provider blocks Network already
 // uses in this file. New clouds nest.
 type Cloud struct {
-	Provider    string `yaml:"provider"`     // "" (disabled) | "aws" | "gcp"
-	Region      string `yaml:"region"`       // AWS only: e.g. eu-west-3 (default: AWS_REGION / IMDS)
-	ClusterName string `yaml:"cluster_name"` // AWS only: EKS cluster name, scopes nodegroup/ASG queries
-	RoleARN     string `yaml:"role_arn"`     // AWS only: IAM role ARN to assume (used by clusters.registry entries)
+	Provider    string           `yaml:"provider"`     // "" (disabled) | "aws" | "gcp"
+	Region      string           `yaml:"region"`       // AWS only: e.g. eu-west-3 (default: AWS_REGION / IMDS)
+	ClusterName string           `yaml:"cluster_name"` // AWS only: EKS cluster name, scopes nodegroup/ASG queries
+	RoleARN     string           `yaml:"role_arn"`     // AWS only: IAM role ARN to assume (used by clusters.registry entries)
+	CloudTrail  CloudTrailConfig `yaml:"cloudtrail"`   // AWS only: CloudTrail noise exclusions
 
 	GCP GCPCloudCfg `yaml:"gcp"` // when provider=gcp
+}
+
+// CloudTrailConfig configures client-side noise exclusions for AWS CloudTrail
+// LookupEvents queries (cloud_what_changed). Both lists default empty, keeping
+// existing installs unchanged.
+type CloudTrailConfig struct {
+	ExcludeEventNames []string `yaml:"exclude_event_names"`
+	ExcludePrincipals []string `yaml:"exclude_principals"`
+}
+
+func (c CloudTrailConfig) isEmpty() bool {
+	return len(c.ExcludeEventNames) == 0 && len(c.ExcludePrincipals) == 0
 }
 
 // GCPCloudCfg configures the GCP cloud context provider. EVERY field is optional: on

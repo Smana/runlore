@@ -51,6 +51,64 @@ func TestGCPRejectsTheAWSOnlyFlatKeys(t *testing.T) {
 			name:  "cloud context off is not validated at all",
 			cloud: Cloud{ClusterName: "leftover"},
 		},
+		{
+			name: "cloudtrail exclude_event_names under gcp is rejected",
+			cloud: Cloud{
+				Provider:   CloudGCP,
+				CloudTrail: CloudTrailConfig{ExcludeEventNames: []string{"PutMetricAlarm"}},
+			},
+			wantErr: true, wantSub: "cloud.cloudtrail",
+		},
+		{
+			name: "cloudtrail exclude_principals under gcp is rejected",
+			cloud: Cloud{
+				Provider:   CloudGCP,
+				CloudTrail: CloudTrailConfig{ExcludePrincipals: []string{"karpenter-*"}},
+			},
+			wantErr: true, wantSub: "cloud.cloudtrail",
+		},
+		{
+			name: "aws cloudtrail valid exclusions are accepted",
+			cloud: Cloud{
+				Provider: CloudAWS,
+				CloudTrail: CloudTrailConfig{
+					ExcludeEventNames: []string{"PutMetricAlarm", "CreateTags"},
+					ExcludePrincipals: []string{"karpenter-*", "external-dns-?"},
+				},
+			},
+		},
+		{
+			name: "aws cloudtrail empty event name is rejected",
+			cloud: Cloud{
+				Provider:   CloudAWS,
+				CloudTrail: CloudTrailConfig{ExcludeEventNames: []string{"PutMetricAlarm", ""}},
+			},
+			wantErr: true, wantSub: "cloud.cloudtrail.exclude_event_names[1]",
+		},
+		{
+			name: "aws cloudtrail whitespace-only event name is rejected",
+			cloud: Cloud{
+				Provider:   CloudAWS,
+				CloudTrail: CloudTrailConfig{ExcludeEventNames: []string{"   \t"}},
+			},
+			wantErr: true, wantSub: "cloud.cloudtrail.exclude_event_names[0]",
+		},
+		{
+			name: "aws cloudtrail empty principal pattern is rejected",
+			cloud: Cloud{
+				Provider:   CloudAWS,
+				CloudTrail: CloudTrailConfig{ExcludePrincipals: []string{"   "}},
+			},
+			wantErr: true, wantSub: "cloud.cloudtrail.exclude_principals[0]",
+		},
+		{
+			name: "aws cloudtrail invalid glob pattern is rejected",
+			cloud: Cloud{
+				Provider:   CloudAWS,
+				CloudTrail: CloudTrailConfig{ExcludePrincipals: []string{"karpenter-*", "[unclosed"}},
+			},
+			wantErr: true, wantSub: "cloud.cloudtrail.exclude_principals[1]",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := validateCloud(tc.cloud)

@@ -4,6 +4,7 @@ package config
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -424,6 +425,39 @@ func TestClustersValidate(t *testing.T) {
 			wantErrs: []string{"clusters.registry[0].cloud.role_arn"},
 		},
 		{
+			name: "entry gcp cloud with cloudtrail rejected",
+			yaml: `clusters:
+  registry:
+    - name: gke-a
+      environment: production
+      auth: {type: in_cluster}
+      cloud:
+        provider: gcp
+        cloudtrail:
+          exclude_event_names: [PutMetricAlarm]
+`,
+			wantErrs: []string{"clusters.registry[0].cloud.cloudtrail"},
+		},
+		{
+			name: "entry aws cloud with invalid cloudtrail glob rejected",
+			yaml: strings.Replace(
+				validEKSClusterYAML,
+				"        role_arn: arn:aws:iam::111122223333:role/runlore-reader\n",
+				"        role_arn: arn:aws:iam::111122223333:role/runlore-reader\n        cloudtrail:\n          exclude_principals: [\"[unclosed\"]\n",
+				1,
+			),
+			wantErrs: []string{"clusters.registry[0].cloud.cloudtrail.exclude_principals[0]"},
+		},
+		{
+			name: "entry aws cloud with valid cloudtrail accepted",
+			yaml: strings.Replace(
+				validEKSClusterYAML,
+				"        role_arn: arn:aws:iam::111122223333:role/runlore-reader\n",
+				"        role_arn: arn:aws:iam::111122223333:role/runlore-reader\n        cloudtrail:\n          exclude_event_names: [CreateTags]\n          exclude_principals: [\"karpenter-*\"]\n",
+				1,
+			),
+		},
+		{
 			name: "top-level gcp cloud with role_arn rejected",
 			yaml: `cloud:
   provider: gcp
@@ -641,28 +675,58 @@ func TestClustersDefaults(t *testing.T) {
 		t.Errorf("mutating LogsScope() mutated config: %v", scoped.Scope.Logs)
 	}
 
-	top := Cloud{Provider: CloudAWS, Region: "eu-west-1"}
+	top := Cloud{
+		Provider: CloudAWS,
+		Region:   "eu-west-1",
+		CloudTrail: CloudTrailConfig{
+			ExcludeEventNames: []string{"CreateTags"},
+			ExcludePrincipals: []string{"karpenter-*"},
+		},
+	}
 	if got := (ClusterEntry{Auth: ClusterAuth{Type: ClusterAuthEKS}}).CloudFor(top); got != nil {
 		t.Errorf("eks with nil Cloud CloudFor(top) = %+v, want nil", got)
 	}
 	gotInCluster := (ClusterEntry{Auth: ClusterAuth{Type: ClusterAuthInCluster}}).CloudFor(top)
-	if gotInCluster == nil || *gotInCluster != top {
+	if gotInCluster == nil || !reflect.DeepEqual(*gotInCluster, top) {
 		t.Errorf("in_cluster CloudFor(top) = %+v, want %+v", gotInCluster, top)
+	}
+	gotInCluster.CloudTrail.ExcludeEventNames[0] = "MutatedEvent"
+	gotInCluster.CloudTrail.ExcludePrincipals[0] = "mutated-*"
+	if top.CloudTrail.ExcludeEventNames[0] != "CreateTags" {
+		t.Errorf("mutating CloudFor(top) ExcludeEventNames mutated top: %v", top.CloudTrail.ExcludeEventNames)
+	}
+	if top.CloudTrail.ExcludePrincipals[0] != "karpenter-*" {
+		t.Errorf("mutating CloudFor(top) ExcludePrincipals mutated top: %v", top.CloudTrail.ExcludePrincipals)
 	}
 	if got := (ClusterEntry{Auth: ClusterAuth{Type: ClusterAuthInCluster}}).CloudFor(Cloud{}); got != nil {
 		t.Errorf("in_cluster CloudFor(empty) = %+v, want nil", got)
 	}
-	override := &Cloud{Provider: CloudGCP, Region: "europe-west1", GCP: GCPCloudCfg{Project: "p1"}}
+	override := &Cloud{
+		Provider: CloudAWS,
+		Region:   "eu-central-1",
+		CloudTrail: CloudTrailConfig{
+			ExcludeEventNames: []string{"PutMetricAlarm"},
+			ExcludePrincipals: []string{"external-dns-*"},
+		},
+	}
 	gotOverride := (ClusterEntry{Auth: ClusterAuth{Type: ClusterAuthInCluster}, Cloud: override}).CloudFor(top)
-	if gotOverride == nil || *gotOverride != *override {
+	if gotOverride == nil || !reflect.DeepEqual(*gotOverride, *override) {
 		t.Errorf("explicit Cloud CloudFor(top) = %+v, want %+v", gotOverride, override)
 	}
 	if gotOverride == override {
 		t.Error("explicit Cloud CloudFor(top) returned pointer to original Cloud; want defensive copy")
 	}
 	gotOverride.Region = "mutated"
-	if override.Region != "europe-west1" {
+	gotOverride.CloudTrail.ExcludeEventNames[0] = "MutatedEvent"
+	gotOverride.CloudTrail.ExcludePrincipals[0] = "mutated-*"
+	if override.Region != "eu-central-1" {
 		t.Errorf("mutating CloudFor(top) result mutated entry.Cloud: Region = %q", override.Region)
+	}
+	if override.CloudTrail.ExcludeEventNames[0] != "PutMetricAlarm" {
+		t.Errorf("mutating CloudFor(top) ExcludeEventNames mutated entry.Cloud: %v", override.CloudTrail.ExcludeEventNames)
+	}
+	if override.CloudTrail.ExcludePrincipals[0] != "external-dns-*" {
+		t.Errorf("mutating CloudFor(top) ExcludePrincipals mutated entry.Cloud: %v", override.CloudTrail.ExcludePrincipals)
 	}
 	if got := (ClusterEntry{Auth: ClusterAuth{Type: ClusterAuthInCluster}, Cloud: &Cloud{}}).CloudFor(top); got != nil {
 		t.Errorf("in_cluster with empty explicit Cloud CloudFor(top) = %+v, want nil", got)

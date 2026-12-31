@@ -134,10 +134,14 @@ func (e ClusterEntry) CloudFor(top Cloud) *Cloud {
 			return nil
 		}
 		cp := *e.Cloud
+		cp.CloudTrail.ExcludeEventNames = slices.Clone(cp.CloudTrail.ExcludeEventNames)
+		cp.CloudTrail.ExcludePrincipals = slices.Clone(cp.CloudTrail.ExcludePrincipals)
 		return &cp
 	}
 	if e.Auth.Type == ClusterAuthInCluster && top.Provider != "" {
 		cp := top
+		cp.CloudTrail.ExcludeEventNames = slices.Clone(cp.CloudTrail.ExcludeEventNames)
+		cp.CloudTrail.ExcludePrincipals = slices.Clone(cp.CloudTrail.ExcludePrincipals)
 		return &cp
 	}
 	return nil

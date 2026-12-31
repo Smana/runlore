@@ -76,7 +76,11 @@ kubectl -n runlore logs deploy/runlore | grep -E 'tool=cloud_'
   `autoscaling:DescribeScalingActivities`, `eks:DescribeNodegroup`, `eks:ListNodegroups`. No mutating
   action is ever called.
 - CloudTrail results are capped (25 events by default) so a noisy account doesn't flood the model's
-  context.
+  context. On busy clusters where routine controller churn (for example Karpenter or load-balancer
+  controllers) crowds out relevant events, configure `cloud.cloudtrail.exclude_event_names` and
+  `cloud.cloudtrail.exclude_principals` (also supported per-cluster under
+  `clusters.registry[].cloud.cloudtrail`) to page past excluded noise up to the 25-event / 20-page
+  cap — see [Configuration → `cloud`]({{< relref "/docs/configuration/configuration.md#cloud--aws--gcp-control-plane" >}}).
 - If the AWS client fails to build (bad region, no reachable credential chain), RunLore logs a warning
   and disables the cloud tools rather than failing startup — the investigation loop still runs without
   them.

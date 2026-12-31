@@ -55,4 +55,38 @@ func TestCloudAWSFlatFieldsStillParse(t *testing.T) {
 	if c.Cloud.Provider != CloudAWS || c.Cloud.Region != "eu-west-3" || c.Cloud.ClusterName != "prod" {
 		t.Errorf("flat AWS fields did not round-trip: %+v", c.Cloud)
 	}
+	if len(c.Cloud.CloudTrail.ExcludeEventNames) != 0 || len(c.Cloud.CloudTrail.ExcludePrincipals) != 0 {
+		t.Errorf("expected empty cloudtrail defaults, got %+v", c.Cloud.CloudTrail)
+	}
+}
+
+// TestCloudAWSCloudTrailExclusionsRoundTrip verifies YAML unmarshaling of
+// cloud.cloudtrail.exclude_event_names and exclude_principals.
+func TestCloudAWSCloudTrailExclusionsRoundTrip(t *testing.T) {
+	in := `cloud:
+  provider: aws
+  region: eu-west-3
+  cluster_name: prod
+  cloudtrail:
+    exclude_event_names:
+      - PutMetricAlarm
+      - CreateTags
+    exclude_principals:
+      - "karpenter-*"
+      - "eks-node-*"
+`
+	var c Config
+	if err := yaml.Unmarshal([]byte(in), &c); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(c.Cloud.CloudTrail.ExcludeEventNames) != 2 ||
+		c.Cloud.CloudTrail.ExcludeEventNames[0] != "PutMetricAlarm" ||
+		c.Cloud.CloudTrail.ExcludeEventNames[1] != "CreateTags" {
+		t.Errorf("exclude_event_names = %v, want [PutMetricAlarm CreateTags]", c.Cloud.CloudTrail.ExcludeEventNames)
+	}
+	if len(c.Cloud.CloudTrail.ExcludePrincipals) != 2 ||
+		c.Cloud.CloudTrail.ExcludePrincipals[0] != "karpenter-*" ||
+		c.Cloud.CloudTrail.ExcludePrincipals[1] != "eks-node-*" {
+		t.Errorf("exclude_principals = %v, want [karpenter-* eks-node-*]", c.Cloud.CloudTrail.ExcludePrincipals)
+	}
 }

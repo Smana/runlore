@@ -1232,7 +1232,11 @@ func wireCloudProviderFor(ctx context.Context, c config.Cloud, roles *clusters.R
 			if err != nil {
 				return nil, err
 			}
-			return awscloud.NewWithConfig(awsCfg, c.ClusterName), nil
+			return awscloud.NewWithConfig(
+				awsCfg,
+				c.ClusterName,
+				awscloud.WithCloudTrailExclusions(c.CloudTrail.ExcludeEventNames, c.CloudTrail.ExcludePrincipals),
+			), nil
 		},
 		config.CloudGCP: func() (providers.CloudProvider, error) {
 			return newGCPCloud(ctx, c.GCP, nodeLookupFor(cr), log)

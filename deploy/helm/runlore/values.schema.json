@@ -732,6 +732,43 @@
         "cloud": {
           "additionalProperties": false,
           "properties": {
+            "cloudtrail": {
+              "additionalProperties": false,
+              "properties": {
+                "exclude_event_names": {
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "exclude_principals": {
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "cluster_name": {
               "type": [
                 "string",
@@ -927,6 +964,43 @@
                   "cloud": {
                     "additionalProperties": false,
                     "properties": {
+                      "cloudtrail": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "exclude_event_names": {
+                            "items": {
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean",
+                                "null"
+                              ]
+                            },
+                            "type": [
+                              "array",
+                              "null"
+                            ]
+                          },
+                          "exclude_principals": {
+                            "items": {
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean",
+                                "null"
+                              ]
+                            },
+                            "type": [
+                              "array",
+                              "null"
+                            ]
+                          }
+                        },
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
                       "cluster_name": {
                         "type": [
                           "string",

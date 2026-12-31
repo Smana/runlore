@@ -8,6 +8,7 @@ package aws
 
 import (
 	"context"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -42,12 +43,48 @@ type eksAPI interface {
 
 // Client is the AWS cloud provider.
 type Client struct {
-	ct          cloudTrailAPI
-	ec2         ec2API
-	asg         asgAPI
-	eks         eksAPI
-	clusterName string // EKS cluster name, used to scope queries (tag/nodegroup)
-	maxEvents   int    // cap on CloudTrail events rendered
+	ct                cloudTrailAPI
+	ec2               ec2API
+	asg               asgAPI
+	eks               eksAPI
+	clusterName       string          // EKS cluster name, used to scope queries (tag/nodegroup)
+	maxEvents         int             // cap on CloudTrail events rendered
+	excludeEventNames map[string]bool // exact CloudTrail event names to skip
+	excludePrincipals []string        // path.Match globs matched against principal/role candidates
+}
+
+// Option configures an AWS Client.
+type Option func(*Client)
+
+// WithCloudTrailExclusions configures client-side CloudTrail noise exclusions.
+// Events whose EventName matches any entry in eventNames (exact match) or whose
+// principal/role matches any path.Match glob in principals are skipped while
+// paging CloudTrail LookupEvents.
+func WithCloudTrailExclusions(eventNames, principals []string) Option {
+	return func(c *Client) {
+		if len(eventNames) > 0 {
+			m := make(map[string]bool, len(eventNames))
+			for _, name := range eventNames {
+				if name = strings.TrimSpace(name); name != "" {
+					m[name] = true
+				}
+			}
+			if len(m) > 0 {
+				c.excludeEventNames = m
+			}
+		}
+		if len(principals) > 0 {
+			p := make([]string, 0, len(principals))
+			for _, pat := range principals {
+				if pat = strings.TrimSpace(pat); pat != "" {
+					p = append(p, pat)
+				}
+			}
+			if len(p) > 0 {
+				c.excludePrincipals = p
+			}
+		}
+	}
 }
 
 // defaultMaxEvents is the shared cross-cloud budget; see providers.DefaultCloudMaxEvents
@@ -56,23 +93,23 @@ const defaultMaxEvents = providers.DefaultCloudMaxEvents
 
 // New builds a Client from the default AWS credential chain (Pod Identity / IRSA /
 // env / profile). region may be empty (resolved from the environment/IMDS).
-func New(ctx context.Context, region, clusterName string) (*Client, error) {
-	opts := []func(*config.LoadOptions) error{}
+func New(ctx context.Context, region, clusterName string, opts ...Option) (*Client, error) {
+	loadOpts := []func(*config.LoadOptions) error{}
 	if region != "" {
-		opts = append(opts, config.WithRegion(region))
+		loadOpts = append(loadOpts, config.WithRegion(region))
 	}
-	cfg, err := config.LoadDefaultConfig(ctx, opts...)
+	cfg, err := config.LoadDefaultConfig(ctx, loadOpts...)
 	if err != nil {
 		return nil, err
 	}
-	return NewWithConfig(cfg, clusterName), nil
+	return NewWithConfig(cfg, clusterName, opts...), nil
 }
 
 // NewWithConfig builds a Client from a pre-configured aws.Config (for example,
 // one carrying an assumed role's credential provider). clusterName scopes EKS
 // queries to that cluster.
-func NewWithConfig(cfg aws.Config, clusterName string) *Client {
-	return &Client{
+func NewWithConfig(cfg aws.Config, clusterName string, opts ...Option) *Client {
+	c := &Client{
 		ct:          cloudtrail.NewFromConfig(cfg),
 		ec2:         ec2.NewFromConfig(cfg),
 		asg:         autoscaling.NewFromConfig(cfg),
@@ -80,6 +117,12 @@ func NewWithConfig(cfg aws.Config, clusterName string) *Client {
 		clusterName: clusterName,
 		maxEvents:   defaultMaxEvents,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(c)
+		}
+	}
+	return c
 }
 
 var _ providers.CloudProvider = (*Client)(nil)
