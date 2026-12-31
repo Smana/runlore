@@ -20,6 +20,8 @@ For a **multi-cluster** install, configure `clusters.registry` instead: each ent
 cluster's endpoint, CA, and auth (`in_cluster`, `eks`, `bearer_token_file`, or `kubeconfig`), and
 RunLore builds an isolated set of cluster tools per entry. Without `clusters.registry`, behaviour is
 unchanged; with it, only listed clusters are ever read (fail-closed). See
+[Multi-Cluster Architecture]({{< relref "/docs/concepts/multi-cluster/index.md" >}}) for the
+hub-and-spoke isolation model and
 [Multi-cluster]({{< relref "/docs/configuration/multi-cluster.md" >}}) for the registry schema,
 routing rules, and per-auth setup.
 
