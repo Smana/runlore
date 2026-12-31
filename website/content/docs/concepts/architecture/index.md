@@ -20,6 +20,11 @@ one-glance summary; this is the source-of-truth detail.)
 - **Learn** — the curator opens a KB pull request; once a human merges it, the catalog re-indexes and
   feeds **instant recall** back into the loop, while the outcome ledger's decay weights future recall.
 
+> **Running across many clusters?** See
+> [Multi-Cluster Architecture]({{< relref "/docs/concepts/multi-cluster/index.md" >}}) for the
+> hub-and-spoke topology, agentless `runlore-reader` spokes, fail-closed cluster routing,
+> `ClusterScope` / `signalscope` isolation, and cross-cluster learning.
+
 ## Extensibility — adding a source or a notifier
 
 Event **sources** and chat **notifiers** are pluggable through two symmetric registries. The core owns

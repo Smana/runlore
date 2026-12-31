@@ -12,6 +12,9 @@ guides — [Integrations]({{< relref "/docs/integrations/_index.md" >}}) and
   three pillars (React, Investigate, Learn), and the autonomy ladder. Start here.
 - **[Architecture]({{< relref "/docs/concepts/architecture/index.md" >}})** — the same flow as a
   diagram, with the read-only boundary drawn on it.
+- **[Multi-Cluster Architecture]({{< relref "/docs/concepts/multi-cluster/index.md" >}})** — how
+  one hub RunLore control plane investigates many spoke clusters without spoke agents, isolating
+  per-cluster scopes while sharing one environment-scoped knowledge base.
 - **[Learning Loop]({{< relref "learning-loop.md" >}})** — the heart of it: how a verified finding
   becomes recallable knowledge, how recall is kept trustworthy, and what makes a wrong entry decay
   instead of persisting.

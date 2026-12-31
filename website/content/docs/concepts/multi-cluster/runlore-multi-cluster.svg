@@ -1,0 +1,405 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1480 1168" width="1480" height="1168" role="img" aria-label="RunLore Multi-Cluster Architecture — single hub control plane, zero spoke agents, fail-closed routing, per-cluster isolation, and shared environment-scoped learning" style="background: transparent; color-scheme: light dark;">
+  <defs>
+    <style>
+      text { font-family: Helvetica, Arial, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .bg { fill: #ffffff; fill: light-dark(#ffffff, #121212); }
+
+      /* Typography */
+      .doc-title { fill: #1e293b; fill: light-dark(#1e293b, #e2e8f0); font-size: 24px; font-weight: 700; }
+      .doc-sub { fill: #475569; fill: light-dark(#475569, #94a3b8); font-size: 13.5px; font-weight: 400; }
+      .zone-title { fill: #1e293b; fill: light-dark(#1e293b, #e2e8f0); font-size: 15.5px; font-weight: 700; }
+      .card-title { fill: #1e293b; fill: light-dark(#1e293b, #e2e8f0); font-size: 13.5px; font-weight: 700; }
+      .card-title-lg { fill: #1e293b; fill: light-dark(#1e293b, #f1f5f9); font-size: 15px; font-weight: 700; }
+      .card-body { fill: #334155; fill: light-dark(#334155, #cbd5e1); font-size: 12px; font-weight: 400; }
+      .card-muted { fill: #475569; fill: light-dark(#475569, #94a3b8); font-size: 11.5px; font-weight: 400; }
+      .edge-lbl { fill: #334155; fill: light-dark(#334155, #cbd5e1); font-size: 11px; font-weight: 600; }
+      .edge-bg { fill: #ffffff; fill: light-dark(#ffffff, #121212); }
+
+      /* Zone fills and strokes — exact RunLore architecture palette */
+      .z-indigo { fill: #e0e7ff; fill: light-dark(#e0e7ff, #1f263a); stroke: #6366f1; stroke: light-dark(#6366f1, #8285fc); stroke-width: 1.5; }
+      .z-amber  { fill: #fef3c7; fill: light-dark(#fef3c7, #271e00); stroke: #f59e0b; stroke: light-dark(#f59e0b, #d97706); stroke-width: 1.5; }
+      .z-emerald{ fill: #d1fae5; fill: light-dark(#d1fae5, #06281a); stroke: #059669; stroke: light-dark(#059669, #2aa780); stroke-width: 1.5; }
+      .z-violet { fill: #ede9fe; fill: light-dark(#ede9fe, #252133); stroke: #7c3aed; stroke: light-dark(#7c3aed, #a78bfa); stroke-width: 1.5; }
+      .z-slate  { fill: #f1f5f9; fill: light-dark(#f1f5f9, #171b21); stroke: #94a3b8; stroke: light-dark(#94a3b8, #576476); stroke-width: 1.5; }
+
+      /* Inner cards */
+      .c-indigo { fill: #ffffff; fill: light-dark(#ffffff, #141824); stroke: #6366f1; stroke: light-dark(#6366f1, #8285fc); stroke-width: 1.5; }
+      .c-indigo-dash { fill: #f8fafc; fill: light-dark(#f8fafc, #181a28); stroke: #dc2626; stroke: light-dark(#dc2626, #f87171); stroke-width: 1.5; stroke-dasharray: 5 4; }
+      .c-amber  { fill: #ffffff; fill: light-dark(#ffffff, #17140d); stroke: #f59e0b; stroke: light-dark(#f59e0b, #d97706); stroke-width: 1.5; }
+      .c-amber-hi { fill: #ffffff; fill: light-dark(#ffffff, #1b160c); stroke: #d97706; stroke: light-dark(#d97706, #f59e0b); stroke-width: 2.2; }
+      .c-emerald{ fill: #ffffff; fill: light-dark(#ffffff, #0e1c17); stroke: #059669; stroke: light-dark(#059669, #2aa780); stroke-width: 1.5; }
+      .c-violet { fill: #ffffff; fill: light-dark(#ffffff, #191624); stroke: #7c3aed; stroke: light-dark(#7c3aed, #a78bfa); stroke-width: 1.5; }
+      .c-slate  { fill: #ffffff; fill: light-dark(#ffffff, #14181e); stroke: #94a3b8; stroke: light-dark(#94a3b8, #576476); stroke-width: 1.5; }
+      .c-sub    { fill: #f8fafc; fill: light-dark(#f8fafc, #1c222b); stroke: #cbd5e1; stroke: light-dark(#cbd5e1, #334155); stroke-width: 1; }
+      .c-scope-col { fill: #fffbeb; fill: light-dark(#fffbeb, #201a0b); stroke: #fcd34d; stroke: light-dark(#fcd34d, #784f08); stroke-width: 1; }
+
+      /* Trust boundary bar */
+      .trust-bar { fill: #f0fdfa; fill: light-dark(#f0fdfa, #0b2926); stroke: #0d9488; stroke: light-dark(#0d9488, #2dd4bf); stroke-width: 1.5; stroke-dasharray: 7 4; }
+      .trust-txt { fill: #0f766e; fill: light-dark(#0f766e, #5eead4); font-size: 12.5px; font-weight: 700; letter-spacing: 0.03em; }
+
+      /* Badges */
+      .b-teal { fill: #ccfbf1; fill: light-dark(#ccfbf1, #134e4a); }
+      .b-teal-txt { fill: #0f766e; fill: light-dark(#0f766e, #5eead4); font-size: 10px; font-weight: 700; letter-spacing: 0.05em; }
+      .b-indigo { fill: #e0e7ff; fill: light-dark(#e0e7ff, #312e81); }
+      .b-indigo-txt { fill: #4338ca; fill: light-dark(#4338ca, #c7d2fe); font-size: 10px; font-weight: 700; letter-spacing: 0.05em; }
+      .b-amber { fill: #fef3c7; fill: light-dark(#fef3c7, #451a03); }
+      .b-amber-txt { fill: #b45309; fill: light-dark(#b45309, #fcd34d); font-size: 10px; font-weight: 700; letter-spacing: 0.05em; }
+      .b-emerald { fill: #d1fae5; fill: light-dark(#d1fae5, #064e3b); }
+      .b-emerald-txt { fill: #047857; fill: light-dark(#047857, #6ee7b7); font-size: 10px; font-weight: 700; letter-spacing: 0.05em; }
+      .b-red { fill: #fee2e2; fill: light-dark(#fee2e2, #450a0a); }
+      .b-red-txt { fill: #b91c1c; fill: light-dark(#b91c1c, #fca5a5); font-size: 10px; font-weight: 700; letter-spacing: 0.05em; }
+
+      /* Arrows and connectors */
+      .arrow { fill: none; stroke: #475569; stroke: light-dark(#475569, #94a3b8); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+      .arrow-dash { fill: none; stroke: #475569; stroke: light-dark(#475569, #94a3b8); stroke-width: 1.6; stroke-dasharray: 5 4; stroke-linecap: round; stroke-linejoin: round; }
+      .arrow-teal { fill: none; stroke: #0d9488; stroke: light-dark(#0d9488, #2dd4bf); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+      .arrow-head { fill: #475569; fill: light-dark(#475569, #94a3b8); }
+      .arrow-head-teal { fill: #0d9488; fill: light-dark(#0d9488, #2dd4bf); }
+    </style>
+
+    <marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 Z" class="arrow-head"/>
+    </marker>
+    <marker id="ah-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 Z" class="arrow-head-teal"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect x="0" y="0" width="1480" height="1168" class="bg"/>
+
+  <!-- ==================== HEADER ==================== -->
+  <text x="34" y="44" class="doc-title">RunLore — Multi-Cluster Architecture</text>
+  <text x="34" y="67" class="doc-sub">Hub-and-spoke control plane · zero agents on spokes · fail-closed routing · per-cluster isolation · cross-cluster learning</text>
+
+  <!-- Legend -->
+  <g transform="translate(1062, 34)">
+    <line x1="0" y1="8" x2="32" y2="8" class="arrow" marker-end="url(#ah)"/>
+    <text x="40" y="12" class="card-muted">Control / query flow</text>
+
+    <line x1="172" y1="8" x2="204" y2="8" class="arrow-dash" marker-end="url(#ah)"/>
+    <text x="212" y="12" class="card-muted">Feedback / recall / outcome</text>
+
+    <line x1="0" y1="28" x2="32" y2="28" class="arrow-teal" marker-end="url(#ah-teal)"/>
+    <text x="40" y="32" class="card-muted">Read-only cluster / signal access</text>
+
+    <rect x="242" y="20" width="24" height="15" rx="4" class="trust-bar"/>
+    <text x="274" y="32" class="card-muted">Trust boundary</text>
+  </g>
+
+  <!-- ==================== ZONE 1: REACT (INDIGO) ==================== -->
+  <rect x="32" y="88" width="902" height="236" rx="10" class="z-indigo"/>
+  <text x="52" y="114" class="zone-title">React — Ingress &amp; Fail-Closed Cluster Routing</text>
+
+  <!-- I1: Alert Webhooks -->
+  <rect x="52" y="132" width="218" height="78" rx="6" class="c-indigo"/>
+  <text x="161" y="156" text-anchor="middle" class="card-title">Alert Webhooks</text>
+  <text x="161" y="175" text-anchor="middle" class="card-body">Alertmanager · Grafana · Custom</text>
+  <text x="161" y="193" text-anchor="middle" class="card-muted">Labels name target cluster</text>
+
+  <!-- I2: Per-Cluster GitOps Watch -->
+  <rect x="52" y="232" width="218" height="76" rx="6" class="c-indigo"/>
+  <text x="161" y="255" text-anchor="middle" class="card-title">Per-Cluster GitOps Watch</text>
+  <text x="161" y="274" text-anchor="middle" class="card-body">Flux / Argo informers (leader-only)</text>
+  <text x="161" y="292" text-anchor="middle" class="card-muted">Trimmed cache · cluster + env set</text>
+
+  <!-- R1: Cluster Resolver -->
+  <rect x="304" y="132" width="264" height="78" rx="6" class="c-indigo"/>
+  <text x="436" y="155" text-anchor="middle" class="card-title">Cluster Resolver</text>
+  <text x="436" y="174" text-anchor="middle" class="card-body">First non-empty cluster_labels key</text>
+  <text x="436" y="192" text-anchor="middle" class="card-muted">Exact match → registry[].name · env wins</text>
+
+  <!-- R2: Unroutable (Fail-Closed) -->
+  <rect x="304" y="236" width="264" height="72" rx="6" class="c-indigo-dash"/>
+  <rect x="478" y="244" width="80" height="17" rx="4" class="b-red"/>
+  <text x="518" y="256" text-anchor="middle" class="b-red-txt">FAIL-CLOSED</text>
+  <text x="318" y="258" class="card-title">Unroutable Alert</text>
+  <text x="318" y="277" class="card-body">Drop or "Not investigated" · no fallback</text>
+  <text x="318" y="294" class="card-muted">Metric: runlore_alerts_unrouted_total</text>
+
+  <!-- P1: Policy, Dedup, Coalesce, Cap -->
+  <rect x="606" y="132" width="308" height="176" rx="6" class="c-indigo"/>
+  <text x="622" y="156" class="card-title">Trigger Policy · Isolation · Fairness</text>
+  <text x="622" y="179" class="card-body">• Policy evaluates registry environment</text>
+  <text x="622" y="200" class="card-body">• TriggerKey &amp; dedup keyed per cluster</text>
+  <text x="622" y="221" class="card-body">• Coalescer never merges across clusters</text>
+  <text x="622" y="242" class="card-body">• Queue deduplication keyed by cluster</text>
+  <text x="622" y="263" class="card-body">• Per-cluster hourly cap (optional)</text>
+  <text x="622" y="288" class="card-muted">PagerDuty has no labels → unroutable</text>
+
+  <!-- ==================== ZONE 2: NOTIFY (VIOLET) ==================== -->
+  <rect x="992" y="88" width="456" height="236" rx="10" class="z-violet"/>
+  <text x="1012" y="114" class="zone-title">Notify — Cluster-Stamped Delivery</text>
+
+  <!-- N1: Verdict cards -->
+  <rect x="1012" y="132" width="416" height="82" rx="6" class="c-violet"/>
+  <text x="1028" y="156" class="card-title">Slack · Matrix · Outgoing Webhooks</text>
+  <text x="1028" y="176" class="card-body">Verdict cards carry routed cluster, environment &amp; evidence</text>
+  <text x="1028" y="196" class="card-muted">Remote clusters downgrade effective action mode to suggest</text>
+
+  <!-- N2: Action Gate & GitOps Reverts -->
+  <rect x="1012" y="228" width="416" height="80" rx="6" class="c-violet"/>
+  <text x="1028" y="252" class="card-title">Server-Authoritative Action Gate</text>
+  <text x="1028" y="272" class="card-body">• Cluster mutations: in_cluster entry only (opt-in, audited)</text>
+  <text x="1028" y="292" class="card-body">• revert_pr: works for any cluster (Git PR, human-merged)</text>
+
+  <!-- ==================== ZONE 3: HUB CONTROL PLANE (AMBER) ==================== -->
+  <rect x="32" y="362" width="902" height="344" rx="10" class="z-amber"/>
+  <!-- Placed strictly right of the two incoming vertical arrows (x=161, x=258) -->
+  <text x="292" y="388" class="zone-title">Hub Control Plane — Single lore serve</text>
+  <rect x="666" y="372" width="248" height="22" rx="5" class="b-amber"/>
+  <text x="790" y="387" text-anchor="middle" class="b-amber-txt">HA LEADER ELECTION · FOLLOWERS PROXY</text>
+
+  <!-- H1: Queue -->
+  <rect x="52" y="408" width="280" height="114" rx="6" class="c-amber"/>
+  <text x="192" y="434" text-anchor="middle" class="card-title">Serialized Queue</text>
+  <text x="192" y="456" text-anchor="middle" class="card-body">Single leader-only worker</text>
+  <text x="192" y="476" text-anchor="middle" class="card-body">Keyed by (cluster, alert / workload)</text>
+  <text x="192" y="498" text-anchor="middle" class="card-muted">Followers serve /readyz &amp; proxy webhooks</text>
+
+  <!-- H2: LoopInvestigator -->
+  <rect x="386" y="404" width="528" height="122" rx="6" class="c-amber-hi"/>
+  <text x="650" y="430" text-anchor="middle" class="card-title-lg">LoopInvestigator — Scoped ReAct Loop</text>
+  <text x="650" y="452" text-anchor="middle" class="card-body">reason → tool → observe · Adversarial verify (can only lower confidence)</text>
+  <text x="650" y="473" text-anchor="middle" class="card-body">Model: Anthropic / Gemini / OpenAI-compatible · Redaction (ingress + egress)</text>
+  <text x="650" y="495" text-anchor="middle" class="card-muted">Resolves Request.Cluster → ClusterScopes[cluster] + signalscope.With(ctx)</text>
+  <text x="650" y="514" text-anchor="middle" class="card-muted">Stamps Action.Cluster server-side (never from model output)</text>
+
+  <!-- H3: Per-Cluster Isolation Bar -->
+  <rect x="52" y="550" width="862" height="140" rx="6" class="c-amber"/>
+  <text x="68" y="572" class="card-title">Per-Cluster Isolation — ClusterScopes[Request.Cluster] &amp; Transport Guards</text>
+
+  <!-- 4 crisp inner columns inside H3 -->
+  <rect x="66" y="584" width="208" height="94" rx="5" class="c-scope-col"/>
+  <text x="78" y="603" class="card-title">Cluster-Bound Tools</text>
+  <text x="78" y="622" class="card-body">what_changed · gitops_tree</text>
+  <text x="78" y="639" class="card-body">pod_status · kube_events</text>
+  <text x="78" y="656" class="card-body">pod_logs · resource_spec</text>
+  <text x="78" y="672" class="card-muted">ownership · culprit · KindScope</text>
+
+  <rect x="286" y="584" width="202" height="94" rx="5" class="c-scope-col"/>
+  <text x="298" y="603" class="card-title">In-Process Auth &amp; Cloud</text>
+  <text x="298" y="622" class="card-body">in_cluster · eks (STS 10m)</text>
+  <text x="298" y="639" class="card-body">bearer_token_file · kubeconfig</text>
+  <text x="298" y="656" class="card-body">RoleCache (AssumeRole+Tag)</text>
+  <text x="298" y="672" class="card-muted">Per-entry AWS / GCP cloud</text>
+
+  <rect x="500" y="584" width="202" height="94" rx="5" class="c-scope-col"/>
+  <text x="512" y="603" class="card-title">Probes &amp; Circuit Breaker</text>
+  <text x="512" y="622" class="card-body">/version + SSAR every 5m</text>
+  <text x="512" y="639" class="card-body">3 transport errs → 30s open</text>
+  <text x="512" y="656" class="card-body">cluster_up &amp; cluster_watch_up</text>
+  <text x="512" y="672" class="card-muted">Unreachable → gaps, not crash</text>
+
+  <rect x="714" y="584" width="186" height="94" rx="5" class="c-scope-col"/>
+  <text x="726" y="603" class="card-title">Signal Scope</text>
+  <text x="726" y="622" class="card-body">Trusted prompt scope line</text>
+  <text x="726" y="639" class="card-body">Mixed-result warning flag</text>
+  <text x="726" y="656" class="card-body">Opt-in backend enforce</text>
+  <text x="726" y="672" class="card-muted">Default: {cluster: &lt;name&gt;}</text>
+
+  <!-- ==================== ZONE 4: LEARN (EMERALD) ==================== -->
+  <rect x="992" y="362" width="456" height="344" rx="10" class="z-emerald"/>
+  <text x="1012" y="388" class="zone-title">Learn — Shared, Scoped Knowledge</text>
+
+  <!-- L1: Curator -->
+  <rect x="1012" y="406" width="218" height="82" rx="6" class="c-emerald"/>
+  <text x="1026" y="429" class="card-title">Curator (KB PRs)</text>
+  <text x="1026" y="449" class="card-body">Stamps environments: [&lt;env&gt;]</text>
+  <text x="1026" y="468" class="card-muted">KnowledgeKey per env (shared)</text>
+
+  <!-- L4: Outcome Ledger -->
+  <rect x="1246" y="406" width="182" height="82" rx="6" class="c-emerald"/>
+  <text x="1260" y="429" class="card-title">Outcome Ledger</text>
+  <text x="1260" y="449" class="card-body">Records cluster &amp; env</text>
+  <text x="1260" y="468" class="card-muted">Pooled trust + decay</text>
+
+  <!-- L2: Git OKF Catalog & bleve Index -->
+  <rect x="1012" y="514" width="416" height="76" rx="6" class="c-emerald"/>
+  <text x="1220" y="538" text-anchor="middle" class="card-title">Shared Git OKF Catalog → bleve BM25 Index</text>
+  <text x="1220" y="558" text-anchor="middle" class="card-body">Human-reviewed markdown · optional environments: / clusters: lists</text>
+  <text x="1220" y="576" text-anchor="middle" class="card-muted">Absent scope = applies everywhere · learns once, helps all prod clusters</text>
+
+  <!-- L3: Scoped Recall & kb_search -->
+  <rect x="1012" y="614" width="416" height="76" rx="6" class="c-emerald"/>
+  <text x="1220" y="638" text-anchor="middle" class="card-title">Instant Recall (Fail-Closed) &amp; kb_search</text>
+  <text x="1220" y="658" text-anchor="middle" class="card-body">Recall fires only on matching environment (+ cluster if listed)</text>
+  <text x="1220" y="676" text-anchor="middle" class="card-muted">kb_search shows other envs labelled "does not match" as evidence</text>
+
+  <!-- ==================== ZONE 5 CONTAINER (drawn before outbound arrows) ==================== -->
+  <rect x="32" y="804" width="1416" height="332" rx="10" class="z-slate"/>
+  <!-- Centered cleanly between arrow 2 (x=565) and arrow 3 (x=914) with zero overlap -->
+  <text x="740" y="830" text-anchor="middle" class="zone-title">Target Clusters &amp; Central Signals</text>
+
+  <!-- ==================== OUTBOUND TEAL ARROWS (drawn BEFORE Trust Boundary bar so they pass cleanly behind it) ==================== -->
+  <!-- 1. Hub -> hub (in_cluster) -->
+  <path d="M 216 690 L 216 846" class="arrow-teal" marker-end="url(#ah-teal)"/>
+  <!-- 2. Hub -> prod-eu (Spoke EKS) -->
+  <path d="M 565 690 L 565 846" class="arrow-teal" marker-end="url(#ah-teal)"/>
+  <!-- 3. Hub -> prod-us (Spoke Remote) from Probes/Auth column -->
+  <path d="M 672 690 L 672 718 Q 672 726 680 726 L 906 726 Q 914 726 914 734 L 914 846" class="arrow-teal" marker-end="url(#ah-teal)"/>
+  <!-- 4. Hub -> Central Observability & Git from Signal Scope column -->
+  <path d="M 807 690 L 807 706 Q 807 714 815 714 L 1255 714 Q 1263 714 1263 722 L 1263 846" class="arrow-teal" marker-end="url(#ah-teal)"/>
+
+  <!-- ==================== TRUST & EGRESS BOUNDARY (rendered cleanly above outbound arrows) ==================== -->
+  <rect x="32" y="740" width="1416" height="36" rx="8" class="trust-bar"/>
+  <text x="740" y="763" text-anchor="middle" class="trust-txt">READ-ONLY TRUST &amp; EGRESS BOUNDARY  ·  NetworkPolicy Egress (derived / extraEgress)  ·  TLS + CA Required  ·  No Redirects  ·  No exec Plugins</text>
+
+  <!-- Outbound arrow labels (below Trust Boundary bar, above Zone 5 border) -->
+  <rect x="169" y="782" width="94" height="17" rx="3" class="edge-bg"/>
+  <text x="216" y="794" text-anchor="middle" class="edge-lbl">in_cluster API</text>
+
+  <rect x="494" y="782" width="142" height="17" rx="3" class="edge-bg"/>
+  <text x="565" y="794" text-anchor="middle" class="edge-lbl">eks STS · watch · probe</text>
+
+  <rect x="840" y="782" width="148" height="17" rx="3" class="edge-bg"/>
+  <text x="914" y="794" text-anchor="middle" class="edge-lbl">token/proxy · watch · probe</text>
+
+  <rect x="1186" y="782" width="154" height="17" rx="3" class="edge-bg"/>
+  <text x="1263" y="794" text-anchor="middle" class="edge-lbl">signalscope queries · Git</text>
+
+  <!-- ==================== TARGET CLUSTER CARDS INSIDE ZONE 5 ==================== -->
+  <!-- T1: hub (in_cluster) -->
+  <rect x="52" y="848" width="328" height="270" rx="8" class="c-slate"/>
+  <rect x="66" y="860" width="84" height="18" rx="4" class="b-indigo"/>
+  <text x="108" y="873" text-anchor="middle" class="b-indigo-txt">IN_CLUSTER</text>
+  <rect x="158" y="860" width="60" height="18" rx="4" class="b-amber"/>
+  <text x="188" y="873" text-anchor="middle" class="b-amber-txt">LOCAL</text>
+  <text x="66" y="902" class="card-title-lg">hub</text>
+  <text x="104" y="902" class="card-muted">(environment: platform)</text>
+
+  <rect x="66" y="916" width="300" height="58" rx="5" class="c-sub"/>
+  <text x="78" y="935" class="card-title">Local Kubernetes API</text>
+  <text x="78" y="952" class="card-body">Pod ServiceAccount (InClusterConfig)</text>
+  <text x="78" y="967" class="card-muted">Read-only ClusterRole (no Secrets/CMs)</text>
+
+  <rect x="66" y="984" width="300" height="58" rx="5" class="c-sub"/>
+  <text x="78" y="1003" class="card-title">Hub-Only Capabilities</text>
+  <text x="78" y="1020" class="card-body">Global network_drops (Hubble / VPC / GCP)</text>
+  <text x="78" y="1035" class="card-muted">Only entry allowed actions.enabled: true</text>
+
+  <rect x="66" y="1052" width="300" height="54" rx="5" class="c-sub"/>
+  <text x="78" y="1071" class="card-title">Watch &amp; Cloud</text>
+  <text x="78" y="1088" class="card-body">Flux / Argo informer · inherits top-level cloud:</text>
+
+  <!-- T2: prod-eu (Spoke — EKS) -->
+  <rect x="401" y="848" width="328" height="270" rx="8" class="c-slate"/>
+  <rect x="415" y="860" width="84" height="18" rx="4" class="b-teal"/>
+  <text x="457" y="873" text-anchor="middle" class="b-teal-txt">ZERO PODS</text>
+  <rect x="507" y="860" width="88" height="18" rx="4" class="b-emerald"/>
+  <text x="551" y="873" text-anchor="middle" class="b-emerald-txt">SPOKE · EKS</text>
+  <text x="415" y="902" class="card-title-lg">prod-eu</text>
+  <text x="484" y="902" class="card-muted">(environment: production)</text>
+
+  <rect x="415" y="916" width="300" height="58" rx="5" class="c-sub"/>
+  <text x="427" y="935" class="card-title">runlore-reader Helm Chart Only</text>
+  <text x="427" y="952" class="card-body">Read-only ClusterRole + podLogNamespaces</text>
+  <text x="427" y="967" class="card-muted">EKS Access Entry → Group: runlore-reader</text>
+
+  <rect x="415" y="984" width="300" height="58" rx="5" class="c-sub"/>
+  <text x="427" y="1003" class="card-title">In-Process EKS Auth</text>
+  <text x="427" y="1020" class="card-body">Presigned STS token (k8s-aws-v1.…, 10m)</text>
+  <text x="427" y="1035" class="card-muted">Optional proxy_url + tls_server_name</text>
+
+  <rect x="415" y="1052" width="300" height="54" rx="5" class="c-sub"/>
+  <text x="427" y="1071" class="card-title">Per-Entry Cloud &amp; Watch</text>
+  <text x="427" y="1088" class="card-body">AWS account 111122223333 · Flux / Argo</text>
+
+  <!-- T3: prod-us (Spoke — Remote K8s) -->
+  <rect x="750" y="848" width="328" height="270" rx="8" class="c-slate"/>
+  <rect x="764" y="860" width="84" height="18" rx="4" class="b-teal"/>
+  <text x="806" y="873" text-anchor="middle" class="b-teal-txt">ZERO PODS</text>
+  <rect x="856" y="860" width="114" height="18" rx="4" class="b-emerald"/>
+  <text x="913" y="873" text-anchor="middle" class="b-emerald-txt">SPOKE · REMOTE</text>
+  <text x="764" y="902" class="card-title-lg">prod-us</text>
+  <text x="833" y="902" class="card-muted">(environment: production)</text>
+
+  <rect x="764" y="916" width="300" height="58" rx="5" class="c-sub"/>
+  <text x="776" y="935" class="card-title">runlore-reader Helm Chart Only</text>
+  <text x="776" y="952" class="card-body">Same read-only ClusterRole (pinned by CI)</text>
+  <text x="776" y="967" class="card-muted">Optional ServiceAccount for token auth</text>
+
+  <rect x="764" y="984" width="300" height="58" rx="5" class="c-sub"/>
+  <text x="776" y="1003" class="card-title">Token or Static Kubeconfig</text>
+  <text x="776" y="1020" class="card-body">bearer_token_file or mounted kubeconfig</text>
+  <text x="776" y="1035" class="card-muted">Re-read on rotation · private API via proxy</text>
+
+  <rect x="764" y="1052" width="300" height="54" rx="5" class="c-sub"/>
+  <text x="776" y="1071" class="card-title">Per-Entry Cloud &amp; Watch</text>
+  <text x="776" y="1088" class="card-body">AWS / GCP override · mixed Flux/Argo OK</text>
+
+  <!-- T4: Central Observability & Git -->
+  <rect x="1099" y="848" width="328" height="270" rx="8" class="c-slate"/>
+  <rect x="1113" y="860" width="66" height="18" rx="4" class="b-indigo"/>
+  <text x="1146" y="873" text-anchor="middle" class="b-indigo-txt">SCOPED</text>
+  <rect x="1187" y="860" width="66" height="18" rx="4" class="b-amber"/>
+  <text x="1220" y="873" text-anchor="middle" class="b-amber-txt">SHARED</text>
+  <text x="1113" y="902" class="card-title-lg">Observability &amp; Git</text>
+
+  <rect x="1113" y="916" width="300" height="58" rx="5" class="c-sub"/>
+  <text x="1125" y="935" class="card-title">Central Metrics</text>
+  <text x="1125" y="952" class="card-body">VictoriaMetrics · Prometheus</text>
+  <text x="1125" y="967" class="card-muted">VM enforce: extra_label=cluster=&lt;name&gt;</text>
+
+  <rect x="1113" y="984" width="300" height="58" rx="5" class="c-sub"/>
+  <text x="1125" y="1003" class="card-title">Central Logs</text>
+  <text x="1125" y="1020" class="card-body">VictoriaLogs · Loki · ES / OpenSearch</text>
+  <text x="1125" y="1035" class="card-muted">enforce: extra_filters / selector / term</text>
+
+  <rect x="1113" y="1052" width="300" height="54" rx="5" class="c-sub"/>
+  <text x="1125" y="1071" class="card-title">GitOps &amp; Source Repos</text>
+  <text x="1125" y="1088" class="card-body">what_changed diff · source_diff · revert_pr</text>
+
+  <!-- ==================== UPPER & INTER-ZONE ARROWS (ZERO CROSSINGS) ==================== -->
+
+  <!-- React internal -->
+  <path d="M 270 171 L 302 171" class="arrow" marker-end="url(#ah)"/>
+  <path d="M 436 210 L 436 234" class="arrow" marker-end="url(#ah)"/>
+  <text x="446" y="226" class="edge-lbl">no match</text>
+  <path d="M 568 171 L 604 171" class="arrow" marker-end="url(#ah)"/>
+  <text x="586" y="163" text-anchor="middle" class="edge-lbl">match</text>
+
+  <!-- React -> Hub (Queue) -->
+  <!-- GitOps watch straight down into Queue -->
+  <path d="M 161 308 L 161 406" class="arrow" marker-end="url(#ah)"/>
+  <rect x="101" y="334" width="120" height="17" rx="3" class="edge-bg"/>
+  <text x="161" y="346" text-anchor="middle" class="edge-lbl">debounced watch</text>
+
+  <!-- Policy/Coalesce/Cap -> Queue via clean horizontal channel y=342 -->
+  <path d="M 760 308 L 760 334 Q 760 342 752 342 L 266 342 Q 258 342 258 350 L 258 406" class="arrow" marker-end="url(#ah)"/>
+  <rect x="444" y="333" width="148" height="17" rx="3" class="edge-bg"/>
+  <text x="518" y="345" text-anchor="middle" class="edge-lbl">enqueue (cluster + env)</text>
+
+  <!-- Hub internal -->
+  <path d="M 332 465 L 384 465" class="arrow" marker-end="url(#ah)"/>
+  <path d="M 650 526 L 650 548" class="arrow" marker-end="url(#ah)"/>
+
+  <!-- Hub -> Notify (findings) via x=956 (gutter x=934..992) -->
+  <path d="M 914 422 L 948 422 Q 956 422 956 414 L 956 212 Q 956 204 964 204 L 990 204" class="arrow" marker-end="url(#ah)"/>
+  <rect x="932" y="290" width="50" height="17" rx="3" class="edge-bg"/>
+  <text x="957" y="302" text-anchor="middle" class="edge-lbl">findings</text>
+
+  <!-- Hub -> Learn: Outcome Ledger (dashed) via x=972, y=342 -->
+  <path d="M 914 448 L 964 448 Q 972 448 972 440 L 972 350 Q 972 342 980 342 L 1329 342 Q 1337 342 1337 350 L 1337 404" class="arrow-dash" marker-end="url(#ah)"/>
+  <rect x="1122" y="333" width="112" height="17" rx="3" class="edge-bg"/>
+  <text x="1178" y="345" text-anchor="middle" class="edge-lbl">outcome (cluster)</text>
+
+  <!-- Hub -> Learn: Curator (solid) straight horizontal y=474 -->
+  <path d="M 914 474 L 1010 474" class="arrow" marker-end="url(#ah)"/>
+  <rect x="940" y="465" width="46" height="17" rx="3" class="edge-bg"/>
+  <text x="963" y="477" text-anchor="middle" class="edge-lbl">curate</text>
+
+  <!-- Learn -> Hub: Instant Recall (dashed) via x=963 in gutter -->
+  <path d="M 1012 652 L 971 652 Q 963 652 963 644 L 963 514 Q 963 506 955 506 L 916 506" class="arrow-dash" marker-end="url(#ah)"/>
+  <rect x="939" y="564" width="48" height="28" rx="3" class="edge-bg"/>
+  <text x="963" y="576" text-anchor="middle" class="edge-lbl">scoped</text>
+  <text x="963" y="588" text-anchor="middle" class="edge-lbl">recall</text>
+
+  <!-- Learn internal -->
+  <path d="M 1121 488 L 1121 512" class="arrow" marker-end="url(#ah)"/>
+  <text x="1129" y="504" class="edge-lbl">merged PR</text>
+  <path d="M 1337 488 L 1337 512" class="arrow-dash" marker-end="url(#ah)"/>
+  <text x="1345" y="504" class="edge-lbl">decay</text>
+  <path d="M 1220 590 L 1220 612" class="arrow" marker-end="url(#ah)"/>
+</svg>

@@ -11,6 +11,10 @@ mode with identical behaviour, keys, and defaults. Once `clusters.registry` is s
 clusters are ever read (including the local cluster if you register an `in_cluster` entry), and an
 alert for any other cluster is reported as unroutable rather than falling back to the local one.
 
+> For the hub-and-spoke architecture diagram, isolation model (`ClusterScope` and `signalscope`),
+> and HA/trust boundaries, see
+> [Multi-Cluster Architecture]({{< relref "/docs/concepts/multi-cluster/index.md" >}}).
+
 ## Routing
 
 In multi-cluster mode, RunLore resolves the target cluster from `Request.Labels` before the
