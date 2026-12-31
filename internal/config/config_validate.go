@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net"
 	"net/url"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -109,25 +110,48 @@ func validateCloud(cl Cloud) error {
 }
 
 func validateCloudAt(prefix string, cl Cloud) error {
-	if cl.Provider != CloudGCP {
+	switch cl.Provider {
+	case CloudGCP:
+		var misplaced []string
+		if strings.TrimSpace(cl.Region) != "" {
+			misplaced = append(misplaced, prefix+"cloud.region (use "+prefix+"cloud.gcp.location)")
+		}
+		if strings.TrimSpace(cl.ClusterName) != "" {
+			misplaced = append(misplaced, prefix+"cloud.cluster_name (use "+prefix+"cloud.gcp.cluster_name)")
+		}
+		if strings.TrimSpace(cl.RoleARN) != "" {
+			misplaced = append(misplaced, prefix+"cloud.role_arn")
+		}
+		if !cl.CloudTrail.isEmpty() {
+			misplaced = append(misplaced, prefix+"cloud.cloudtrail")
+		}
+		if len(misplaced) == 0 {
+			return nil
+		}
+		return fmt.Errorf("%scloud.provider is %q but %s set: those keys are AWS-only and would be "+
+			"silently ignored, leaving the GKE scope to autodetection",
+			prefix, CloudGCP, strings.Join(misplaced, " and "))
+	case CloudAWS:
+		var errs []error
+		for i, name := range cl.CloudTrail.ExcludeEventNames {
+			if strings.TrimSpace(name) == "" {
+				errs = append(errs, fmt.Errorf("%scloud.cloudtrail.exclude_event_names[%d]: event name must not be empty", prefix, i))
+			}
+		}
+		for i, pattern := range cl.CloudTrail.ExcludePrincipals {
+			trimmed := strings.TrimSpace(pattern)
+			if trimmed == "" {
+				errs = append(errs, fmt.Errorf("%scloud.cloudtrail.exclude_principals[%d]: principal pattern must not be empty", prefix, i))
+				continue
+			}
+			if _, err := path.Match(trimmed, ""); err != nil {
+				errs = append(errs, fmt.Errorf("%scloud.cloudtrail.exclude_principals[%d] %q: invalid glob pattern: %w", prefix, i, pattern, err))
+			}
+		}
+		return errors.Join(errs...)
+	default:
 		return nil
 	}
-	var misplaced []string
-	if strings.TrimSpace(cl.Region) != "" {
-		misplaced = append(misplaced, prefix+"cloud.region (use "+prefix+"cloud.gcp.location)")
-	}
-	if strings.TrimSpace(cl.ClusterName) != "" {
-		misplaced = append(misplaced, prefix+"cloud.cluster_name (use "+prefix+"cloud.gcp.cluster_name)")
-	}
-	if strings.TrimSpace(cl.RoleARN) != "" {
-		misplaced = append(misplaced, prefix+"cloud.role_arn")
-	}
-	if len(misplaced) == 0 {
-		return nil
-	}
-	return fmt.Errorf("%scloud.provider is %q but %s set: those keys are AWS-only and would be "+
-		"silently ignored, leaving the GKE scope to autodetection",
-		prefix, CloudGCP, strings.Join(misplaced, " and "))
 }
 
 func validateForgeGitHost(f Forge) error {

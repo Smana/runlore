@@ -1542,6 +1542,9 @@ clusters:
         region: eu-central-1
         cluster_name: prod-a-eks
         role_arn: arn:aws:iam::111122223333:role/runlore-reader
+        cloudtrail:                           # optional AWS-only CloudTrail noise exclusions
+          exclude_event_names: [CreateTags, PutMetricAlarm]
+          exclude_principals: ["karpenter-*", "aws-load-balancer-*"]
       gitops: {engine: "", watch: null}       # default: gitops.engine, sources.gitops enablement
       scope:
         metrics: {cluster: prod-a}            # default {cluster: <name>}
@@ -1581,8 +1584,45 @@ load:
 policy must allow both actions. EKS Pod Identity sessions carry session tags, so `AssumeRole`
 without `sts:TagSession` is denied.
 
+### `cloud` — AWS / GCP control plane
+
+Cloud context is opt-in (`cloud.provider: ""` disables the `cloud_*` tools). Set `provider: aws`
+(with flat `region`, `cluster_name`, optional `role_arn`, and optional `cloudtrail`) or
+`provider: gcp` (with nested `gcp: {project, location, cluster_name}`, all autodetected on GKE).
+See [AWS Cloud]({{< relref "/docs/integrations/data-sources/aws-cloud.md" >}}) and
+[GCP Cloud]({{< relref "/docs/integrations/data-sources/gcp-cloud.md" >}}) for IAM and setup.
+
+```yaml
+cloud:
+  provider: aws
+  region: eu-west-3
+  cluster_name: prod-a-eks
+  cloudtrail:
+    exclude_event_names:
+      - CreateTags
+      - PutMetricAlarm
+    exclude_principals:
+      - "karpenter-*"
+      - "aws-load-balancer-*"
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `cloud.cloudtrail.exclude_event_names` | `[]` | AWS-only. Exact, case-sensitive CloudTrail `EventName` values to skip client-side in `cloud_what_changed`. |
+| `cloud.cloudtrail.exclude_principals` | `[]` | AWS-only. Role-name / principal globs matched via Go `path.Match` against `userIdentity.sessionContext.sessionIssuer.userName`, role names extracted from `:assumed-role/<role>/<session>` and `:role/[<path>/]<role>` ARNs, `userIdentity.userName`, `userIdentity.invokedBy`, and `Event.Username`. |
+
+- **Paging & scan cap:** Because CloudTrail `LookupEvents` accepts only one server-side lookup
+  attribute, exclusions are applied client-side while paging past skipped events until up to **25**
+  relevant events are collected or a **20-page** (~1,000 events) scan cap is reached. If the scan
+  cap is hit with more pages remaining, `cloud_what_changed` appends a bounded-scan note rather than
+  claiming the control plane was quiet.
+- **Per-cluster:** The same `cloudtrail:` block works under `clusters.registry[].cloud.cloudtrail`.
+  An `in_cluster` entry inherits top-level `cloud.cloudtrail` when it omits `cloud:`.
+- **Validation:** Rejected at config load if set under `provider: gcp`, if any entry is empty, or if
+  any `exclude_principals` entry is not a valid `path.Match` glob.
+
 ### Other top-level keys
-`gitops.engine` (`flux` default · `argocd`), `cloud` (`provider: aws`, `region`, `cluster_name`, `role_arn`),
+`gitops.engine` (`flux` default · `argocd`), `cloud` (see above),
 `network` (pluggable: `hubble` · `aws-vpc-flow-logs` · `gcp-firewall-logs`),
 `metrics`/`logs` — `Endpoint` for the PromQL/logs query tools: `url` (base URL), optional
 `token_env` (env var name for a bearer token — `Authorization: Bearer <token>` on every request),

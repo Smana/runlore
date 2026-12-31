@@ -444,6 +444,10 @@ config:
   #   provider: aws                        # CloudTrail + EC2/ASG/EKS; auth is EKS Pod Identity / IRSA
   #   region: eu-west-3
   #   cluster_name: my-eks-cluster
+  #   # Optional client-side CloudTrail noise exclusions (empty by default):
+  #   # cloudtrail:
+  #   #   exclude_event_names: [CreateTags, PutMetricAlarm]
+  #   #   exclude_principals: ["karpenter-*", "aws-load-balancer-*"]
   #
   # cloud:
   #   provider: gcp                        # Cloud Audit Logs + GKE/MIG/Compute; auth is GKE Workload Identity

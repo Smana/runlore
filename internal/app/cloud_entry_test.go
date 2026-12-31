@@ -20,6 +20,8 @@ import (
 
 	"github.com/Smana/runlore/internal/clusters"
 	"github.com/Smana/runlore/internal/config"
+	"github.com/Smana/runlore/internal/investigate"
+	"github.com/Smana/runlore/internal/providers"
 )
 
 type fakeCloudSTS struct {
@@ -271,5 +273,93 @@ func TestGCPCloudConfigUsesEntryNotTopLevel(t *testing.T) {
 		if !strings.Contains(directOut, want) {
 			t.Errorf("newGCPCloud identity log missing %q:\n%s", want, directOut)
 		}
+	}
+}
+
+func TestAWSCloudTrailExclusionsWiredPerClusterAndTopLevel(t *testing.T) {
+	// Fake CloudTrail HTTP endpoint returning two mutating events:
+	// - PutMetricAlarm by karpenter-controller (AssumedRole with random session ID)
+	// - DeleteSecret by platform-admin
+	ctServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		_, _ = w.Write([]byte(`{
+			"Events": [
+				{
+					"EventId": "evt-noise",
+					"EventName": "PutMetricAlarm",
+					"EventSource": "monitoring.amazonaws.com",
+					"EventTime": 1700000000,
+					"ReadOnly": "false",
+					"Username": "1700000000000",
+					"CloudTrailEvent": "{\"userIdentity\":{\"type\":\"AssumedRole\",\"arn\":\"arn:aws:sts::111122223333:assumed-role/karpenter-controller/1700000000000\",\"sessionContext\":{\"sessionIssuer\":{\"userName\":\"karpenter-controller\"}}}}"
+				},
+				{
+					"EventId": "evt-keep",
+					"EventName": "DeleteSecret",
+					"EventSource": "secretsmanager.amazonaws.com",
+					"EventTime": 1700000001,
+					"ReadOnly": "false",
+					"Username": "alice",
+					"CloudTrailEvent": "{\"userIdentity\":{\"type\":\"AssumedRole\",\"arn\":\"arn:aws:sts::111122223333:assumed-role/platform-admin/alice\",\"sessionContext\":{\"sessionIssuer\":{\"userName\":\"platform-admin\"}}}}"
+				}
+			]
+		}`))
+	}))
+	t.Cleanup(ctServer.Close)
+
+	fakeSTS := &fakeCloudSTS{}
+	roles := clusters.NewRoleCache(
+		aws.Config{Region: "us-east-1", BaseEndpoint: aws.String(ctServer.URL)},
+		clusters.SessionName("pod-0"),
+		fakeSTS.factory,
+	)
+
+	// Top-level cloud excludes DeleteSecret, while the cluster entry excludes
+	// karpenter-* instead. If wireCloudProviderFor mistakenly read cfg.Cloud instead
+	// of the cluster's resolved cloudCfg, DeleteSecret would be excluded and
+	// PutMetricAlarm would leak through.
+	cfg := &config.Config{
+		Cloud: config.Cloud{
+			Provider:    config.CloudAWS,
+			Region:      "eu-west-1",
+			ClusterName: "top-cluster",
+			CloudTrail: config.CloudTrailConfig{
+				ExcludeEventNames: []string{"DeleteSecret"},
+			},
+		},
+	}
+	entry := config.ClusterEntry{
+		Name:        "prod-eks",
+		Environment: "prod",
+		Auth:        config.ClusterAuth{Type: config.ClusterAuthEKS},
+		Cloud: &config.Cloud{
+			Provider:    config.CloudAWS,
+			Region:      "eu-central-1",
+			ClusterName: "prod-eks",
+			RoleARN:     "arn:aws:iam::111122223333:role/runlore-reader",
+			CloudTrail: config.CloudTrailConfig{
+				ExcludePrincipals: []string{"karpenter-*"},
+			},
+		},
+	}
+
+	sc, _ := BuildClusterScope(context.Background(), cfg, clusterTarget{Entry: entry}, roles, nil, discardLog())
+	var cwTool *investigate.CloudWhatChangedTool
+	for _, tl := range sc.Tools {
+		if c, ok := tl.(investigate.CloudWhatChangedTool); ok {
+			cwTool = &c
+			break
+		}
+	}
+	if cwTool == nil {
+		t.Fatal("cloud_what_changed tool was not registered")
+	}
+
+	changes, err := cwTool.Cloud.CloudChanges(context.Background(), providers.Selector{}, providers.TimeWindow{}, providers.CloudChangeFilter{})
+	if err != nil {
+		t.Fatalf("CloudChanges: %v", err)
+	}
+	if len(changes) != 1 || changes[0].ToRev != "evt-keep" {
+		t.Fatalf("want only evt-keep (per-cluster exclusions applied), got %+v", changes)
 	}
 }

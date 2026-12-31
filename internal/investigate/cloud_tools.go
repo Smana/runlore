@@ -121,21 +121,26 @@ func (t CloudWhatChangedTool) Call(ctx context.Context, args string) (string, er
 	var widened bool
 	if len(events) == 0 && in.Resource != "" && note == "" {
 		all, aerr := t.Cloud.CloudChanges(ctx, providers.Selector{}, window, filter)
-		if allEvents, allNote := splitNote(all); aerr == nil && len(allEvents) > 0 {
-			events, note, widened = allEvents, allNote, true
+		if aerr == nil {
+			allEvents, allNote := splitNote(all)
+			if len(allEvents) > 0 {
+				events, note, widened = allEvents, allNote, true
+			} else if allNote != "" {
+				note = allNote
+			}
 		}
 	}
 
 	if len(events) == 0 {
-		if !in.FailedOnly {
-			return vocab.EmptyChangesMessage(), nil
-		}
 		// Say which filter produced the empty result. "No events" from a filtered
-		// lookup is not the same claim as "the control plane was quiet", and the schema
-		// asks the model not to read absence as evidence. A bounded scan did not
-		// establish absence at all — it stopped reading — so it carries the provider's
-		// own note rather than the quiet window it never observed.
-		msg := vocab.EmptyFailedChangesMessage()
+		// lookup (failed_only or client-side exclusions) is not the same claim as
+		// "the control plane was quiet", and a bounded scan did not establish
+		// absence at all — it stopped reading — so preserve the provider's own note
+		// regardless of failed_only.
+		msg := vocab.EmptyChangesMessage()
+		if in.FailedOnly {
+			msg = vocab.EmptyFailedChangesMessage()
+		}
 		if note != "" {
 			msg += "\nNOTE: " + note
 		}

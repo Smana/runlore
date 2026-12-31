@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 
@@ -70,6 +71,8 @@ func (c *Client) CloudChanges(ctx context.Context, sel providers.Selector, w pro
 	// mutating events than fit one page. Over-collect by one past the cap so we
 	// can tell the cap is *binding* (more existed) versus an exactly-full result.
 	p := cloudtrail.NewLookupEventsPaginator(c.ct, in)
+	filtering := f.FailedOnly || c.hasExclusions()
+	needIdentity := len(c.excludePrincipals) > 0
 	var changes []providers.Change
 	// One value rather than two flags: the only question the loop answers is WHY it
 	// stopped, and the answer IS the note the caller gets. Empty means it read to the
@@ -84,37 +87,46 @@ func (c *Client) CloudChanges(ctx context.Context, sel providers.Selector, w pro
 		}
 		pages++
 		for i := range out.Events {
+			ev := out.Events[i]
 			// When resource-scoped the server cannot also filter by ReadOnly, so
 			// drop read-only events here. e.ReadOnly is "true"/"false" (string).
-			if resourceScoped && deref(out.Events[i].ReadOnly) == "true" {
+			if resourceScoped && deref(ev.ReadOnly) == "true" {
 				continue
 			}
-			// Parsed once here and handed to eventToChange, which used to re-parse the
-			// identical payload for the message. Note this is an if-init-free spelling on
-			// purpose: `if code, _ := eventError(e); f.FailedOnly && ...` runs the parse
-			// unconditionally, because Go evaluates the init statement before the guard.
-			code, msg := eventError(out.Events[i])
-			if f.FailedOnly && code == "" {
+			if c.eventNameExcluded(deref(ev.EventName)) {
 				continue
 			}
-			changes = append(changes, eventToChange(out.Events[i], code, msg))
+			if needIdentity && c.matchesExcludedPrincipal(deref(ev.Username)) {
+				continue
+			}
+			// Parsed at most once here (preserving the zero-alloc fast path when no
+			// principal exclusions are configured and errorCode is absent), yielding
+			// both userIdentity and errorCode/errorMessage for the rest of the loop.
+			payload := parseEventJSON(ev, needIdentity)
+			if needIdentity && c.identityExcluded(payload.UserIdentity) {
+				continue
+			}
+			if f.FailedOnly && payload.ErrorCode == "" {
+				continue
+			}
+			changes = append(changes, eventToChange(ev, payload.ErrorCode, payload.ErrorMessage))
 		}
 		if len(changes) > c.maxEvents {
 			stopNote = providers.ChangeTruncatedNote(int64(c.maxEvents))
 			break // we already have more than the cap; further pages cannot change the kept top-N
 		}
-		// A failure scan has to look past the cap — failures are sparse, and the
-		// answer is typically behind pages of successful churn. Bound it anyway: a
-		// window with no failures at all would otherwise walk the whole retention
-		// period one page at a time.
+		// A filtered scan (FailedOnly or client-side exclusions) has to look past
+		// pages of skipped events to fill the cap. Bound it anyway: a window full of
+		// skipped events would otherwise walk the whole retention period one page at
+		// a time.
 		//
 		// See scanBoundedNote for why this does not reuse the cap's message.
-		if f.FailedOnly && pages >= maxFailureScanPages {
+		if filtering && pages >= maxFailureScanPages {
 			// Only partial if there was actually more to read. A scan that happens to
 			// finish on its last allowed page is complete, and saying otherwise tells
 			// the model its one real answer might be missing a sibling.
 			if p.HasMorePages() {
-				stopNote = scanBoundedNote()
+				stopNote = scanBoundedNote(f.FailedOnly, c.hasExclusions())
 			}
 			break
 		}
@@ -140,50 +152,130 @@ func (c *Client) CloudChanges(ctx context.Context, sel providers.Selector, w pro
 	return changes, nil
 }
 
-// maxFailureScanPages bounds the extra pagination a FailedOnly scan performs. A
-// CloudTrail page is <=50 events, so this is up to ~1000 events examined to find
-// the cap's worth of failures — enough to reach past a busy cluster's routine
-// churn, and small enough that a quiet window returns promptly.
+// maxFailureScanPages bounds the extra pagination a filtered scan (FailedOnly
+// or client-side exclusions) performs. A CloudTrail page is <=50 events, so this
+// is up to ~1000 events examined to find the cap's worth of relevant events —
+// enough to reach past a busy cluster's routine churn, and small enough that a
+// quiet window returns promptly.
 const maxFailureScanPages = 20
 
-// eventError returns the errorCode and errorMessage from an event's raw CloudTrail
-// payload; code is "" when the call succeeded. Single reader of that payload — the
-// FailedOnly filter and the rendered "FAILED:" annotation both key on it, so the two
-// cannot disagree about what failed.
-func eventError(e cttypes.Event) (code, message string) {
+func (c *Client) hasExclusions() bool {
+	return len(c.excludeEventNames) > 0 || len(c.excludePrincipals) > 0
+}
+
+func (c *Client) eventNameExcluded(name string) bool {
+	return len(c.excludeEventNames) > 0 && c.excludeEventNames[name]
+}
+
+func (c *Client) matchesExcludedPrincipal(candidate string) bool {
+	if candidate == "" {
+		return false
+	}
+	for _, pattern := range c.excludePrincipals {
+		if ok, err := path.Match(pattern, candidate); err == nil && ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Client) identityExcluded(id *ctUserIdentity) bool {
+	if id == nil {
+		return false
+	}
+	if id.SessionContext != nil && id.SessionContext.SessionIssuer != nil {
+		if c.matchesExcludedPrincipal(id.SessionContext.SessionIssuer.UserName) {
+			return true
+		}
+	}
+	if c.matchesExcludedPrincipal(roleFromARN(id.ARN)) {
+		return true
+	}
+	if c.matchesExcludedPrincipal(id.UserName) {
+		return true
+	}
+	if c.matchesExcludedPrincipal(id.InvokedBy) {
+		return true
+	}
+	return false
+}
+
+// roleFromARN extracts the IAM role name from an STS assumed-role ARN
+// (`:assumed-role/<role>/<session>`) or an IAM role ARN (`:role/<role>` or
+// `:role/<path>/<role>`). Returns "" for other ARN types.
+func roleFromARN(arn string) string {
+	if _, after, ok := strings.Cut(arn, ":assumed-role/"); ok {
+		role, _, _ := strings.Cut(after, "/")
+		return role
+	}
+	if _, after, ok := strings.Cut(arn, ":role/"); ok {
+		if i := strings.LastIndexByte(after, '/'); i >= 0 {
+			return after[i+1:]
+		}
+		return after
+	}
+	return ""
+}
+
+// parseEventJSON decodes the minimal fields we need from an event's raw CloudTrail
+// payload in a single pass. When needIdentity is false (no exclude_principals),
+// it preserves the zero-alloc fast path that skips unmarshalling successful calls
+// lacking `"errorCode"`.
+func parseEventJSON(e cttypes.Event, needIdentity bool) ctEventJSON {
 	raw := deref(e.CloudTrailEvent)
-	// A successful call omits errorCode entirely, which is almost every event on a
-	// failure scan sized to examine ~1000 of them. A substring test costs no
-	// allocation; unmarshalling a multi-KB document to learn the same thing costs two
-	// and an order of magnitude more time. A hit inside requestParameters just falls
-	// through to the real parse, so this cannot produce a false negative.
-	if raw == "" || !strings.Contains(raw, `"errorCode"`) {
-		return "", ""
+	if raw == "" {
+		return ctEventJSON{}
+	}
+	if !needIdentity && !strings.Contains(raw, `"errorCode"`) {
+		return ctEventJSON{}
 	}
 	var payload ctEventJSON
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		return "", ""
+		return ctEventJSON{}
 	}
-	return payload.ErrorCode, payload.ErrorMessage
+	return payload
 }
 
 // ctEventJSON is the minimal shape of the raw CloudTrail JSON payload we need
-// to surface failed-call context. errorCode and errorMessage are omitted on
-// successful calls; their presence signals a failed API call (e.g.
-// InsufficientInstanceCapacity, UnauthorizedOperation).
+// to surface failed-call context and extract IAM role/principal identity for
+// client-side exclusions.
 type ctEventJSON struct {
-	ErrorCode    string `json:"errorCode"`
-	ErrorMessage string `json:"errorMessage"`
+	ErrorCode    string          `json:"errorCode"`
+	ErrorMessage string          `json:"errorMessage"`
+	UserIdentity *ctUserIdentity `json:"userIdentity"`
 }
 
-// scanBoundedNote is what the BUDGET says, which is the opposite advice. Nothing was
-// truncated at the cap; the scan simply stopped reading, and a sparse failure is
-// typically OLDER than the newest events — so "narrow the window" would push it
-// further out of reach. The page count is the constant rather than a variable:
-// this note exists only at the moment the budget is reached.
-func scanBoundedNote() string {
-	return fmt.Sprintf("scan stopped after %d pages of successful events; any FAILED calls older "+
-		"than that were not examined — narrow the window's END, or scope to a resource", maxFailureScanPages)
+type ctUserIdentity struct {
+	ARN            string            `json:"arn"`
+	UserName       string            `json:"userName"`
+	InvokedBy      string            `json:"invokedBy"`
+	SessionContext *ctSessionContext `json:"sessionContext"`
+}
+
+type ctSessionContext struct {
+	SessionIssuer *ctSessionIssuer `json:"sessionIssuer"`
+}
+
+type ctSessionIssuer struct {
+	UserName string `json:"userName"`
+}
+
+// scanBoundedNote is what the BUDGET says, which is the opposite advice of the
+// cap sentinel. Nothing was truncated at the cap; the scan simply stopped reading,
+// and an older event sits PAST the scanned pages — so "narrow the window" would
+// push it further out of reach.
+func scanBoundedNote(failedOnly, hasExclusions bool) string {
+	switch {
+	case failedOnly && hasExclusions:
+		return fmt.Sprintf("scan stopped after %d CloudTrail pages of successful or excluded events; "+
+			"any FAILED calls older than that were not examined — narrow the window's END, or scope to a resource", maxFailureScanPages)
+	case hasExclusions:
+		return fmt.Sprintf("scan stopped after %d CloudTrail pages of excluded events; "+
+			"any events older than that were not examined — narrow the window's END, or scope to a resource", maxFailureScanPages)
+	default:
+		return fmt.Sprintf("scan stopped after %d pages of successful events; any FAILED calls older "+
+			"than that were not examined — narrow the window's END, or scope to a resource", maxFailureScanPages)
+	}
 }
 
 // eventToChange maps a CloudTrail event to an engine-agnostic Change.

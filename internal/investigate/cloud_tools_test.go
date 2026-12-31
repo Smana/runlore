@@ -237,6 +237,58 @@ func TestCloudWhatChangedBoundedScanIsNotAnEvent(t *testing.T) {
 	}
 }
 
+// TestCloudWhatChangedBoundedScanWithoutFailedOnlyPreservesNote ensures that when
+// client-side exclusions exhaust the 20-page CloudTrail scan cap with 0 remaining
+// events (and failed_only is false), the tool preserves the provider's note instead
+// of falsely reporting a quiet control plane.
+func TestCloudWhatChangedBoundedScanWithoutFailedOnlyPreservesNote(t *testing.T) {
+	t.Run("direct bounded scan with 0 events preserves note", func(t *testing.T) {
+		cloud := &boundedScanCloud{}
+		out, err := (CloudWhatChangedTool{Cloud: cloud}).Call(context.Background(), `{}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "0001-01-01") {
+			t.Errorf("sentinel rendered as event row:\n%s", out)
+		}
+		if !strings.Contains(out, "no mutating AWS events") {
+			t.Errorf("expected empty-changes base message:\n%s", out)
+		}
+		if !strings.Contains(out, "NOTE: scan stopped after 20") {
+			t.Errorf("expected bounded-scan NOTE to be preserved when failed_only=false:\n%s", out)
+		}
+	})
+
+	t.Run("widened unscoped retry that hits scan cap preserves note", func(t *testing.T) {
+		calls := 0
+		cloud := &scopedThenBoundedCloud{calls: &calls}
+		out, err := (CloudWhatChangedTool{Cloud: cloud}).Call(context.Background(), `{"resource":"wrong-name"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if calls != 2 {
+			t.Fatalf("expected scoped call then unscoped widen, got %d calls", calls)
+		}
+		if !strings.Contains(out, "NOTE: scan stopped after 20 CloudTrail pages of excluded events") {
+			t.Errorf("expected widened bounded-scan NOTE to be preserved:\n%s", out)
+		}
+	})
+}
+
+type scopedThenBoundedCloud struct{ calls *int }
+
+func (f *scopedThenBoundedCloud) CloudChanges(_ context.Context, sel providers.Selector, _ providers.TimeWindow, _ providers.CloudChangeFilter) ([]providers.Change, error) {
+	*f.calls++
+	if sel.Name != "" {
+		return nil, nil
+	}
+	return []providers.Change{providers.ChangeNote(providers.EngineAWS, "scan stopped after 20 CloudTrail pages of excluded events")}, nil
+}
+
+func (f *scopedThenBoundedCloud) ResourceHealth(context.Context, providers.Selector, providers.TimeWindow) (providers.LogResult, error) {
+	return nil, nil
+}
+
 // describing wraps any CloudProvider with a vocabulary, turning it into a
 // providers.CloudDescriber. It wraps rather than reimplements so the fakes above —
 // which model provider BEHAVIOUR (exact-match scoping, bounded scans) — can be reused
