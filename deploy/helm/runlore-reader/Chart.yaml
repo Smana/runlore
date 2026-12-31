@@ -2,8 +2,8 @@ apiVersion: v2
 name: runlore-reader
 description: Read-only RBAC for a remote Kubernetes cluster investigated by a central RunLore instance.
 type: application
-version: 0.25.0
-appVersion: 0.25.0
+version: 0.26.0-rc.3
+appVersion: 0.26.0-rc.3
 home: https://github.com/Smana/runlore
 sources:
   - https://github.com/Smana/runlore
