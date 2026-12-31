@@ -63,12 +63,14 @@ type Investigation struct {
 	// falling back to plain elision on any summarizer error/refusal/truncation.
 	Compaction string `yaml:"compaction"` // "" | "elide" (default) | "summarize"
 
-	// PodLogNamespaces lists extra namespaces (beyond the incident's own) that
-	// pod_logs may read controller/crash logs from. pod_logs streams raw pod logs
-	// (which carry secrets/PII) to the external LLM, so the model is constrained to
-	// the incident namespace plus this allowlist at the application layer — not just
-	// by Kubernetes RBAC. Set this to match the Helm rbac.controllerLogNamespaces
-	// (e.g. [flux-system]); empty means the incident namespace only.
+	// PodLogNamespaces is the strict app-layer namespace allowlist for pod_logs.
+	// pod_logs streams raw pod logs (which carry secrets/PII) to the external LLM,
+	// so the model is constrained here — not by Kubernetes RBAC alone:
+	//   - nil / omitted: fall back to the incident's own namespace only.
+	//   - non-nil list (e.g. [flux-system]): strictly those namespaces (the
+	//     incident namespace is NOT implicitly added).
+	//   - [] (non-nil empty): disable pod_logs completely (omitted from tools).
+	// The Helm chart populates this from rbac.controllerLogNamespaces when unset.
 	PodLogNamespaces []string `yaml:"pod_log_namespaces"`
 
 	// LogNamespaces limits every log-database search (query_logs, logs_error_summary,

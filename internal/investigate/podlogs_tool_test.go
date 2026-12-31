@@ -5,6 +5,8 @@ package investigate
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -88,8 +90,10 @@ func TestPodLogsToolEmpty(t *testing.T) {
 }
 
 // The pod_logs tool streams raw pod logs (which carry secrets/PII) to the external
-// LLM, so the model must not be able to pull logs from arbitrary namespaces. The
-// allowed set is the incident's own namespace ∪ an operator-configured allowlist.
+// LLM, so the model must not be able to pull logs from arbitrary namespaces.
+// When AllowedNamespaces is nil (omitted), only the incident's own namespace is
+// permitted; when non-nil, strictly AllowedNamespaces is permitted ([] disables
+// pod_logs completely).
 
 func TestPodLogsToolAllowsIncidentNamespace(t *testing.T) {
 	f := &fakeWorkloadLogs{lines: providers.LogResult{{Message: "web-abc: serving on :8080"}}}
@@ -181,5 +185,213 @@ func TestPodLogsForbiddenNamesTheLever(t *testing.T) {
 	// It must point at what DOES work, so the investigation recovers.
 	if !strings.Contains(out, "kube_events") && !strings.Contains(out, "query_logs") {
 		t.Errorf("message must name a usable alternative:\n%s", out)
+	}
+}
+
+func TestPodLogsToolStrictAllowlistRejectsIncidentNamespace(t *testing.T) {
+	f := &fakeWorkloadLogs{lines: providers.LogResult{{Message: "should not be fetched"}}}
+	tool := PodLogsTool{
+		Logs:              f,
+		IncidentNamespace: "payments",
+		AllowedNamespaces: []string{"flux-system"},
+	}
+
+	// Non-nil AllowedNamespaces is strict: IncidentNamespace is NOT implicitly allowed.
+	ctx := WithGaps(t.Context())
+	out, err := tool.Call(ctx, `{"namespace":"payments"}`)
+	if err != nil {
+		t.Fatalf("Call: unexpected error: %v", err)
+	}
+	if f.called {
+		t.Fatal("strict allowlist must refuse incident namespace before making any K8s API call")
+	}
+	for _, want := range []string{`namespace "payments" is not permitted for pod_logs`, "flux-system", "pod_log_namespaces"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("refusal must mention %q, got: %q", want, out)
+		}
+	}
+	if gaps := gapsFrom(ctx); len(gaps) != 1 {
+		t.Fatalf("expected 1 recorded pod_logs denied gap, got %+v", gaps)
+	}
+
+	// Allowed namespace in the allowlist still succeeds.
+	f.lines = providers.LogResult{{Message: "kustomize-controller: reconciled"}}
+	out, err = tool.Call(ctx, `{"namespace":"flux-system"}`)
+	if err != nil {
+		t.Fatalf("Call(flux-system): %v", err)
+	}
+	if !f.called || f.gotNS != "flux-system" {
+		t.Fatalf("expected flux-system to be fetched, called=%v ns=%q", f.called, f.gotNS)
+	}
+	if !strings.Contains(out, "reconciled") {
+		t.Fatalf("unexpected output: %q", out)
+	}
+}
+
+func TestPodLogsToolDescriptionAdvertisesAllowedNamespaces(t *testing.T) {
+	cases := []struct {
+		name      string
+		allowed   []string
+		wantSub   []string
+		forbidSub []string
+	}{
+		{
+			name:    "single allowed namespace",
+			allowed: []string{"flux-system"},
+			wantSub: []string{"Allowed namespaces: flux-system.", "query_logs"},
+		},
+		{
+			name:    "multiple allowed namespaces",
+			allowed: []string{"flux-system", "argocd"},
+			wantSub: []string{"Allowed namespaces: flux-system, argocd.", "query_logs"},
+		},
+		{
+			name:      "nil fallback omits allowlist notice",
+			allowed:   nil,
+			forbidSub: []string{"Allowed namespaces:"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			desc := PodLogsTool{AllowedNamespaces: tc.allowed}.Description()
+			for _, sub := range tc.wantSub {
+				if !strings.Contains(desc, sub) {
+					t.Errorf("Description() = %q, want substring %q", desc, sub)
+				}
+			}
+			for _, sub := range tc.forbidSub {
+				if strings.Contains(desc, sub) {
+					t.Errorf("Description() = %q, must not contain %q", desc, sub)
+				}
+			}
+		})
+	}
+}
+
+func TestPodLogsToolEmptyAllowlistDeniesAllAndOmittedFromLoop(t *testing.T) {
+	f := &fakeWorkloadLogs{lines: providers.LogResult{{Message: "should not be fetched"}}}
+	tool := PodLogsTool{
+		Logs:              f,
+		IncidentNamespace: "payments",
+		AllowedNamespaces: []string{}, // non-nil empty: disabled
+	}
+
+	// Direct Call must make zero K8s API calls even for the incident namespace.
+	for _, ns := range []string{"payments", "flux-system"} {
+		out, err := tool.Call(t.Context(), `{"namespace":"`+ns+`"}`)
+		if err != nil {
+			t.Fatalf("Call(%q): unexpected error: %v", ns, err)
+		}
+		if f.called {
+			t.Fatalf("empty allowlist must make zero K8s API calls for %q", ns)
+		}
+		if !strings.Contains(out, "not permitted") {
+			t.Fatalf("Call(%q) = %q, want refusal", ns, out)
+		}
+	}
+
+	// Loop must omit pod_logs from the advertised tool specs completely.
+	var gotSpecs []providers.ToolSpec
+	model := &funcModel{complete: func(_ context.Context, req providers.CompletionRequest) (providers.CompletionResponse, error) {
+		gotSpecs = req.Tools
+		return providers.CompletionResponse{
+			ToolCalls: []providers.ToolCall{call(submitFindingsName, `{"verdict":"no_action","root_causes":[{"summary":"ok","confidence":0.9,"evidence":["checked"]}]}`)},
+		}, nil
+	}}
+	li := &LoopInvestigator{
+		Model: model,
+		Tools: []Tool{
+			PodLogsTool{Logs: f, AllowedNamespaces: []string{}},
+			echoTool{name: "pod_status"},
+		},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	req := Request{
+		Title:    "PaymentsAlert",
+		Workload: providers.Workload{Kind: "Deployment", Name: "checkout", Namespace: "payments"},
+	}
+	if err := li.Investigate(t.Context(), req); err != nil {
+		t.Fatalf("Investigate: %v", err)
+	}
+	for _, s := range gotSpecs {
+		if s.Name == "pod_logs" {
+			t.Fatalf("pod_logs must be omitted from tool specs when AllowedNamespaces is non-nil empty, got specs: %+v", gotSpecs)
+		}
+	}
+}
+
+func TestPodLogsToolNonEmptyAllowlistExposedInLoopWithAdvertisedNamespaces(t *testing.T) {
+	f := &fakeWorkloadLogs{lines: providers.LogResult{{Message: "should not be fetched"}}}
+	var gotSpecs []providers.ToolSpec
+	step := 0
+	model := &funcModel{complete: func(_ context.Context, req providers.CompletionRequest) (providers.CompletionResponse, error) {
+		step++
+		if step == 1 {
+			gotSpecs = req.Tools
+			// Even if the model ignores the description and calls pod_logs on the
+			// incident namespace, the app layer refuses with 0 K8s API calls.
+			return providers.CompletionResponse{
+				ToolCalls: []providers.ToolCall{call("pod_logs", `{"namespace":"payments"}`)},
+			}, nil
+		}
+		return providers.CompletionResponse{
+			ToolCalls: []providers.ToolCall{call(submitFindingsName, `{"verdict":"no_action","root_causes":[{"summary":"ok","confidence":0.9,"evidence":["checked"]}]}`)},
+		}, nil
+	}}
+	li := &LoopInvestigator{
+		Model: model,
+		Tools: []Tool{
+			PodLogsTool{Logs: f, AllowedNamespaces: []string{"flux-system"}},
+		},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	req := Request{
+		Title:    "PaymentsAlert",
+		Workload: providers.Workload{Kind: "Deployment", Name: "checkout", Namespace: "payments"},
+	}
+	if err := li.Investigate(t.Context(), req); err != nil {
+		t.Fatalf("Investigate: %v", err)
+	}
+	if f.called {
+		t.Fatal("pod_logs call for payments must not hit K8s API when allowlist is [flux-system]")
+	}
+	var podLogsSpec *providers.ToolSpec
+	for i := range gotSpecs {
+		if gotSpecs[i].Name == "pod_logs" {
+			podLogsSpec = &gotSpecs[i]
+			break
+		}
+	}
+	if podLogsSpec == nil {
+		t.Fatalf("pod_logs must remain registered when allowlist is [flux-system] so model can inspect controller logs")
+	}
+	if !strings.Contains(podLogsSpec.Description, "flux-system") {
+		t.Fatalf("pod_logs tool spec description must advertise allowed namespace flux-system, got: %q", podLogsSpec.Description)
+	}
+}
+
+func TestPodLogsToolNilAllowlistFallbackAndExposedInLoop(t *testing.T) {
+	f := &fakeWorkloadLogs{lines: providers.LogResult{{Message: "checkout: listening"}}}
+	tool := PodLogsTool{Logs: f, IncidentNamespace: "payments"} // AllowedNamespaces == nil
+
+	// Incident namespace allowed.
+	if _, err := tool.Call(t.Context(), `{"namespace":"payments"}`); err != nil {
+		t.Fatalf("Call(payments): %v", err)
+	}
+	if !f.called || f.gotNS != "payments" {
+		t.Fatalf("nil allowlist must permit incident namespace: called=%v ns=%q", f.called, f.gotNS)
+	}
+
+	// Other namespace refused with 0 K8s calls.
+	f.called = false
+	out, err := tool.Call(t.Context(), `{"namespace":"other"}`)
+	if err != nil {
+		t.Fatalf("Call(other): %v", err)
+	}
+	if f.called {
+		t.Fatal("nil allowlist must refuse non-incident namespace without K8s call")
+	}
+	if !strings.Contains(out, "not permitted") {
+		t.Fatalf("Call(other) = %q, want refusal", out)
 	}
 }

@@ -262,11 +262,15 @@ func clusterToolsForEngine(reader clusterReader, cfg *config.Config, engine stri
 	if effectiveEngine(engine) == "flux" {
 		tools = append(tools, investigate.ControllerLogsTool{Logs: reader})
 	}
+	// pod_logs streams raw pod logs (secrets/PII) to the LLM, so it is
+	// constrained at the app layer by investigation.pod_log_namespaces:
+	//   - nil (omitted): incident namespace only (set per request by the loop).
+	//   - non-nil, non-empty: strictly those namespaces.
+	//   - non-nil, empty ([]): disabled — omit the tool entirely.
+	if cfg.Investigation.PodLogNamespaces == nil || len(cfg.Investigation.PodLogNamespaces) > 0 {
+		tools = append(tools, investigate.PodLogsTool{Logs: reader, AllowedNamespaces: cfg.Investigation.PodLogNamespaces})
+	}
 	tools = append(tools,
-		// pod_logs streams raw pod logs (secrets/PII) to the LLM, so it is
-		// constrained at the app layer to the incident namespace plus this
-		// operator allowlist. The per-incident namespace is set by the loop.
-		investigate.PodLogsTool{Logs: reader, AllowedNamespaces: cfg.Investigation.PodLogNamespaces},
 		investigate.PodStatusTool{Kube: reader},
 		investigate.KubeEventsTool{Kube: reader},
 	)

@@ -175,15 +175,17 @@ config:
     # progress_updates:
     #   enabled: true
     #   every_steps: 5           # must be > 0 when enabled
-    # App-layer allowlist of namespaces the pod_logs / controller_logs tools may read
-    # RAW pod logs from, BEYOND the incident's own namespace (the incident namespace is
-    # always allowed at the app layer — RBAC still gates the actual read). Pod logs carry
-    # secrets/PII and are streamed to the external LLM, so the model is constrained here,
-    # not by Kubernetes RBAC alone. This MUST be a superset of where pods/log RBAC is
-    # granted (rbac.controllerLogNamespaces) or pod_logs is blocked at the app layer for
-    # those namespaces. LEAVE UNSET (commented) and the chart auto-defaults it to
-    # rbac.controllerLogNamespaces so the two stay in sync automatically — set it
-    # explicitly ONLY to widen/narrow beyond the RBAC scope.
+    # Strict app-layer allowlist of namespaces the pod_logs tool may read RAW pod
+    # logs from. Pod logs carry secrets/PII and are streamed to the external LLM, so
+    # the model is constrained here — not by Kubernetes RBAC alone:
+    #   - omitted / null: incident namespace only (standalone/CLI fallback; RBAC still gates the read).
+    #   - non-nil list (e.g. [flux-system]): STRICTLY those namespaces — the incident
+    #     namespace is NOT implicitly added, avoiding doomed 403 K8s API calls.
+    #   - [] (empty list): disables the pod_logs tool completely (omitted from tool specs).
+    # LEAVE UNSET (commented) and the chart auto-populates it from
+    # rbac.controllerLogNamespaces so the app guard stays aligned with RBAC. If you
+    # grant pods/log RBAC out-of-band in additional namespaces, add those namespaces
+    # here explicitly.
     # pod_log_namespaces: [flux-system]
     # Limit every search in the log database (query_logs and the other log tools) to
     # these namespaces plus the incident's own. UNSET means no limit: pod_log_namespaces
@@ -638,11 +640,12 @@ rbac:
   # secrets that still surface via status/event messages and these log bodies is a
   # separate follow-up (see roadmap R19).
   #
-  # PAIRING: this list is the RBAC scope (where pods/log is granted). The app-layer
-  # allowlist that gates which namespaces the pod_logs tool may actually read
+  # PAIRING: this list is the RBAC scope (where pods/log is granted). The strict
+  # app-layer allowlist that gates which namespaces the pod_logs tool may read
   # (config.investigation.pod_log_namespaces) auto-tracks this value unless overridden,
-  # so the two never drift. If you set config.investigation.pod_log_namespaces
-  # explicitly, keep it a superset of this list or pod_logs is blocked at the app layer.
+  # so the two never drift (setting this to [] disables pod_logs completely). If you
+  # grant pods/log RBAC out-of-band in other namespaces, list them in
+  # config.investigation.pod_log_namespaces explicitly.
   controllerLogNamespaces:
     - flux-system
   # skipMissingControllerLogNamespaces: skip the per-namespace controller_logs

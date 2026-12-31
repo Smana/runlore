@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -103,6 +104,11 @@ func (t LogsErrorSummaryTool) Call(ctx context.Context, args string) (string, er
 	}
 	if len(buckets) == 0 && len(msgs) == 0 {
 		return noLogLinesMatched + limitNote(ctx, t.Namespaces), nil
+	}
+	hasHits := hErr == nil && slices.ContainsFunc(buckets, func(bk providers.Bucket) bool { return bk.Count > 0 })
+	hasMsgs := mErr == nil && len(msgs) > 0
+	if (hasHits || hasMsgs) && in.Query == "" && in.Namespace != "" {
+		recordCollectorLogsOK(ctx, in.Namespace)
 	}
 
 	var b strings.Builder

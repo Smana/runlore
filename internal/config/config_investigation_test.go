@@ -364,6 +364,54 @@ telemetry:
 	}
 }
 
+func TestPodLogNamespacesNilVsEmptyVsPopulated(t *testing.T) {
+	cases := []struct {
+		name    string
+		yaml    string
+		wantNil bool
+		want    []string
+	}{
+		{
+			name:    "omitted is nil (incident namespace fallback)",
+			yaml:    "investigation: {}\n",
+			wantNil: true,
+		},
+		{
+			name:    "explicit null is nil (incident namespace fallback)",
+			yaml:    "investigation:\n  pod_log_namespaces: null\n",
+			wantNil: true,
+		},
+		{
+			name:    "explicit empty list is non-nil empty (disables pod_logs)",
+			yaml:    "investigation:\n  pod_log_namespaces: []\n",
+			wantNil: false,
+			want:    []string{},
+		},
+		{
+			name:    "populated allowlist is preserved",
+			yaml:    "investigation:\n  pod_log_namespaces: [flux-system]\n",
+			wantNil: false,
+			want:    []string{"flux-system"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := loadLogs(t, tc.yaml)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			got := c.Investigation.PodLogNamespaces
+			if (got == nil) != tc.wantNil {
+				t.Fatalf("PodLogNamespaces == nil is %v, want %v (got=%#v)", got == nil, tc.wantNil, got)
+			}
+			if !tc.wantNil && strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Fatalf("PodLogNamespaces = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestApplyDefaultsProgressUpdates(t *testing.T) {
 	// Enabled without an explicit cadence ⇒ default 5.
 	var c Config

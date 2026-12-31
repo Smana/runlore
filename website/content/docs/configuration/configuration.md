@@ -348,16 +348,22 @@ incident webhook. Known keys: `alertmanager`, `gitops`, `pagerduty`, `custom`.
   `every_steps` steps (**default 5**; must be `> 0` when enabled). Pings go only to notifiers that
   implement the capability (Slack today); a delivery failure is logged and swallowed, never failing the
   investigation.
-- `pod_log_namespaces` — **app-layer allowlist** of namespaces the `pod_logs` tool
-  may read RAW pod logs from, *beyond* the incident's own namespace (which is always allowed; RBAC
-  still gates the actual read). Pod logs carry secrets/PII and are streamed to the external LLM, so the
-  model is constrained here — not by Kubernetes RBAC alone. **Empty ⇒ incident namespace only** (secure
-  by default). This **must be a superset of where `pods/log` RBAC is granted** (`rbac.controllerLogNamespaces`)
-  or `pod_logs` is blocked at the app layer for those namespaces. **The chart auto-defaults this to
-  `rbac.controllerLogNamespaces`** when you leave `config.investigation.pod_log_namespaces` unset, so the
-  app-layer allowlist and the RBAC scope stay in sync automatically — set it explicitly only to widen or
-  narrow beyond the RBAC scope. See [Security model → least-privilege RBAC]({{< relref "security-model.md" >}}).
-  It limits `pod_logs` only. The log database has its own list, `log_namespaces`.
+- `pod_log_namespaces` — **strict app-layer allowlist** of namespaces the `pod_logs` tool
+  may read RAW pod logs from. Pod logs carry secrets/PII and are streamed to the external LLM, so the
+  model is constrained here — not by Kubernetes RBAC alone:
+  - **Omitted / `null`** — incident namespace only (the standalone fallback; RBAC still gates the read).
+  - **Non-nil list** (e.g. `[flux-system]`) — **strictly** those namespaces; the incident namespace is
+    **not** implicitly added, so doomed `pods/log` API calls are skipped before touching the cluster and
+    the tool advertises its permitted namespaces to the model.
+  - **`[]` (empty list)** — disables the `pod_logs` tool completely (omitted from the advertised tool specs).
+
+  **Helm chart note:** the chart auto-populates `config.investigation.pod_log_namespaces` from
+  `rbac.controllerLogNamespaces` (default `[flux-system]`) when left unset, so the app guard stays
+  aligned with RBAC (`rbac.controllerLogNamespaces: []` renders `pod_log_namespaces: []` and disables
+  `pod_logs`). Installs that grant `pods/log` RBAC out-of-band in other namespaces must add those
+  namespaces to `config.investigation.pod_log_namespaces` explicitly. See
+  [Security model → least-privilege RBAC]({{< relref "security-model.md" >}}). It limits `pod_logs`
+  only. The log database has its own list, `log_namespaces`.
 - `log_namespaces` — **limit on the log database** (`query_logs`, `logs_error_summary`,
   `discover_log_fields`). When set, every search reads only these namespaces plus the incident's own.
   **Absent ⇒ no limit** (the default). **`[]` ⇒ the incident's namespace only**; an incident without a
@@ -1351,8 +1357,10 @@ fails closed with `401`).
 
 ### `rbac` — chart-only (not in the agent config)
 Set under `values.rbac.*`, not `values.config`: `controllerLogNamespaces` (default `[flux-system]` —
-where `pods/log` is granted, namespaced; the app-layer `config.investigation.pod_log_namespaces`
-allowlist **auto-tracks this value** unless overridden, so RBAC scope and app guard never drift),
+where `pods/log` is granted, namespaced; the strict app-layer `config.investigation.pod_log_namespaces`
+allowlist **auto-tracks this value** unless overridden, so RBAC scope and app guard never drift —
+installs with out-of-band `pods/log` RBAC in other namespaces should add them to
+`config.investigation.pod_log_namespaces` explicitly),
 `allowActions` (gate for the patch Role), `actionNamespaces` (the patch allowlist — **must mirror
 `config.actions.allow.namespaces`**). See [Security model]({{< relref "security-model.md" >}}).
 

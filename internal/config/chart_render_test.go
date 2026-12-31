@@ -675,3 +675,67 @@ func TestMirrorDirDefaultsToPVC(t *testing.T) {
 		}
 	})
 }
+
+func TestChartConfigMapPodLogNamespaces(t *testing.T) {
+	cases := []struct {
+		name    string
+		values  string
+		wantNil bool
+		want    []string
+	}{
+		{
+			name:    "default tracks rbac.controllerLogNamespaces",
+			values:  "",
+			wantNil: false,
+			want:    []string{"flux-system"},
+		},
+		{
+			name:    "empty rbac.controllerLogNamespaces renders non-nil empty list",
+			values:  "rbac:\n  controllerLogNamespaces: []\n",
+			wantNil: false,
+			want:    []string{},
+		},
+		{
+			name:    "custom rbac.controllerLogNamespaces propagates",
+			values:  "rbac:\n  controllerLogNamespaces: [flux-system, argocd]\n",
+			wantNil: false,
+			want:    []string{"flux-system", "argocd"},
+		},
+		{
+			name:    "explicit empty pod_log_namespaces renders non-nil empty list",
+			values:  "config:\n  investigation:\n    pod_log_namespaces: []\n",
+			wantNil: false,
+			want:    []string{},
+		},
+		{
+			name:    "explicit null pod_log_namespaces renders nil",
+			values:  "config:\n  investigation:\n    pod_log_namespaces: null\n",
+			wantNil: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cms := ofKind(renderChart(t, tc.values), "ConfigMap")
+			if len(cms) != 1 {
+				t.Fatalf("want 1 ConfigMap, got %d", len(cms))
+			}
+			data, _ := cms[0]["data"].(map[string]any)
+			rawCfg, _ := data["runlore.yaml"].(string)
+			if rawCfg == "" {
+				t.Fatal("rendered ConfigMap missing data.runlore.yaml")
+			}
+			cfg, err := loadLogs(t, rawCfg)
+			if err != nil {
+				t.Fatalf("config.Load(rendered runlore.yaml): %v\n%s", err, rawCfg)
+			}
+			got := cfg.Investigation.PodLogNamespaces
+			if (got == nil) != tc.wantNil {
+				t.Fatalf("PodLogNamespaces == nil is %v, want %v (got=%#v)\nrendered:\n%s", got == nil, tc.wantNil, got, rawCfg)
+			}
+			if !tc.wantNil && !slices.Equal(got, tc.want) {
+				t.Fatalf("PodLogNamespaces = %#v, want %#v\nrendered:\n%s", got, tc.want, rawCfg)
+			}
+		})
+	}
+}

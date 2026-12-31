@@ -151,13 +151,14 @@ The chart's RBAC is scoped tightly (`deploy/helm/runlore/templates/rbac.yaml`):
 - **Namespaced Role for pod/controller logs:** `pods/log` (raw log bodies, which can carry secrets/PII) is
   granted only over `rbac.controllerLogNamespaces` (default `flux-system`) — never cluster-wide.
 - **Defense-in-depth app-layer guard:** because pod logs are streamed to the external LLM, the `pod_logs`
-  tool is *also* constrained in the agent config to **{the incident's own namespace} ∪
-  `config.investigation.pod_log_namespaces`** — a request for any other namespace is rejected before the
-  cluster is queried, not just denied by RBAC. The chart **auto-defaults `pod_log_namespaces` to
-  `rbac.controllerLogNamespaces`**, so the app-layer allowlist tracks the RBAC scope by default (no
-  silent drift); leaving both at the defaults limits raw-log reads to the incident namespace plus
-  `flux-system`. The app guard must stay a superset of the RBAC namespaces, or `pod_logs` is blocked at
-  the app layer for namespaces RBAC would otherwise permit.
+  tool is *also* strictly constrained by **`config.investigation.pod_log_namespaces`** — a request for
+  any namespace outside the list is rejected before the cluster is queried, not just denied by RBAC
+  (omitted/`null` falls back to the incident's own namespace only; `[]` disables `pod_logs` completely).
+  The chart **auto-defaults `pod_log_namespaces` to `rbac.controllerLogNamespaces`**, so the app-layer
+  allowlist tracks the RBAC scope by default (no silent drift and no doomed `pods/log` calls outside the
+  RBAC namespaces); leaving both at the defaults limits raw-log reads strictly to `flux-system`. Installs
+  that grant `pods/log` RBAC out-of-band in additional namespaces should add them to
+  `config.investigation.pod_log_namespaces` explicitly.
 - **The log database has its own limit**, off by default: see [below](#log-database-limit).
 - **`resource_spec` and `list_resources`' read-only kind allowlist:** `rbac.resourceSpecRules`
   grants `get` **and `list`** on the spec-bearing kinds these tools read (Services, workloads,

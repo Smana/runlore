@@ -248,6 +248,57 @@ func TestClusterToolsControllerLogsGatedByEngine(t *testing.T) {
 	}
 }
 
+func TestClusterToolsPodLogNamespacesPreservation(t *testing.T) {
+	t.Run("nil allowlist registers pod_logs with nil AllowedNamespaces", func(t *testing.T) {
+		cfg := &config.Config{}
+		tools := clusterTools(fakeClusterReader{}, cfg)
+		var found *investigate.PodLogsTool
+		for _, tl := range tools {
+			if p, ok := tl.(investigate.PodLogsTool); ok {
+				found = &p
+			}
+		}
+		if found == nil {
+			t.Fatal("pod_logs must be registered when PodLogNamespaces is nil")
+		}
+		if found.AllowedNamespaces != nil {
+			t.Fatalf("AllowedNamespaces = %#v, want nil", found.AllowedNamespaces)
+		}
+	})
+
+	t.Run("non-nil empty allowlist omits pod_logs completely", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.Investigation.PodLogNamespaces = []string{}
+		names := toolNames(clusterTools(fakeClusterReader{}, cfg))
+		if names["pod_logs"] {
+			t.Fatalf("pod_logs must be omitted when PodLogNamespaces is non-nil empty, got %v", names)
+		}
+		for _, still := range []string{"pod_status", "kube_events"} {
+			if !names[still] {
+				t.Errorf("%q must still be present, got %v", still, names)
+			}
+		}
+	})
+
+	t.Run("non-empty allowlist registers pod_logs with exact allowlist", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.Investigation.PodLogNamespaces = []string{"flux-system"}
+		tools := clusterTools(fakeClusterReader{}, cfg)
+		var found *investigate.PodLogsTool
+		for _, tl := range tools {
+			if p, ok := tl.(investigate.PodLogsTool); ok {
+				found = &p
+			}
+		}
+		if found == nil {
+			t.Fatal("pod_logs must be registered when PodLogNamespaces is [flux-system]")
+		}
+		if !slices.Equal(found.AllowedNamespaces, []string{"flux-system"}) {
+			t.Fatalf("AllowedNamespaces = %#v, want [flux-system]", found.AllowedNamespaces)
+		}
+	})
+}
+
 // inspectingGitOps is a GitOpsProvider that ALSO satisfies providers.GitOpsInspector,
 // so BuildModelAndTools takes the branch that registers gitops_resource_status and
 // gitops_tree. The methods are never called — only the type assertion matters.
