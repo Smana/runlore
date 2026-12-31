@@ -9,9 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Smana/runlore/internal/config"
+	"github.com/Smana/runlore/internal/investigate"
 	"github.com/Smana/runlore/internal/providers"
 )
 
@@ -193,4 +195,161 @@ func TestBuildClusterScopeRespectsEntryEngineAndNetwork(t *testing.T) {
 			}
 		}
 	}
+}
+
+func findPodLogsTool(tools []investigate.Tool) (investigate.PodLogsTool, bool) {
+	for _, tl := range tools {
+		if p, ok := tl.(investigate.PodLogsTool); ok {
+			return p, true
+		}
+	}
+	return investigate.PodLogsTool{}, false
+}
+
+// TestBuildClusterScopePodLogNamespacesIsolation verifies that BuildClusterScope
+// resolves pod_log_namespaces independently per cluster via
+// ClusterEntry.PodLogNamespacesFor(cfg.Investigation.PodLogNamespaces), with no
+// cross-cluster leakage into AllowedNamespaces or tool descriptions, and omits
+// pod_logs completely when a cluster specifies an explicit empty list [].
+func TestBuildClusterScopePodLogNamespacesIsolation(t *testing.T) {
+	t.Setenv("KUBECONFIG", writeLoopbackKubeconfig(t))
+	restCfg, err := RestConfig()
+	if err != nil {
+		t.Fatalf("RestConfig: %v", err)
+	}
+
+	t.Run("four clusters in one registry stay strictly isolated", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.GitOps.Engine = "flux"
+		cfg.Investigation.PodLogNamespaces = []string{"flux-system"}
+		cfg.Clusters.Registry = []config.ClusterEntry{
+			{
+				Name: "hub",
+				Auth: config.ClusterAuth{Type: config.ClusterAuthInCluster},
+				// PodLogNamespaces nil -> inherits global ["flux-system"]
+			},
+			{
+				Name:             "spoke-a",
+				Auth:             config.ClusterAuth{Type: config.ClusterAuthKubeconfig},
+				PodLogNamespaces: []string{"payments", "orders"},
+			},
+			{
+				Name:             "spoke-b",
+				Auth:             config.ClusterAuth{Type: config.ClusterAuthKubeconfig},
+				PodLogNamespaces: []string{}, // explicit empty -> omit pod_logs
+			},
+			{
+				Name: "spoke-c",
+				Auth: config.ClusterAuth{Type: config.ClusterAuthKubeconfig},
+				// PodLogNamespaces nil -> inherits global ["flux-system"]
+			},
+		}
+
+		scopes := make(investigate.ClusterScopes, len(cfg.Clusters.Registry))
+		for _, entry := range cfg.Clusters.Registry {
+			sc, _ := BuildClusterScope(context.Background(), cfg, clusterTarget{
+				Entry:   entry,
+				Rest:    restCfg,
+				Network: entry.Auth.Type == config.ClusterAuthInCluster,
+			}, nil, nil, discardLog())
+			scopes[entry.Name] = sc
+		}
+
+		// hub: inherits global ["flux-system"].
+		hubTool, ok := findPodLogsTool(scopes["hub"].Tools)
+		if !ok {
+			t.Fatal("hub: pod_logs must be present when inheriting global [flux-system]")
+		}
+		if !slices.Equal(hubTool.AllowedNamespaces, []string{"flux-system"}) {
+			t.Errorf("hub: AllowedNamespaces = %#v, want [flux-system]", hubTool.AllowedNamespaces)
+		}
+		if desc := hubTool.Description(); !strings.Contains(desc, "Allowed namespaces: flux-system.") ||
+			strings.Contains(desc, "payments") || strings.Contains(desc, "orders") {
+			t.Errorf("hub: unexpected Description() = %q", desc)
+		}
+
+		// spoke-a: strict override ["payments", "orders"], no leakage of "flux-system".
+		spokeATool, ok := findPodLogsTool(scopes["spoke-a"].Tools)
+		if !ok {
+			t.Fatal("spoke-a: pod_logs must be present for [payments orders]")
+		}
+		if !slices.Equal(spokeATool.AllowedNamespaces, []string{"payments", "orders"}) {
+			t.Errorf("spoke-a: AllowedNamespaces = %#v, want [payments orders]", spokeATool.AllowedNamespaces)
+		}
+		if desc := spokeATool.Description(); !strings.Contains(desc, "Allowed namespaces: payments, orders.") ||
+			strings.Contains(desc, "flux-system") {
+			t.Errorf("spoke-a: unexpected Description() = %q", desc)
+		}
+
+		// spoke-b: explicit [] omits pod_logs completely, even with non-empty global.
+		if _, ok := findPodLogsTool(scopes["spoke-b"].Tools); ok {
+			t.Errorf("spoke-b: pod_logs must be omitted when pod_log_namespaces is [], got tools %v", toolNames(scopes["spoke-b"].Tools))
+		}
+		namesB := toolNames(scopes["spoke-b"].Tools)
+		for _, keep := range []string{"pod_status", "kube_events"} {
+			if !namesB[keep] {
+				t.Errorf("spoke-b: %q must remain registered when pod_logs is omitted", keep)
+			}
+		}
+
+		// spoke-c: omitted pod_log_namespaces inherits global ["flux-system"].
+		spokeCTool, ok := findPodLogsTool(scopes["spoke-c"].Tools)
+		if !ok {
+			t.Fatal("spoke-c: pod_logs must be present when inheriting global [flux-system]")
+		}
+		if !slices.Equal(spokeCTool.AllowedNamespaces, []string{"flux-system"}) {
+			t.Errorf("spoke-c: AllowedNamespaces = %#v, want [flux-system]", spokeCTool.AllowedNamespaces)
+		}
+		if desc := spokeCTool.Description(); !strings.Contains(desc, "Allowed namespaces: flux-system.") ||
+			strings.Contains(desc, "payments") || strings.Contains(desc, "orders") {
+			t.Errorf("spoke-c: unexpected Description() = %q", desc)
+		}
+	})
+
+	t.Run("global empty disabled can be overridden per cluster and applies to singleClusterTarget", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.GitOps.Engine = "flux"
+		cfg.Investigation.PodLogNamespaces = []string{}
+
+		singleScope, _ := BuildClusterScope(context.Background(), cfg, singleClusterTarget(restCfg, nil), nil, nil, discardLog())
+		if _, ok := findPodLogsTool(singleScope.Tools); ok {
+			t.Fatal("singleClusterTarget: pod_logs must be omitted when global pod_log_namespaces is []")
+		}
+
+		overrideScope, _ := BuildClusterScope(context.Background(), cfg, clusterTarget{
+			Entry: config.ClusterEntry{
+				Name:             "spoke-override",
+				Auth:             config.ClusterAuth{Type: config.ClusterAuthKubeconfig},
+				PodLogNamespaces: []string{"payments"},
+			},
+			Rest: restCfg,
+		}, nil, nil, discardLog())
+		p, ok := findPodLogsTool(overrideScope.Tools)
+		if !ok {
+			t.Fatal("spoke-override: pod_logs must be present when cluster explicitly sets [payments]")
+		}
+		if !slices.Equal(p.AllowedNamespaces, []string{"payments"}) {
+			t.Errorf("spoke-override: AllowedNamespaces = %#v, want [payments]", p.AllowedNamespaces)
+		}
+	})
+
+	t.Run("singleClusterTarget inherits global non-empty and nil", func(t *testing.T) {
+		cfgNonEmpty := &config.Config{}
+		cfgNonEmpty.Investigation.PodLogNamespaces = []string{"flux-system"}
+		sc, _ := BuildClusterScope(context.Background(), cfgNonEmpty, singleClusterTarget(restCfg, nil), nil, nil, discardLog())
+		p, ok := findPodLogsTool(sc.Tools)
+		if !ok || !slices.Equal(p.AllowedNamespaces, []string{"flux-system"}) {
+			t.Fatalf("singleClusterTarget non-empty: ok=%v allowed=%#v, want [flux-system]", ok, p.AllowedNamespaces)
+		}
+
+		cfgNil := &config.Config{}
+		scNil, _ := BuildClusterScope(context.Background(), cfgNil, singleClusterTarget(restCfg, nil), nil, nil, discardLog())
+		pNil, ok := findPodLogsTool(scNil.Tools)
+		if !ok || pNil.AllowedNamespaces != nil {
+			t.Fatalf("singleClusterTarget nil: ok=%v allowed=%#v, want nil", ok, pNil.AllowedNamespaces)
+		}
+		if strings.Contains(pNil.Description(), "Allowed namespaces:") {
+			t.Errorf("singleClusterTarget nil: Description() must not advertise Allowed namespaces: %q", pNil.Description())
+		}
+	})
 }

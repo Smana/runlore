@@ -591,6 +591,48 @@ clusters:
 				"clusters.registry[0].auth.token_file",
 			},
 		},
+		{
+			name: "pod_log_namespaces valid list",
+			yaml: validEKSClusterYAML + "      pod_log_namespaces: [payments, flux-system]\n",
+		},
+		{
+			name: "pod_log_namespaces explicit empty list",
+			yaml: validEKSClusterYAML + "      pod_log_namespaces: []\n",
+		},
+		{
+			name: "pod_log_namespaces explicit null",
+			yaml: validEKSClusterYAML + "      pod_log_namespaces: null\n",
+		},
+		{
+			name:     "pod_log_namespaces empty string rejected",
+			yaml:     validEKSClusterYAML + "      pod_log_namespaces: [\"\"]\n",
+			wantErrs: []string{"clusters.registry[0].pod_log_namespaces[0]"},
+		},
+		{
+			name:     "pod_log_namespaces whitespace-only rejected",
+			yaml:     validEKSClusterYAML + "      pod_log_namespaces: [\"  \"]\n",
+			wantErrs: []string{"clusters.registry[0].pod_log_namespaces[0]"},
+		},
+		{
+			name:     "pod_log_namespaces surrounding whitespace rejected",
+			yaml:     validEKSClusterYAML + "      pod_log_namespaces: [\" flux-system \"]\n",
+			wantErrs: []string{"clusters.registry[0].pod_log_namespaces[0]", "whitespace"},
+		},
+		{
+			name:     "pod_log_namespaces internal whitespace rejected",
+			yaml:     validEKSClusterYAML + "      pod_log_namespaces: [\"flux system\"]\n",
+			wantErrs: []string{"clusters.registry[0].pod_log_namespaces[0]", "whitespace"},
+		},
+		{
+			name:     "pod_log_namespaces duplicate rejected",
+			yaml:     validEKSClusterYAML + "      pod_log_namespaces: [flux-system, payments, flux-system]\n",
+			wantErrs: []string{"clusters.registry[0].pod_log_namespaces[2]", "duplicate"},
+		},
+		{
+			name:     "pod_log_namespaces trimmed duplicate rejected",
+			yaml:     validEKSClusterYAML + "      pod_log_namespaces: [flux-system, \" flux-system \"]\n",
+			wantErrs: []string{"clusters.registry[0].pod_log_namespaces[1]", "whitespace", "duplicate"},
+		},
 	}
 
 	for _, row := range rows {
@@ -745,5 +787,154 @@ func TestClustersDefaults(t *testing.T) {
 	}
 	if got := (ClusterEntry{MaxInvestigationsPerHour: 3}).Cap(c); got != 3 {
 		t.Errorf("override Cap() = %d, want 3", got)
+	}
+}
+
+func TestClusterPodLogNamespacesYAMLRoundTrip(t *testing.T) {
+	cases := []struct {
+		name    string
+		extra   string
+		wantNil bool
+		want    []string
+	}{
+		{
+			name:    "omitted is nil",
+			extra:   "",
+			wantNil: true,
+		},
+		{
+			name:    "explicit null is nil",
+			extra:   "      pod_log_namespaces: null\n",
+			wantNil: true,
+		},
+		{
+			name:    "explicit empty list is non-nil empty",
+			extra:   "      pod_log_namespaces: []\n",
+			wantNil: false,
+			want:    []string{},
+		},
+		{
+			name:    "populated list is preserved",
+			extra:   "      pod_log_namespaces: [app-a, flux-system]\n",
+			wantNil: false,
+			want:    []string{"app-a", "flux-system"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := loadString(t, validEKSClusterYAML+tc.extra)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			got := cfg.Clusters.Registry[0].PodLogNamespaces
+			if (got == nil) != tc.wantNil {
+				t.Fatalf("PodLogNamespaces == nil is %v, want %v (got=%#v)", got == nil, tc.wantNil, got)
+			}
+			if !tc.wantNil && !slices.Equal(got, tc.want) {
+				t.Fatalf("PodLogNamespaces = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestClusterEntryPodLogNamespacesFor(t *testing.T) {
+	cases := []struct {
+		name    string
+		entry   []string
+		global  []string
+		wantNil bool
+		want    []string
+	}{
+		{
+			name:    "entry nil, global nil -> nil",
+			entry:   nil,
+			global:  nil,
+			wantNil: true,
+		},
+		{
+			name:    "entry nil, global empty -> non-nil empty",
+			entry:   nil,
+			global:  []string{},
+			wantNil: false,
+			want:    []string{},
+		},
+		{
+			name:    "entry nil, global populated -> global",
+			entry:   nil,
+			global:  []string{"g"},
+			wantNil: false,
+			want:    []string{"g"},
+		},
+		{
+			name:    "entry empty, global nil -> non-nil empty",
+			entry:   []string{},
+			global:  nil,
+			wantNil: false,
+			want:    []string{},
+		},
+		{
+			name:    "entry empty, global empty -> non-nil empty",
+			entry:   []string{},
+			global:  []string{},
+			wantNil: false,
+			want:    []string{},
+		},
+		{
+			name:    "entry empty, global populated -> non-nil empty",
+			entry:   []string{},
+			global:  []string{"g"},
+			wantNil: false,
+			want:    []string{},
+		},
+		{
+			name:    "entry populated, global nil -> entry",
+			entry:   []string{"a"},
+			global:  nil,
+			wantNil: false,
+			want:    []string{"a"},
+		},
+		{
+			name:    "entry populated, global empty -> entry",
+			entry:   []string{"a"},
+			global:  []string{},
+			wantNil: false,
+			want:    []string{"a"},
+		},
+		{
+			name:    "entry populated, global populated -> entry",
+			entry:   []string{"a"},
+			global:  []string{"g"},
+			wantNil: false,
+			want:    []string{"a"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			origEntry := slices.Clone(tc.entry)
+			origGlobal := slices.Clone(tc.global)
+			e := ClusterEntry{PodLogNamespaces: slices.Clone(tc.entry)}
+			global := slices.Clone(tc.global)
+
+			got := e.PodLogNamespacesFor(global)
+			if (got == nil) != tc.wantNil {
+				t.Fatalf("PodLogNamespacesFor == nil is %v, want %v (got=%#v)", got == nil, tc.wantNil, got)
+			}
+			if !tc.wantNil && !slices.Equal(got, tc.want) {
+				t.Fatalf("PodLogNamespacesFor = %#v, want %#v", got, tc.want)
+			}
+
+			// Verify defensive cloning: mutating returned slice must not mutate e or global.
+			if len(got) > 0 {
+				got[0] = "mutated"
+			}
+			if !slices.Equal(e.PodLogNamespaces, origEntry) || (e.PodLogNamespaces == nil) != (origEntry == nil) {
+				t.Errorf("mutating result mutated entry.PodLogNamespaces: got %#v, want %#v", e.PodLogNamespaces, origEntry)
+			}
+			if !slices.Equal(global, origGlobal) || (global == nil) != (origGlobal == nil) {
+				t.Errorf("mutating result mutated global: got %#v, want %#v", global, origGlobal)
+			}
+		})
 	}
 }

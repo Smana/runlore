@@ -299,6 +299,43 @@ func TestClusterToolsPodLogNamespacesPreservation(t *testing.T) {
 	})
 }
 
+func TestClusterToolsForEnginePodLogNamespaces(t *testing.T) {
+	t.Run("nil allows incident-namespace fallback", func(t *testing.T) {
+		tools := clusterToolsForEngine(fakeClusterReader{}, "flux", nil)
+		p, ok := findPodLogsTool(tools)
+		if !ok {
+			t.Fatal("pod_logs must be registered when podLogNamespaces is nil")
+		}
+		if p.AllowedNamespaces != nil {
+			t.Fatalf("AllowedNamespaces = %#v, want nil", p.AllowedNamespaces)
+		}
+	})
+
+	t.Run("non-nil empty omits pod_logs", func(t *testing.T) {
+		tools := clusterToolsForEngine(fakeClusterReader{}, "argocd", []string{})
+		if _, ok := findPodLogsTool(tools); ok {
+			t.Fatal("pod_logs must be omitted when podLogNamespaces is []")
+		}
+		names := toolNames(tools)
+		if !names["pod_status"] || !names["kube_events"] {
+			t.Errorf("pod_status and kube_events must remain registered, got %v", names)
+		}
+	})
+
+	t.Run("non-empty list clones and wires exact allowlist", func(t *testing.T) {
+		src := []string{"payments", "flux-system"}
+		tools := clusterToolsForEngine(fakeClusterReader{}, "flux", src)
+		src[0] = "mutated"
+		p, ok := findPodLogsTool(tools)
+		if !ok {
+			t.Fatal("pod_logs must be registered for non-empty podLogNamespaces")
+		}
+		if !slices.Equal(p.AllowedNamespaces, []string{"payments", "flux-system"}) {
+			t.Fatalf("AllowedNamespaces = %#v, want [payments flux-system]", p.AllowedNamespaces)
+		}
+	})
+}
+
 // inspectingGitOps is a GitOpsProvider that ALSO satisfies providers.GitOpsInspector,
 // so BuildModelAndTools takes the branch that registers gitops_resource_status and
 // gitops_tree. The methods are never called — only the type assertion matters.

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/sourcerepo"
@@ -853,23 +854,50 @@ func (c *Config) validateGitOpsClone() error {
 	return errors.Join(errs...)
 }
 
-// validateInvestigation checks what the recurrence gate needs.
+// validatePodLogNamespaces rejects empty, whitespace-containing, and duplicate
+// namespace names in a pod_log_namespaces allowlist. A nil or empty list is valid.
+func validatePodLogNamespaces(field string, list []string) error {
+	var errs []error
+	seen := make(map[string]bool, len(list))
+	for i, ns := range list {
+		trimmed := strings.TrimSpace(ns)
+		if trimmed == "" {
+			errs = append(errs, fmt.Errorf("%s[%d]: namespace name must not be empty", field, i))
+			continue
+		}
+		if strings.IndexFunc(ns, unicode.IsSpace) >= 0 {
+			errs = append(errs, fmt.Errorf("%s[%d]: namespace name %q must not contain whitespace", field, i, ns))
+		}
+		if seen[trimmed] {
+			errs = append(errs, fmt.Errorf("%s[%d]: duplicate namespace %q", field, i, trimmed))
+			continue
+		}
+		seen[trimmed] = true
+	}
+	return errors.Join(errs...)
+}
+
+// validateInvestigation checks what the recurrence gate and pod_log_namespaces need.
 func (c *Config) validateInvestigation() error {
+	var errs []error
 	// The recurrence cooldown reads the outcome ledger's trigger index; without a
 	// ledger it would silently never suppress — fail loud instead. A negative
 	// duration is always a misconfiguration (mirrors tool_timeout).
 	if d := c.Investigation.RecurrenceCooldown.Std(); d < 0 {
-		return fmt.Errorf("investigation.recurrence_cooldown must be >= 0 (0 = off), got %v", d)
+		errs = append(errs, fmt.Errorf("investigation.recurrence_cooldown must be >= 0 (0 = off), got %v", d))
 	} else if d > 0 && c.Outcome.LedgerPath == "" {
-		return fmt.Errorf("investigation.recurrence_cooldown requires outcome.ledger_path (the suppression gate reads the ledger's per-trigger index)")
+		errs = append(errs, fmt.Errorf("investigation.recurrence_cooldown requires outcome.ledger_path (the suppression gate reads the ledger's per-trigger index)"))
 	}
 	// 0 is unset: ApplyDefaults fills it.
 	if m := c.Investigation.RecurrenceCooldownMax.Std(); m < 0 {
-		return fmt.Errorf("investigation.recurrence_cooldown_max must be >= 0 (0 = default), got %v", m)
+		errs = append(errs, fmt.Errorf("investigation.recurrence_cooldown_max must be >= 0 (0 = default), got %v", m))
 	} else if d := c.Investigation.RecurrenceCooldown.Std(); m > 0 && m < d {
-		return fmt.Errorf("investigation.recurrence_cooldown_max (%v) must not be below recurrence_cooldown (%v)", m, d)
+		errs = append(errs, fmt.Errorf("investigation.recurrence_cooldown_max (%v) must not be below recurrence_cooldown (%v)", m, d))
 	}
-	return nil
+	if err := validatePodLogNamespaces("investigation.pod_log_namespaces", c.Investigation.PodLogNamespaces); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // validateNotifyControls checks what a click or a mention needs.

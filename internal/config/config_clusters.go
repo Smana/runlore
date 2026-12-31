@@ -60,19 +60,25 @@ func (c Clusters) Entry(name string) (ClusterEntry, bool) {
 
 // ClusterEntry describes one Kubernetes cluster RunLore can investigate.
 type ClusterEntry struct {
-	Name                     string             `yaml:"name"`
-	Environment              string             `yaml:"environment"`
-	Server                   string             `yaml:"server"`
-	TLSServerName            string             `yaml:"tls_server_name"`
-	CAFile                   string             `yaml:"ca_file"`
-	CAData                   string             `yaml:"ca_data"`
-	ProxyURL                 string             `yaml:"proxy_url"`
-	Auth                     ClusterAuth        `yaml:"auth"`
-	Cloud                    *Cloud             `yaml:"cloud"`
-	GitOps                   ClusterGitOps      `yaml:"gitops"`
-	Scope                    ClusterScopeLabels `yaml:"scope"`
-	Actions                  ClusterActions     `yaml:"actions"`
-	MaxInvestigationsPerHour int                `yaml:"max_investigations_per_hour"`
+	Name          string             `yaml:"name"`
+	Environment   string             `yaml:"environment"`
+	Server        string             `yaml:"server"`
+	TLSServerName string             `yaml:"tls_server_name"`
+	CAFile        string             `yaml:"ca_file"`
+	CAData        string             `yaml:"ca_data"`
+	ProxyURL      string             `yaml:"proxy_url"`
+	Auth          ClusterAuth        `yaml:"auth"`
+	Cloud         *Cloud             `yaml:"cloud"`
+	GitOps        ClusterGitOps      `yaml:"gitops"`
+	Scope         ClusterScopeLabels `yaml:"scope"`
+	Actions       ClusterActions     `yaml:"actions"`
+	// PodLogNamespaces overrides investigation.pod_log_namespaces for this cluster:
+	//   - nil / omitted / YAML null: inherit investigation.pod_log_namespaces.
+	//   - non-nil list (e.g. [payments, flux-system]): strictly those namespaces
+	//     for this cluster (the incident namespace is NOT implicitly added).
+	//   - [] (non-nil empty): disable pod_logs completely on this cluster.
+	PodLogNamespaces         []string `yaml:"pod_log_namespaces"`
+	MaxInvestigationsPerHour int      `yaml:"max_investigations_per_hour"`
 }
 
 // ClusterAuth configures how RunLore authenticates to a cluster's Kubernetes API.
@@ -158,6 +164,24 @@ func (e ClusterEntry) Cap(c Clusters) int {
 	return cmp.Or(e.MaxInvestigationsPerHour, c.MaxInvestigationsPerHour)
 }
 
+// PodLogNamespacesFor returns the effective pod_logs namespace allowlist for
+// this cluster entry:
+//   - when e.PodLogNamespaces is non-nil, a defensive non-nil clone of it
+//     (preserving an explicit empty []string{} that disables pod_logs on this
+//     cluster);
+//   - otherwise when global is non-nil, a defensive non-nil clone of global
+//     (preserving an explicit empty []string{});
+//   - otherwise nil (fall back to the incident's own namespace only).
+func (e ClusterEntry) PodLogNamespacesFor(global []string) []string {
+	if e.PodLogNamespaces != nil {
+		return slices.Clone(e.PodLogNamespaces)
+	}
+	if global != nil {
+		return slices.Clone(global)
+	}
+	return nil
+}
+
 // validateClusters checks every invariant of the clusters registry block.
 // Enum values (auth.type, cloud.provider, gitops.engine) and non-negative caps
 // are enforced by Rules(); this method does not duplicate those checks so
@@ -224,6 +248,10 @@ func validateClusterEntry(prefix string, e ClusterEntry, seenNames map[string]bo
 
 	errs = append(errs, validateScopeLabels(prefix+".scope.metrics", e.Scope.Metrics)...)
 	errs = append(errs, validateScopeLabels(prefix+".scope.logs", e.Scope.Logs)...)
+
+	if err := validatePodLogNamespaces(prefix+".pod_log_namespaces", e.PodLogNamespaces); err != nil {
+		errs = append(errs, err)
+	}
 
 	return errs
 }

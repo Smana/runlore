@@ -103,6 +103,7 @@ clusters:
         region: eu-central-1
         cluster_name: prod-a-eks
         role_arn: arn:aws:iam::111122223333:role/runlore-reader
+      pod_log_namespaces: [flux-system, payments]
       scope:
         metrics:
           cluster: prod-a
@@ -115,6 +116,7 @@ clusters:
       auth:
         type: bearer_token_file
         token_file: /etc/runlore/clusters/staging-a.token
+      pod_log_namespaces: []
 ```
 
 Configuration invariants are enforced at load time and fail closed:
@@ -127,6 +129,11 @@ Configuration invariants are enforced at load time and fail closed:
 - `proxy_url` accepts `http`, `https`, or `socks5` schemes.
 - An entry without `cloud:` has no cloud tools, except the `in_cluster` entry, which inherits the
   top-level `cloud:` block.
+- `clusters.registry[].pod_log_namespaces` controls which namespaces `pod_logs` may read on that
+  cluster: omitted or `null` inherits `investigation.pod_log_namespaces`, a non-nil list restricts
+  `pod_logs` strictly to those namespaces for that cluster, and `[]` disables `pod_logs` on that
+  cluster. An entry's `pod_log_namespaces` should match that spoke's `runlore-reader` chart
+  `podLogNamespaces`; `lore clusters` probes each cluster against its own list only.
 
 ## Remote authentication and RBAC
 

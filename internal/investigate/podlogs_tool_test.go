@@ -395,3 +395,171 @@ func TestPodLogsToolNilAllowlistFallbackAndExposedInLoop(t *testing.T) {
 		t.Fatalf("Call(other) = %q, want refusal", out)
 	}
 }
+
+func TestLoopInvestigatorPodLogsMultiClusterIsolation(t *testing.T) {
+	findSpec := func(specs []providers.ToolSpec, name string) *providers.ToolSpec {
+		for i := range specs {
+			if specs[i].Name == name {
+				return &specs[i]
+			}
+		}
+		return nil
+	}
+
+	logsA := &fakeWorkloadLogs{lines: providers.LogResult{{Message: "payments-api: boom"}}}
+	logsB := &fakeWorkloadLogs{lines: providers.LogResult{{Message: "billing-api: timeout"}}}
+	logsC := &fakeWorkloadLogs{lines: providers.LogResult{{Message: "secret: must never be read"}}}
+
+	var (
+		step      int
+		specsByID = map[string][]providers.ToolSpec{}
+		active    string
+	)
+	model := &funcModel{complete: func(_ context.Context, req providers.CompletionRequest) (providers.CompletionResponse, error) {
+		step++
+		if _, recorded := specsByID[active]; !recorded {
+			specsByID[active] = req.Tools
+		}
+		switch active {
+		case "spoke-a":
+			switch step {
+			case 1:
+				// Try disallowed namespace from spoke-b first: must be refused with 0 K8s calls.
+				return providers.CompletionResponse{
+					ToolCalls: []providers.ToolCall{call("pod_logs", `{"namespace":"billing"}`)},
+				}, nil
+			case 2:
+				if logsA.called || logsB.called || logsC.called {
+					t.Errorf("spoke-a: refused billing call must make 0 K8s API calls (A=%v B=%v C=%v)", logsA.called, logsB.called, logsC.called)
+				}
+				// Verify the refusal text was returned to the model.
+				lastMsg := req.Messages[len(req.Messages)-1].Content
+				if !strings.Contains(lastMsg, `namespace "billing" is not permitted for pod_logs`) {
+					t.Errorf("spoke-a: expected refusal for billing in tool output, got: %q", lastMsg)
+				}
+				// Then read spoke-a's own allowed namespace.
+				return providers.CompletionResponse{
+					ToolCalls: []providers.ToolCall{call("pod_logs", `{"namespace":"payments"}`)},
+				}, nil
+			}
+		case "spoke-b":
+			switch step {
+			case 1:
+				// Try disallowed namespace from spoke-a first: must be refused with 0 K8s calls.
+				return providers.CompletionResponse{
+					ToolCalls: []providers.ToolCall{call("pod_logs", `{"namespace":"payments"}`)},
+				}, nil
+			case 2:
+				if logsA.called || logsB.called || logsC.called {
+					t.Errorf("spoke-b: refused payments call must make 0 K8s API calls (A=%v B=%v C=%v)", logsA.called, logsB.called, logsC.called)
+				}
+				lastMsg := req.Messages[len(req.Messages)-1].Content
+				if !strings.Contains(lastMsg, `namespace "payments" is not permitted for pod_logs`) {
+					t.Errorf("spoke-b: expected refusal for payments in tool output, got: %q", lastMsg)
+				}
+				// Then read spoke-b's own allowed namespace.
+				return providers.CompletionResponse{
+					ToolCalls: []providers.ToolCall{call("pod_logs", `{"namespace":"billing"}`)},
+				}, nil
+			}
+		}
+		return providers.CompletionResponse{
+			ToolCalls: []providers.ToolCall{call(submitFindingsName, `{"verdict":"no_action","root_causes":[{"summary":"checked","confidence":0.9,"evidence":["ok"]}]}`)},
+		}, nil
+	}}
+
+	li := &LoopInvestigator{
+		Model: model,
+		Scopes: ClusterScopes{
+			"spoke-a": {
+				Name: "spoke-a",
+				Tools: []Tool{
+					PodLogsTool{Logs: logsA, AllowedNamespaces: []string{"payments"}},
+					echoTool{name: "pod_status"},
+				},
+			},
+			"spoke-b": {
+				Name: "spoke-b",
+				Tools: []Tool{
+					PodLogsTool{Logs: logsB, AllowedNamespaces: []string{"billing"}},
+					echoTool{name: "pod_status"},
+				},
+			},
+			"spoke-c": {
+				Name: "spoke-c",
+				Tools: []Tool{
+					PodLogsTool{Logs: logsC, AllowedNamespaces: []string{}},
+					echoTool{name: "pod_status"},
+				},
+			},
+		},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+
+	// 1. Investigate spoke-a: advertises payments only, refuses billing (0 K8s calls), allows payments.
+	active, step = "spoke-a", 0
+	if err := li.Investigate(t.Context(), Request{
+		Cluster:  "spoke-a",
+		Title:    "PaymentsAlert",
+		Workload: providers.Workload{Kind: "Deployment", Name: "checkout", Namespace: "billing"},
+	}); err != nil {
+		t.Fatalf("Investigate(spoke-a): %v", err)
+	}
+	specA := findSpec(specsByID["spoke-a"], "pod_logs")
+	if specA == nil {
+		t.Fatal("spoke-a: pod_logs tool spec missing")
+	}
+	if !strings.Contains(specA.Description, "Allowed namespaces: payments.") || strings.Contains(specA.Description, "billing") {
+		t.Errorf("spoke-a: unexpected pod_logs description: %q", specA.Description)
+	}
+	if !logsA.called || logsA.gotNS != "payments" {
+		t.Errorf("spoke-a: logsA called=%v gotNS=%q, want called=true gotNS=payments", logsA.called, logsA.gotNS)
+	}
+	if logsB.called || logsC.called {
+		t.Errorf("spoke-a: cross-cluster readers must not be called (logsB=%v logsC=%v)", logsB.called, logsC.called)
+	}
+
+	// Reset and verify spoke-a refusal alone causes 0 K8s calls before allowing spoke-b.
+	logsA.called, logsA.gotNS = false, ""
+
+	// 2. Investigate spoke-b: advertises billing only, refuses payments (0 K8s calls), allows billing.
+	active, step = "spoke-b", 0
+	if err := li.Investigate(t.Context(), Request{
+		Cluster:  "spoke-b",
+		Title:    "BillingAlert",
+		Workload: providers.Workload{Kind: "Deployment", Name: "invoicer", Namespace: "payments"},
+	}); err != nil {
+		t.Fatalf("Investigate(spoke-b): %v", err)
+	}
+	specB := findSpec(specsByID["spoke-b"], "pod_logs")
+	if specB == nil {
+		t.Fatal("spoke-b: pod_logs tool spec missing")
+	}
+	if !strings.Contains(specB.Description, "Allowed namespaces: billing.") || strings.Contains(specB.Description, "payments") {
+		t.Errorf("spoke-b: unexpected pod_logs description: %q", specB.Description)
+	}
+	if !logsB.called || logsB.gotNS != "billing" {
+		t.Errorf("spoke-b: logsB called=%v gotNS=%q, want called=true gotNS=billing", logsB.called, logsB.gotNS)
+	}
+	if logsA.called || logsC.called {
+		t.Errorf("spoke-b: cross-cluster readers must not be called (logsA=%v logsC=%v)", logsA.called, logsC.called)
+	}
+
+	logsB.called, logsB.gotNS = false, ""
+
+	// 3. Investigate spoke-c: empty allowlist [] omits pod_logs completely, 0 K8s calls.
+	active, step = "spoke-c", 0
+	if err := li.Investigate(t.Context(), Request{
+		Cluster:  "spoke-c",
+		Title:    "DisabledAlert",
+		Workload: providers.Workload{Kind: "Deployment", Name: "worker", Namespace: "payments"},
+	}); err != nil {
+		t.Fatalf("Investigate(spoke-c): %v", err)
+	}
+	if specC := findSpec(specsByID["spoke-c"], "pod_logs"); specC != nil {
+		t.Fatalf("spoke-c: pod_logs must be omitted when AllowedNamespaces is [], got %+v", *specC)
+	}
+	if logsA.called || logsB.called || logsC.called {
+		t.Errorf("spoke-c: expected 0 K8s API calls across all readers (A=%v B=%v C=%v)", logsA.called, logsB.called, logsC.called)
+	}
+}

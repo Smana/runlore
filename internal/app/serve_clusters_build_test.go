@@ -9,12 +9,14 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,9 +24,11 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 
 	"github.com/Smana/runlore/internal/clusters"
@@ -849,4 +853,274 @@ func TestBuildServedClustersSingleCluster(t *testing.T) {
 	if fmt.Sprint(scMulti.WatchEntries[0].Name) != "opt-in" {
 		t.Fatalf("WatchEntries = %+v, want opt-in", scMulti.WatchEntries)
 	}
+}
+
+func probePodLogNamespaces(perms []clusters.Permission) []string {
+	var out []string
+	for _, p := range perms {
+		if p.Resource == "pods" && p.Subresource == "log" {
+			out = append(out, p.Namespace)
+		}
+	}
+	return out
+}
+
+func newSSARTestServer(t *testing.T, allowPodLogNS map[string]bool) (*httptest.Server, func() []string) {
+	t.Helper()
+	var (
+		mu       sync.Mutex
+		probedNS []string
+	)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/version":
+			_, _ = w.Write([]byte(`{"major":"1","minor":"35","gitVersion":"v1.35.0"}`))
+		case "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews":
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			var req authorizationv1.SelfSubjectAccessReview
+			if _, _, err := scheme.Codecs.UniversalDeserializer().Decode(body, nil, &req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			allowed := true
+			if ra := req.Spec.ResourceAttributes; ra != nil && ra.Resource == "pods" && ra.Subresource == "log" {
+				mu.Lock()
+				probedNS = append(probedNS, ra.Namespace)
+				mu.Unlock()
+				allowed = allowPodLogNS[ra.Namespace]
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(authorizationv1.SelfSubjectAccessReview{
+				TypeMeta: metav1.TypeMeta{APIVersion: "authorization.k8s.io/v1", Kind: "SelfSubjectAccessReview"},
+				Status:   authorizationv1.SubjectAccessReviewStatus{Allowed: allowed},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(probedNS)
+	}
+}
+
+func TestBuildServedClustersPerClusterProbeLogNamespaces(t *testing.T) {
+	t.Parallel()
+
+	t.Run("global populated with per-cluster inherit override and disable", func(t *testing.T) {
+		t.Parallel()
+
+		hubSrv, hubProbed := newSSARTestServer(t, map[string]bool{"flux-system": true})
+		spokeASrv, spokeAProbed := newSSARTestServer(t, map[string]bool{"payments": true, "orders": true})
+		spokeBSrv, spokeBProbed := newSSARTestServer(t, map[string]bool{})
+
+		cfg := &config.Config{
+			GitOps:        config.GitOps{Engine: "flux"},
+			Investigation: config.Investigation{PodLogNamespaces: []string{"flux-system"}},
+			Clusters: config.Clusters{
+				Registry: []config.ClusterEntry{
+					{
+						Name:        "hub",
+						Environment: "production",
+						Auth:        config.ClusterAuth{Type: config.ClusterAuthInCluster},
+					},
+					{
+						Name:             "spoke-a",
+						Environment:      "production",
+						Server:           spokeASrv.URL,
+						CAData:           tlsServerCertPEM(spokeASrv),
+						Auth:             config.ClusterAuth{Type: config.ClusterAuthBearerTokenFile, TokenFile: writeTokenFile(t, "tok-a")},
+						PodLogNamespaces: []string{"payments", "orders"},
+					},
+					{
+						Name:             "spoke-b",
+						Environment:      "staging",
+						Server:           spokeBSrv.URL,
+						CAData:           tlsServerCertPEM(spokeBSrv),
+						Auth:             config.ClusterAuth{Type: config.ClusterAuthBearerTokenFile, TokenFile: writeTokenFile(t, "tok-b")},
+						PodLogNamespaces: []string{},
+					},
+				},
+			},
+		}
+
+		sources := clusters.Sources{
+			InCluster: func() (*rest.Config, error) {
+				return &rest.Config{
+					Host:            hubSrv.URL,
+					TLSClientConfig: rest.TLSClientConfig{CAData: []byte(tlsServerCertPEM(hubSrv))},
+				}, nil
+			},
+		}
+
+		sc, err := buildServedClustersWith(context.Background(), cfg, sources, nil, discardLog())
+		if err != nil {
+			t.Fatalf("buildServedClustersWith() error: %v", err)
+		}
+
+		if got := probePodLogNamespaces(sc.ProbePerms["hub"]); !slices.Equal(got, []string{"flux-system"}) {
+			t.Errorf("ProbePerms[hub] pods/log namespaces = %v, want [flux-system]", got)
+		}
+		if got := probePodLogNamespaces(sc.ProbePerms["spoke-a"]); !slices.Equal(got, []string{"payments", "orders"}) {
+			t.Errorf("ProbePerms[spoke-a] pods/log namespaces = %v, want [payments orders]", got)
+		}
+		if got := probePodLogNamespaces(sc.ProbePerms["spoke-b"]); len(got) != 0 {
+			t.Errorf("ProbePerms[spoke-b] pods/log namespaces = %v, want empty", got)
+		}
+
+		var logBuf syncedBuffer
+		log := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+		pctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runProbes(pctx, sc, time.Hour, log)
+		}()
+
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			snap := sc.Health.Snapshot()
+			if snap["hub"].Up && snap["spoke-a"].Up && snap["spoke-b"].Up &&
+				strings.Count(logBuf.String(), `msg="cluster state"`) == 3 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+		<-done
+
+		snap := sc.Health.Snapshot()
+		for _, name := range []string{"hub", "spoke-a", "spoke-b"} {
+			if !snap[name].Up {
+				t.Errorf("Health.Snapshot()[%s].Up = false, want true", name)
+			}
+		}
+		if logs := logBuf.String(); strings.Contains(logs, "pods/log") {
+			t.Errorf("probe logs reported missing pods/log permission:\n%s", logs)
+		}
+
+		if got := hubProbed(); !slices.Equal(got, []string{"flux-system"}) {
+			t.Errorf("hub SSAR pods/log namespaces = %v, want [flux-system]", got)
+		}
+		if got := spokeAProbed(); !slices.Equal(got, []string{"payments", "orders"}) {
+			t.Errorf("spoke-a SSAR pods/log namespaces = %v, want [payments orders]", got)
+		}
+		if got := spokeBProbed(); len(got) != 0 {
+			t.Errorf("spoke-b SSAR pods/log namespaces = %v, want none", got)
+		}
+	})
+
+	t.Run("global explicit empty disables pods/log unless cluster overrides", func(t *testing.T) {
+		t.Parallel()
+
+		tmpSrv := httptest.NewTLSServer(http.NotFoundHandler())
+		caPEM := tlsServerCertPEM(tmpSrv)
+		tmpSrv.Close()
+
+		cfg := &config.Config{
+			GitOps:        config.GitOps{Engine: "flux"},
+			Investigation: config.Investigation{PodLogNamespaces: []string{}},
+			Clusters: config.Clusters{
+				Registry: []config.ClusterEntry{
+					{
+						Name:        "inherit-disabled",
+						Environment: "production",
+						Auth:        config.ClusterAuth{Type: config.ClusterAuthInCluster},
+					},
+					{
+						Name:             "opt-in-spoke",
+						Environment:      "production",
+						Server:           "https://127.0.0.1:1",
+						CAData:           caPEM,
+						Auth:             config.ClusterAuth{Type: config.ClusterAuthBearerTokenFile, TokenFile: writeTokenFile(t, "tok")},
+						PodLogNamespaces: []string{"payments"},
+					},
+				},
+			},
+		}
+
+		sources := clusters.Sources{
+			InCluster: func() (*rest.Config, error) {
+				return &rest.Config{Host: "https://127.0.0.1:1"}, nil
+			},
+		}
+
+		sc, err := buildServedClustersWith(context.Background(), cfg, sources, nil, discardLog())
+		if err != nil {
+			t.Fatalf("buildServedClustersWith() error: %v", err)
+		}
+
+		if got := probePodLogNamespaces(sc.ProbePerms["inherit-disabled"]); len(got) != 0 {
+			t.Errorf("ProbePerms[inherit-disabled] pods/log namespaces = %v, want empty", got)
+		}
+		if got := probePodLogNamespaces(sc.ProbePerms["opt-in-spoke"]); !slices.Equal(got, []string{"payments"}) {
+			t.Errorf("ProbePerms[opt-in-spoke] pods/log namespaces = %v, want [payments]", got)
+		}
+	})
+
+	t.Run("global omitted falls back to engine default unless cluster disables", func(t *testing.T) {
+		t.Parallel()
+
+		tmpSrv := httptest.NewTLSServer(http.NotFoundHandler())
+		caPEM := tlsServerCertPEM(tmpSrv)
+		tmpSrv.Close()
+
+		cfg := &config.Config{
+			GitOps: config.GitOps{Engine: "flux"},
+			Clusters: config.Clusters{
+				Registry: []config.ClusterEntry{
+					{
+						Name:        "flux-default",
+						Environment: "production",
+						Auth:        config.ClusterAuth{Type: config.ClusterAuthInCluster},
+					},
+					{
+						Name:        "argo-default",
+						Environment: "production",
+						Server:      "https://127.0.0.1:1",
+						CAData:      caPEM,
+						Auth:        config.ClusterAuth{Type: config.ClusterAuthBearerTokenFile, TokenFile: writeTokenFile(t, "tok-argo")},
+						GitOps:      config.ClusterGitOps{Engine: "argocd"},
+					},
+					{
+						Name:             "disabled-spoke",
+						Environment:      "staging",
+						Server:           "https://127.0.0.1:1",
+						CAData:           caPEM,
+						Auth:             config.ClusterAuth{Type: config.ClusterAuthBearerTokenFile, TokenFile: writeTokenFile(t, "tok-dis")},
+						PodLogNamespaces: []string{},
+					},
+				},
+			},
+		}
+
+		sources := clusters.Sources{
+			InCluster: func() (*rest.Config, error) {
+				return &rest.Config{Host: "https://127.0.0.1:1"}, nil
+			},
+		}
+
+		sc, err := buildServedClustersWith(context.Background(), cfg, sources, nil, discardLog())
+		if err != nil {
+			t.Fatalf("buildServedClustersWith() error: %v", err)
+		}
+
+		if got := probePodLogNamespaces(sc.ProbePerms["flux-default"]); !slices.Equal(got, []string{"flux-system"}) {
+			t.Errorf("ProbePerms[flux-default] pods/log namespaces = %v, want [flux-system]", got)
+		}
+		if got := probePodLogNamespaces(sc.ProbePerms["argo-default"]); !slices.Equal(got, []string{"argocd"}) {
+			t.Errorf("ProbePerms[argo-default] pods/log namespaces = %v, want [argocd]", got)
+		}
+		if got := probePodLogNamespaces(sc.ProbePerms["disabled-spoke"]); len(got) != 0 {
+			t.Errorf("ProbePerms[disabled-spoke] pods/log namespaces = %v, want empty", got)
+		}
+	})
 }

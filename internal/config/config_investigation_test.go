@@ -412,6 +412,81 @@ func TestPodLogNamespacesNilVsEmptyVsPopulated(t *testing.T) {
 	}
 }
 
+func TestValidateGlobalPodLogNamespaces(t *testing.T) {
+	cases := []struct {
+		name     string
+		yaml     string
+		wantErrs []string
+	}{
+		{
+			name: "omitted accepted",
+			yaml: "investigation: {}\n",
+		},
+		{
+			name: "null accepted",
+			yaml: "investigation:\n  pod_log_namespaces: null\n",
+		},
+		{
+			name: "empty list accepted",
+			yaml: "investigation:\n  pod_log_namespaces: []\n",
+		},
+		{
+			name: "valid list accepted",
+			yaml: "investigation:\n  pod_log_namespaces: [flux-system, payments]\n",
+		},
+		{
+			name:     "empty string rejected",
+			yaml:     "investigation:\n  pod_log_namespaces: [\"\"]\n",
+			wantErrs: []string{"investigation.pod_log_namespaces[0]"},
+		},
+		{
+			name:     "whitespace-only rejected",
+			yaml:     "investigation:\n  pod_log_namespaces: [\"  \"]\n",
+			wantErrs: []string{"investigation.pod_log_namespaces[0]"},
+		},
+		{
+			name:     "surrounding whitespace rejected",
+			yaml:     "investigation:\n  pod_log_namespaces: [\" flux-system \"]\n",
+			wantErrs: []string{"investigation.pod_log_namespaces[0]", "whitespace"},
+		},
+		{
+			name:     "internal whitespace rejected",
+			yaml:     "investigation:\n  pod_log_namespaces: [\"flux system\"]\n",
+			wantErrs: []string{"investigation.pod_log_namespaces[0]", "whitespace"},
+		},
+		{
+			name:     "duplicate rejected",
+			yaml:     "investigation:\n  pod_log_namespaces: [flux-system, payments, flux-system]\n",
+			wantErrs: []string{"investigation.pod_log_namespaces[2]", "duplicate"},
+		},
+		{
+			name:     "trimmed duplicate rejected",
+			yaml:     "investigation:\n  pod_log_namespaces: [flux-system, \" flux-system \"]\n",
+			wantErrs: []string{"investigation.pod_log_namespaces[1]", "whitespace", "duplicate"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := loadLogs(t, tc.yaml)
+			if len(tc.wantErrs) == 0 {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected error containing %v, got nil", tc.wantErrs)
+			}
+			for _, sub := range tc.wantErrs {
+				if !strings.Contains(err.Error(), sub) {
+					t.Errorf("error %q does not contain %q", err.Error(), sub)
+				}
+			}
+		})
+	}
+}
+
 func TestApplyDefaultsProgressUpdates(t *testing.T) {
 	// Enabled without an explicit cadence ⇒ default 5.
 	var c Config

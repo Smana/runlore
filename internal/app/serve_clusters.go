@@ -198,7 +198,7 @@ func buildServedClustersWith(ctx context.Context, cfg *config.Config, sourcesBas
 			return nil, fmt.Errorf("cluster %q: build probe client: %w", entry.Name, err)
 		}
 		sc.ProbeClients[entry.Name] = probeClient
-		sc.ProbePerms[entry.Name] = clusters.RequiredPermissions(engine, clusterProbeLogNamespaces(cfg, engine))
+		sc.ProbePerms[entry.Name] = clusters.RequiredPermissions(engine, clusterProbeLogNamespaces(cfg, entry, engine))
 
 		if entryWatchEnabled(cfg, entry) {
 			dc, err := dynamic.NewForConfig(baseRest)

@@ -191,7 +191,7 @@ The chart's RBAC is scoped tightly (`deploy/helm/runlore/templates/rbac.yaml`):
 
 ## Multi-cluster isolation
 
-When `clusters.registry` is configured, three boundaries keep investigations and actions isolated
+When `clusters.registry` is configured, four boundaries keep investigations and actions isolated
 per cluster:
 
 - **Fail-closed cluster routing.** Only clusters listed in `clusters.registry` are ever read —
@@ -206,6 +206,12 @@ per cluster:
   read-only rules — **no `secrets`, no `configmaps`, no wildcard resources**, and no write verbs.
   `pods/log` stays namespace-scoped via per-namespace `Role`s over `podLogNamespaces` (default
   `[flux-system]`).
+- **Per-cluster `pod_log_namespaces` isolation.** Each cluster's `pod_log_namespaces` list is
+  enforced independently on its own inside its `ClusterScope`, never leaking another cluster's list
+  into the `pod_logs` tool or its advertised description. Omitted or `null` inherits
+  `investigation.pod_log_namespaces`, a non-nil list is strictly enforced for that cluster, and
+  `[]` disables `pod_logs` on that cluster. Set each spoke entry's `pod_log_namespaces` to match
+  that spoke's `runlore-reader` `podLogNamespaces`.
 - **Executor guard and server-side cluster stamping.** Every `Action` has its `cluster` stamped
   server-side from the routed request — never from model output — and carried into pending
   approvals, approval cards, and the tamper-evident audit log. A guard in front of the cluster
