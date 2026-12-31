@@ -28,6 +28,7 @@ import (
 	"github.com/Smana/runlore/internal/factory"
 	"github.com/Smana/runlore/internal/httpx"
 	"github.com/Smana/runlore/internal/investigate"
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/logs"
 	"github.com/Smana/runlore/internal/logs/elasticsearch"
 	"github.com/Smana/runlore/internal/logs/loki"
@@ -724,7 +725,7 @@ func BuildInvestigator(ctx context.Context, cfg *config.Config, deps *Deps, appr
 		onProgress = func(up providers.ProgressUpdate) {
 			// A progress ping must never fail an investigation: swallow its errors.
 			if err := notifier.DeliverProgress(context.Background(), up); err != nil {
-				log.Warn("progress notification failed", "err", err)
+				logging.WithCluster(log, up.Cluster).Warn("progress notification failed", "err", err)
 			}
 		}
 		log.Info("interim progress updates enabled", "every_steps", progressEverySteps)
@@ -855,6 +856,7 @@ func onInvestigationComplete(ctx context.Context, found providers.Investigation,
 }
 
 func onInvestigationCompleteWithConfig(ctx context.Context, cfg *config.Config, found providers.Investigation, ledger *outcome.Ledger, prior priorEntryFinder, cur investigationCurator, notifier *notify.Multi, auto *action.Auto, approvals *action.Approvals, metrics *telemetry.Metrics, log *slog.Logger) {
+	log = logging.WithCluster(log, found.Cluster)
 	// Recurrence facts BEFORE recording this run's own open, so the count and
 	// "previous" pointer describe prior investigations only. Occurrences returns the
 	// total opens recorded so far for this TriggerKey; this run adds one, hence n+1

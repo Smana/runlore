@@ -325,22 +325,16 @@ func TestWatchStateReportsErrors(t *testing.T) {
 		defer watch1.Stop()
 		defer watch2.Stop()
 
-		watch2Started := make(chan struct{})
+		var allowReconnect atomic.Bool
 		var watchCalls atomic.Int32
 		client.PrependWatchReactor("applications", func(k8stesting.Action) (bool, watch.Interface, error) {
-			switch watchCalls.Add(1) {
-			case 1:
+			if watchCalls.Add(1) == 1 {
 				return true, watch1, nil
-			case 2:
-				return true, nil, errors.New("apiserver watch error")
-			default:
-				select {
-				case <-watch2Started:
-				default:
-					close(watch2Started)
-				}
-				return true, watch2, nil
 			}
+			if !allowReconnect.Load() {
+				return true, nil, errors.New("apiserver watch error")
+			}
+			return true, watch2, nil
 		})
 
 		var mu sync.Mutex
@@ -355,6 +349,8 @@ func TestWatchStateReportsErrors(t *testing.T) {
 			default:
 			}
 		})
+		// Use the minimum informer resync period (1s) so a real periodic resync fires while watch is down.
+		r.(*dynamicReader).resyncPeriod = time.Second
 
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -364,21 +360,14 @@ func TestWatchStateReportsErrors(t *testing.T) {
 			t.Fatalf("WatchApplications: %v", err)
 		}
 
-		select {
-		case ev := <-evCh:
-			if ev.Application.Message != "initial" {
-				t.Fatalf("unexpected initial event: %+v", ev.Application)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for initial Application event")
-		}
+		waitForAppEvent(t, evCh, "initial", 5*time.Second)
 		waitUntilState(t, notify, 5*time.Second, func() bool {
 			mu.Lock()
 			defer mu.Unlock()
 			return len(history) > 0 && history[len(history)-1]
 		})
 
-		// Stop watch1 so the next watch attempt fails and triggers WatchErrorHandler -> WatchState(false).
+		// Stop watch1 while watch retries keep failing -> WatchState(false).
 		watch1.Stop()
 		waitUntilState(t, notify, 5*time.Second, func() bool {
 			mu.Lock()
@@ -390,35 +379,20 @@ func TestWatchStateReportsErrors(t *testing.T) {
 		mark := len(history)
 		mu.Unlock()
 
-		select {
-		case <-watch2Started:
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for watch2 reconnect")
-		}
-
-		// Same ResourceVersion ("1") must NOT flip WatchState back to true.
-		sameRV := appRV1.DeepCopy()
-		_ = unstructured.SetNestedField(sameRV.Object, "same-rv-noop", "status", "operationState", "message")
-		watch2.Modify(sameRV)
-
-		waitForAppEvent(t, evCh, "same-rv-noop", 5*time.Second)
+		// Wait for a real periodic resync UpdateFunc delivering the cached object while watch is still broken.
+		waitForAppEvent(t, evCh, "initial", 5*time.Second)
 
 		mu.Lock()
 		afterMark := append([]bool(nil), history[mark:]...)
 		mu.Unlock()
 		for _, up := range afterMark {
 			if up {
-				t.Fatalf("same-ResourceVersion update falsely flipped WatchState to true: %v", afterMark)
+				t.Fatalf("periodic resync update while watch was broken falsely flipped WatchState to true: %v", afterMark)
 			}
 		}
 
-		// Changed ResourceVersion ("2") MUST flip WatchState back to true.
-		newRV := appRV1.DeepCopy()
-		newRV.SetResourceVersion("2")
-		_ = unstructured.SetNestedField(newRV.Object, "new-rv-update", "status", "operationState", "message")
-		watch2.Modify(newRV)
-
-		waitForAppEvent(t, evCh, "new-rv-update", 5*time.Second)
+		// Once the watch stream genuinely reconnects, WatchState must recover to true.
+		allowReconnect.Store(true)
 		waitUntilState(t, notify, 5*time.Second, func() bool {
 			mu.Lock()
 			defer mu.Unlock()

@@ -14,6 +14,7 @@ import (
 	"github.com/Smana/runlore/internal/config"
 	"github.com/Smana/runlore/internal/curator"
 	"github.com/Smana/runlore/internal/investigate"
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/telemetry"
 	"github.com/Smana/runlore/internal/trigger"
@@ -208,8 +209,8 @@ func (p *Pipeline) Ingest(ctx context.Context, adm Admission, res DecodeResult) 
 				continue
 			}
 			if req.Environment != "" && req.Environment != entry.Environment && p.log != nil {
-				p.log.Debug("overriding alert environment with cluster registry environment",
-					"alert", req.Title, "cluster", entry.Name,
+				logging.WithCluster(p.log, entry.Name).Debug("overriding alert environment with cluster registry environment",
+					"alert", req.Title,
 					"alert_env", req.Environment, "cluster_env", entry.Environment)
 			}
 			req.Cluster = entry.Name
@@ -222,7 +223,7 @@ func (p *Pipeline) Ingest(ctx context.Context, adm Admission, res DecodeResult) 
 		// Per-incident trigger decision log (preserves the legacy handleAlertmanager
 		// "incident … investigate=…" line) — alerts only; GitOps failures bypass the pipeline.
 		if adm == MatchGated && p.log != nil {
-			p.log.Info("incident",
+			logging.WithCluster(p.log, req.Cluster).Info("incident",
 				"alert", req.Title, "severity", req.Severity, "namespace", req.Workload.Namespace,
 				"investigate", ok, "reason", reason)
 		}

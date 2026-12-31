@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Smana/runlore/internal/investigate"
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/telemetry"
 )
 
@@ -249,7 +250,7 @@ func (c *Coalescer) Add(r investigate.Request) {
 	case suppress && !bypass:
 		c.recent[k].setAside(r, now)
 		c.mu.Unlock()
-		if l := c.Log; l != nil {
+		if l := logging.WithCluster(c.Log, r.Cluster); l != nil {
 			l.Info("coalesce cooldown: suppressing alert",
 				"key", k, "title", r.Title, "trigger_key", r.TriggerKey, "cooldown", c.cfg.Cooldown)
 		}
@@ -292,7 +293,7 @@ func (c *Coalescer) Add(r investigate.Request) {
 	}
 	c.mu.Unlock()
 	if bypass {
-		if l := c.Log; l != nil {
+		if l := logging.WithCluster(c.Log, r.Cluster); l != nil {
 			l.Info("standing 👎 bypasses coalesce cooldown",
 				"key", k, "title", r.Title, "trigger_key", r.TriggerKey)
 		}

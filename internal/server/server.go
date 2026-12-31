@@ -26,6 +26,7 @@ import (
 
 	"github.com/Smana/runlore/internal/action"
 	"github.com/Smana/runlore/internal/httpx"
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/slackcard"
 	"github.com/Smana/runlore/internal/source"
 	"github.com/Smana/runlore/internal/telemetry"
@@ -436,8 +437,9 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	act, err := s.approvals.Approve(r.Context(), id, "approve:http")
+	log := logging.WithCluster(s.log, act.Cluster)
 	if err != nil {
-		s.log.Warn("action approval failed", "id", id, "err", err)
+		log.Warn("action approval failed", "id", id, "err", err)
 		code := http.StatusInternalServerError
 		if errors.Is(err, action.ErrNoPending) {
 			code = http.StatusNotFound
@@ -445,7 +447,7 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), code)
 		return
 	}
-	s.log.Info("action approved and executed", "id", id, "op", act.Op)
+	log.Info("action approved and executed", "id", id, "op", act.Op)
 	if act.Revert != nil && act.Revert.ResultURL != "" {
 		_, _ = fmt.Fprintf(w, "executed: %s %s (%s)\n", act.Op, act.Description, act.Revert.ResultURL)
 		return

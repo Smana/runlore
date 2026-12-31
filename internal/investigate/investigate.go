@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/providers"
 )
@@ -154,7 +155,7 @@ type LogInvestigator struct {
 
 // Investigate logs the request.
 func (l LogInvestigator) Investigate(_ context.Context, r Request) error {
-	l.Log.Info("investigate",
+	logging.WithCluster(l.Log, r.Cluster).Info("investigate",
 		"source", string(r.Source), "title", r.Title,
 		"workload", r.Workload.Namespace+"/"+r.Workload.Name, "reason", r.Reason)
 	return nil

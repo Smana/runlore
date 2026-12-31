@@ -21,6 +21,7 @@ import (
 	"github.com/Smana/runlore/internal/action"
 	"github.com/Smana/runlore/internal/config"
 	"github.com/Smana/runlore/internal/httpx"
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/provenance"
 	"github.com/Smana/runlore/internal/providers"
 	"github.com/Smana/runlore/internal/slackcard"
@@ -1446,13 +1447,14 @@ var (
 // delivery was incomplete. Returns nil when all sinks succeed. The error is that of the
 // first attempt: a sink whose failure may pass is tried again on its own (see RetryFor).
 func (m *Multi) Deliver(ctx context.Context, inv providers.Investigation) error {
+	log := logging.WithCluster(m.log, inv.Cluster)
 	var errs []error
 	for _, n := range m.destinations() {
 		send := func(ctx context.Context) error { return n.Deliver(ctx, inv) }
 		if err := send(ctx); err != nil {
-			m.log.Error("delivery failed", "err", err)
+			log.Error("delivery failed", "err", err)
 			errs = append(errs, err)
-			m.failed(n, inv.Title, send, err)
+			m.failed(n, inv.Title, inv.Cluster, send, err)
 		}
 	}
 	return errors.Join(errs...)
@@ -1477,13 +1479,14 @@ func (m *Multi) destinations() []providers.Notifier {
 // contract: a failing sink is logged and swallowed, never propagated — a progress
 // ping must never fail an investigation. Returns nil always.
 func (m *Multi) DeliverProgress(ctx context.Context, up providers.ProgressUpdate) error {
+	log := logging.WithCluster(m.log, up.Cluster)
 	for _, n := range m.notifiers {
 		pn, ok := n.(providers.ProgressNotifier)
 		if !ok {
 			continue
 		}
 		if err := pn.DeliverProgress(ctx, up); err != nil {
-			m.log.Error("progress delivery failed (swallowed)", "err", err)
+			log.Error("progress delivery failed (swallowed)", "err", err)
 		}
 	}
 	return nil

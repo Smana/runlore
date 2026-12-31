@@ -29,6 +29,9 @@ Level guidance: `error` = an operation failed; `warn` = a recoverable/degraded
 condition (a backend unavailable, a provider disabled); `info` = lifecycle and
 per-incident milestones; `debug` = per-step / per-tool tracing (off in production).
 
+In multi-cluster mode, logs scoped to a registered cluster carry a `cluster`
+structured field (omitted in single-cluster mode).
+
 ## Metrics
 
 When `telemetry.metrics_enabled: true`, RunLore serves the Prometheus exposition

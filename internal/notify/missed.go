@@ -42,7 +42,7 @@ func (m *Multi) DeliverMissed(ctx context.Context, missed providers.Missed) erro
 		if err := send(ctx); err != nil {
 			m.log.Error("delivery failed", "err", err)
 			errs = append(errs, err)
-			m.failed(n, title, send, err)
+			m.failed(n, title, "", send, err)
 		}
 	}
 	return errors.Join(errs...)

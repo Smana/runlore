@@ -66,3 +66,13 @@ func ParseLevel(s string) slog.Level {
 		return slog.LevelInfo
 	}
 }
+
+// WithCluster returns log scoped with a "cluster" attribute when cluster is
+// non-empty. When log is nil or cluster is empty, log is returned unchanged so
+// single-cluster installs emit no extra "cluster" field.
+func WithCluster(log *slog.Logger, cluster string) *slog.Logger {
+	if log == nil || cluster == "" {
+		return log
+	}
+	return log.With("cluster", cluster)
+}

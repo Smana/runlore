@@ -24,6 +24,7 @@ import (
 	"github.com/Smana/runlore/internal/ask"
 	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/embed"
+	"github.com/Smana/runlore/internal/logging"
 	"github.com/Smana/runlore/internal/logs"
 	"github.com/Smana/runlore/internal/outcome"
 	"github.com/Smana/runlore/internal/provenance"
@@ -409,6 +410,24 @@ func (li *LoopInvestigator) Investigate(ctx context.Context, req Request) error 
 	scope, err := li.resolveScope(req.Cluster)
 	if err != nil {
 		return err
+	}
+	// Scope the logger to req.Cluster on a shallow copy so every log line emitted
+	// during this investigation (loop, verify, recall, rerank, recurrence, tools)
+	// carries "cluster" without mutating the shared LoopInvestigator.
+	if req.Cluster != "" {
+		scoped := *li
+		scoped.Log = logging.WithCluster(li.Log, req.Cluster)
+		if li.Recall != nil {
+			rec := *li.Recall
+			rec.Log = logging.WithCluster(rec.Log, req.Cluster)
+			if rec.Rerank != nil {
+				rr := *rec.Rerank
+				rr.Log = logging.WithCluster(rr.Log, req.Cluster)
+				rec.Rerank = &rr
+			}
+			scoped.Recall = &rec
+		}
+		li = &scoped
 	}
 	// Registry environment takes precedence over caller-supplied req.Environment so
 	// recall, kb_search, the seed prompt, and the delivered finding see the
@@ -1456,7 +1475,7 @@ func (li *LoopInvestigator) runTool(ctx context.Context, byName map[string]Tool,
 		defer cancel()
 	}
 	tstart := time.Now()
-	out, err := callTool(tctx, tool, tc.Args)
+	out, err := callTool(tctx, tool, tc.Args, li.Log)
 	// Classify the result BEFORE recording the metric so the per-tool timeout path
 	// gets a distinct result="timeout" label rather than the generic "error". The
 	// detection condition mirrors the non-fatal return below: the per-tool deadline
@@ -1503,10 +1522,13 @@ func (li *LoopInvestigator) runTool(ctx context.Context, byName map[string]Tool,
 
 // callTool runs one tool, turning a panic into its error: a bug in one tool must not
 // take the investigation, or the process, down with it.
-func callTool(ctx context.Context, t Tool, args string) (out string, err error) {
+func callTool(ctx context.Context, t Tool, args string, log *slog.Logger) (out string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("tool panicked", "tool", t.Name(), "panic", r, "stack", string(debug.Stack()))
+			if log == nil {
+				log = slog.Default()
+			}
+			log.Error("tool panicked", "tool", t.Name(), "panic", r, "stack", string(debug.Stack()))
 			out, err = "", fmt.Errorf("tool panicked: %v", r)
 		}
 	}()
@@ -1555,6 +1577,7 @@ func (li *LoopInvestigator) emitProgress(req Request, step, maxSteps int, used m
 	}
 	li.OnProgress(providers.ProgressUpdate{
 		Title:     req.Title,
+		Cluster:   req.Cluster,
 		Step:      step + 1,
 		MaxSteps:  maxSteps,
 		ToolsUsed: toolsUsed,

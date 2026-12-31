@@ -8,14 +8,17 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/Smana/runlore/internal/providers"
@@ -73,13 +76,29 @@ func GitOpsResources() []string {
 // WatchState reports whether a cluster's GitOps watch is healthy.
 type WatchState func(up bool)
 
+type watchSlotState uint8
+
+const (
+	slotUnknown watchSlotState = iota
+	slotUp
+	slotDown
+	slotNotFound
+)
+
+type watchSlot struct {
+	state watchSlotState
+	gen   uint64
+}
+
 // dynamicReader reads Flux CRDs as unstructured objects via the dynamic client.
 type dynamicReader struct {
-	client  dynamic.Interface
-	onState WatchState
+	client       dynamic.Interface
+	onState      WatchState
+	resyncPeriod time.Duration
 
 	watchMu    sync.Mutex
-	watchSlots map[string]bool
+	watchGen   uint64
+	watchSlots map[string]watchSlot
 }
 
 // NewDynamicReader builds a Reader backed by a client-go dynamic client.
@@ -90,45 +109,162 @@ func NewDynamicReader(client dynamic.Interface) Reader {
 // NewDynamicReaderWithWatchState builds a Reader backed by a client-go dynamic
 // client and reports watch health changes to onState. When multiple resource
 // watches run on the same reader (Kustomizations and HelmReleases), onState
-// receives true only when every active watch is healthy.
+// receives true when at least one watch is up and every other watch is either
+// up or missing its optional CRD (404 / no-match).
 func NewDynamicReaderWithWatchState(client dynamic.Interface, onState WatchState) Reader {
 	return &dynamicReader{
-		client:  client,
-		onState: onState,
+		client:       client,
+		onState:      onState,
+		resyncPeriod: 10 * time.Minute,
 	}
 }
 
-func (r *dynamicReader) registerWatchSlot(slot string) {
+func (r *dynamicReader) prepareWatchSlots(slots ...string) {
+	r.watchMu.Lock()
+	defer r.watchMu.Unlock()
+	r.watchSlots = make(map[string]watchSlot, len(slots))
+	for _, slot := range slots {
+		r.watchGen++
+		r.watchSlots[slot] = watchSlot{state: slotUnknown, gen: r.watchGen}
+	}
+	if r.onState != nil {
+		r.onState(slotsHealthy(r.watchSlots))
+	}
+}
+
+func (r *dynamicReader) registerWatchSlot(slot string) uint64 {
+	r.watchMu.Lock()
+	defer r.watchMu.Unlock()
+	if r.watchSlots == nil {
+		r.watchSlots = make(map[string]watchSlot)
+	}
+	r.watchGen++
+	gen := r.watchGen
+	r.watchSlots[slot] = watchSlot{state: slotUnknown, gen: gen}
+	if r.onState != nil {
+		r.onState(slotsHealthy(r.watchSlots))
+	}
+	return gen
+}
+
+func (r *dynamicReader) reportWatch(slot string, gen uint64, state watchSlotState) {
 	if r.onState == nil {
 		return
 	}
 	r.watchMu.Lock()
 	defer r.watchMu.Unlock()
-	if r.watchSlots == nil {
-		r.watchSlots = make(map[string]bool)
-	}
-	r.watchSlots[slot] = false
-	r.onState(false)
-}
-
-func (r *dynamicReader) reportWatch(slot string, up bool) {
-	if r.onState == nil {
+	cur, ok := r.watchSlots[slot]
+	if !ok || cur.gen != gen {
 		return
 	}
-	r.watchMu.Lock()
-	defer r.watchMu.Unlock()
-	if r.watchSlots == nil {
-		r.watchSlots = make(map[string]bool)
+	cur.state = state
+	r.watchSlots[slot] = cur
+	r.onState(slotsHealthy(r.watchSlots))
+}
+
+// slotsHealthy reports whether the aggregate Flux watch state is healthy: at
+// least one slot must be up, and every other slot must be up or notFound
+// (optional CRD absent). Any unknown or down slot, or all slots notFound,
+// reports false.
+func slotsHealthy(slots map[string]watchSlot) bool {
+	if len(slots) == 0 {
+		return false
 	}
-	r.watchSlots[slot] = up
-	allUp := true
-	for _, ok := range r.watchSlots {
-		if !ok {
-			allUp = false
-			break
+	hasUp := false
+	for _, sl := range slots {
+		switch sl.state {
+		case slotUp:
+			hasUp = true
+		case slotNotFound:
+			// Optional CRD not installed; healthy if another Flux CRD watch is up.
+		default:
+			return false
 		}
 	}
-	r.onState(allUp)
+	return hasUp
+}
+
+func isCRDNotFound(err error) bool {
+	return apierrors.IsNotFound(err) || meta.IsNoMatchError(err)
+}
+
+func isInitialEventsEndBookmark(obj runtime.Object) bool {
+	acc, err := meta.Accessor(obj)
+	if err != nil {
+		return false
+	}
+	return acc.GetAnnotations()[metav1.InitialEventsAnnotationKey] == "true"
+}
+
+type observingWatch struct {
+	ch   chan watch.Event
+	stop func()
+}
+
+func (w *observingWatch) Stop() {
+	w.stop()
+}
+
+func (w *observingWatch) ResultChan() <-chan watch.Event {
+	return w.ch
+}
+
+func newObservingWatch(
+	ctx context.Context,
+	inner watch.Interface,
+	waitForInitialEnd bool,
+	onUp func(),
+	onErr func(error),
+) watch.Interface {
+	ch := make(chan watch.Event)
+	stopCh := make(chan struct{})
+	var stopped atomic.Bool
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			stopped.Store(true)
+			close(stopCh)
+			inner.Stop()
+		})
+	}
+	go func() {
+		defer close(ch)
+		defer stop()
+		src := inner.ResultChan()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ctx.Done():
+				return
+			case ev, ok := <-src:
+				if !ok || stopped.Load() || ctx.Err() != nil {
+					return
+				}
+				switch ev.Type {
+				case watch.Error:
+					if onErr != nil {
+						onErr(apierrors.FromObject(ev.Object))
+					}
+				case watch.Bookmark:
+					if waitForInitialEnd && isInitialEventsEndBookmark(ev.Object) {
+						waitForInitialEnd = false
+						if onUp != nil {
+							onUp()
+						}
+					}
+				}
+				select {
+				case ch <- ev:
+				case <-stopCh:
+					return
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+	return &observingWatch{ch: ch, stop: stop}
 }
 
 // ListKustomizations lists all Flux Kustomizations across all namespaces.
@@ -436,71 +572,96 @@ func trimUnstructured(u *unstructured.Unstructured) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: root}
 }
 
-// resourceVersionChanged reports whether oldObj and newObj are unstructured
-// objects with different resource versions. client-go's periodic resync invokes
-// UpdateFunc with the same cached object (identical ResourceVersion), which must
-// not be treated as proof that the watch stream is alive.
-func resourceVersionChanged(oldObj, newObj any) bool {
-	oldU, okOld := oldObj.(*unstructured.Unstructured)
-	newU, okNew := newObj.(*unstructured.Unstructured)
-	return okOld && okNew && oldU != nil && newU != nil && oldU.GetResourceVersion() != newU.GetResourceVersion()
-}
-
-// watchResource watches a Flux GVR via a dynamic informer (list-watch with
-// reconnection + periodic resync) and forwards each add/update, mapped by conv,
-// on the returned buffered channel. Sends never block the informer (dropped under
-// backpressure); the channel closes when ctx is done. Shared by the Kustomization
-// and HelmRelease failure watchers so both get identical watch semantics.
+// watchResource watches a Flux GVR via a shared index informer built directly
+// over a wrapped ListWatch so watch health tracks real stream liveness:
+//   - List and Watch errors (including retriable 5xx/timeout errors that
+//     client-go's Reflector retries internally) immediately mark the slot down
+//     (or notFound when the CRD is absent).
+//   - Only an open Watch stream (or the initial-events-end bookmark in
+//     WatchList mode) marks the slot up, so list-only RBAC (watch 403) never
+//     flips healthy, and quiet/0-object clusters recover on every reconnect.
+//   - In-stream watch.Error events mark the slot down/notFound before being
+//     forwarded to the reflector.
 func watchResource[T any](
 	ctx context.Context,
 	client dynamic.Interface,
 	gvr schema.GroupVersionResource,
+	resyncPeriod time.Duration,
 	conv func(*unstructured.Unstructured) T,
-	register func(),
-	report func(up bool),
+	report func(state watchSlotState),
 ) (<-chan T, error) {
-	factory := dynamicinformer.NewDynamicSharedInformerFactory(client, 10*time.Minute)
-	informer := factory.ForResource(gvr).Informer()
+	reportErr := func(err error) {
+		if ctx.Err() != nil || report == nil {
+			return
+		}
+		if isCRDNotFound(err) {
+			report(slotNotFound)
+			return
+		}
+		report(slotDown)
+	}
+	reportUp := func() {
+		if ctx.Err() != nil || report == nil {
+			return
+		}
+		report(slotUp)
+	}
+
+	listFn := func(callCtx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
+		obj, err := client.Resource(gvr).Namespace(metav1.NamespaceAll).List(callCtx, opts)
+		if err != nil {
+			reportErr(err)
+			return nil, err
+		}
+		return obj, nil
+	}
+	watchFn := func(callCtx context.Context, opts metav1.ListOptions) (watch.Interface, error) {
+		w, err := client.Resource(gvr).Namespace(metav1.NamespaceAll).Watch(callCtx, opts)
+		if err != nil {
+			reportErr(err)
+			return nil, err
+		}
+		if w == nil {
+			return nil, nil
+		}
+		waitForInitialEnd := opts.SendInitialEvents != nil && *opts.SendInitialEvents
+		if !waitForInitialEnd {
+			reportUp()
+		}
+		return newObservingWatch(ctx, w, waitForInitialEnd, reportUp, reportErr), nil
+	}
+
+	lw := cache.ToListWatcherWithWatchListSemantics(&cache.ListWatch{
+		ListWithContextFunc:  listFn,
+		WatchFuncWithContext: watchFn,
+	}, client)
+
+	informer := cache.NewSharedIndexInformerWithOptions(
+		lw,
+		&unstructured.Unstructured{},
+		cache.SharedIndexInformerOptions{
+			ResyncPeriod:      resyncPeriod,
+			Indexers:          cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc},
+			ObjectDescription: gvr.String(),
+		},
+	)
 
 	if err := informer.SetTransform(trimForCache); err != nil {
 		return nil, fmt.Errorf("set cache transform: %w", err)
 	}
 
-	var (
-		stateMu      sync.Mutex
-		errAfterSync bool
-	)
 	if err := informer.SetWatchErrorHandlerWithContext(func(wctx context.Context, ref *cache.Reflector, err error) {
-		stateMu.Lock()
-		if ctx.Err() == nil {
-			if informer.HasSynced() {
-				errAfterSync = true
-			}
-			if report != nil {
-				report(false)
-			}
-		}
-		stateMu.Unlock()
+		reportErr(err)
 		cache.DefaultWatchErrorHandler(wctx, ref, err)
 	}); err != nil {
 		return nil, fmt.Errorf("set watch error handler: %w", err)
 	}
 
 	out := make(chan T, 128)
-	send := func(obj any, markHealthy bool) {
+	send := func(obj any) {
 		u, ok := obj.(*unstructured.Unstructured)
-		if !ok {
+		if !ok || ctx.Err() != nil {
 			return
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		if markHealthy && report != nil {
-			stateMu.Lock()
-			if ctx.Err() == nil {
-				report(true)
-			}
-			stateMu.Unlock()
 		}
 		select {
 		case out <- conv(u):
@@ -509,32 +670,15 @@ func watchResource[T any](
 		}
 	}
 	if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc: func(obj any) { send(obj, true) },
-		UpdateFunc: func(oldObj, newObj any) {
-			send(newObj, resourceVersionChanged(oldObj, newObj))
-		},
+		AddFunc:    func(obj any) { send(obj) },
+		UpdateFunc: func(_, newObj any) { send(newObj) },
 	}); err != nil {
 		return nil, fmt.Errorf("add event handler: %w", err)
 	}
 
-	if register != nil {
-		register()
-	}
-
 	go func() {
 		defer close(out)
-		factory.Start(ctx.Done())
-		go func() {
-			if cache.WaitForCacheSync(ctx.Done(), informer.HasSynced) {
-				stateMu.Lock()
-				if ctx.Err() == nil && !errAfterSync && report != nil {
-					report(true)
-				}
-				stateMu.Unlock()
-			}
-		}()
-		<-ctx.Done()
-		factory.Shutdown()
+		informer.RunWithContext(ctx)
 	}()
 	return out, nil
 }
@@ -542,15 +686,16 @@ func watchResource[T any](
 // WatchKustomizations watches all Kustomizations and forwards each add/update as a
 // KustomizationEvent. The channel closes when ctx is done.
 func (r *dynamicReader) WatchKustomizations(ctx context.Context) (<-chan KustomizationEvent, error) {
+	gen := r.registerWatchSlot(kustomizationGVR.Resource)
 	return watchResource(
 		ctx,
 		r.client,
 		kustomizationGVR,
+		r.resyncPeriod,
 		func(u *unstructured.Unstructured) KustomizationEvent {
 			return KustomizationEvent{Kustomization: kustomizationFromUnstructured(u)}
 		},
-		func() { r.registerWatchSlot(kustomizationGVR.Resource) },
-		func(up bool) { r.reportWatch(kustomizationGVR.Resource, up) },
+		func(state watchSlotState) { r.reportWatch(kustomizationGVR.Resource, gen, state) },
 	)
 }
 
@@ -560,15 +705,16 @@ func (r *dynamicReader) WatchKustomizations(ctx context.Context) (<-chan Kustomi
 // Ready=False without any Kustomization flipping, so it is invisible to the
 // Kustomization watch — this closes that gap (runlore#306).
 func (r *dynamicReader) WatchHelmReleases(ctx context.Context) (<-chan HelmReleaseEvent, error) {
+	gen := r.registerWatchSlot(helmReleaseGVR.Resource)
 	return watchResource(
 		ctx,
 		r.client,
 		helmReleaseGVR,
+		r.resyncPeriod,
 		func(u *unstructured.Unstructured) HelmReleaseEvent {
 			return HelmReleaseEvent{HelmRelease: helmReleaseFromUnstructured(u)}
 		},
-		func() { r.registerWatchSlot(helmReleaseGVR.Resource) },
-		func(up bool) { r.reportWatch(helmReleaseGVR.Resource, up) },
+		func(state watchSlotState) { r.reportWatch(helmReleaseGVR.Resource, gen, state) },
 	)
 }
 
