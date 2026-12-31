@@ -37,10 +37,12 @@ type providersFileDiff = providers.FileDiff
 type Differ struct {
 	// TokenSource yields the forge credential for HTTPS clone auth in
 	// Remote/RemoteFromParent — a minted GitHub App installation token, a GitLab
-	// access token. It is called once per clone so a short-lived (~1h)
-	// installation token stays fresh across a long-running agent. nil disables
-	// auth (e.g. public or local repos).
-	TokenSource func(context.Context) (string, error)
+	// access token. It receives the effective clone URL (after any SSH→HTTPS
+	// rewrite) so multi-org callers can pick the right installation per repo, and
+	// is called once per clone so a short-lived (~1h) installation token stays
+	// fresh across a long-running agent. Returning ("", nil) proceeds
+	// unauthenticated; nil disables auth (e.g. public or local repos).
+	TokenSource func(ctx context.Context, cloneURL string) (string, error)
 	// TokenHost, when non-empty, confines the TokenSource credential to clones of
 	// that exact host — a forge credential is only valid for (and must only be
 	// sent to) the forge it came from. A clone of any other host proceeds
@@ -206,7 +208,7 @@ func (d *Differ) auth(ctx context.Context, cloneURL string) (transport.AuthMetho
 	if u, err := url.Parse(cloneURL); err == nil && u.Scheme == "http" && !d.TokenOverHTTP {
 		return nil, nil
 	}
-	tok, err := d.TokenSource(ctx)
+	tok, err := d.TokenSource(ctx, cloneURL)
 	if err != nil {
 		return nil, fmt.Errorf("clone auth token: %w", err)
 	}

@@ -106,6 +106,8 @@ func Rules() []Rule {
 	out := []Rule{
 		oneOf("gitops.engine", "flux", "argocd"),
 		atLeast0("gitops.mirror.max"),
+		{Path: "gitops.clone.github_app.app_id", Min: &one},
+		{Path: "gitops.clone.github_app.installations.*.installation_id", Min: &one},
 
 		atLeast0("clusters.max_investigations_per_hour"),
 		oneOf("clusters.registry.*.auth.type", ClusterAuthInCluster, ClusterAuthEKS, ClusterAuthBearerTokenFile, ClusterAuthKubeconfig),

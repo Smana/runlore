@@ -397,6 +397,23 @@ config:
   #   #   max_window: 24h         # hard cap every window (and every silence: command) must respect
   #   webhook:
   #     url_env: RUNLORE_WEBHOOK_NOTIFY_URL   # POST findings JSON to this URL
+  # gitops:
+  #   engine: flux              # flux (default) | argocd
+  #   # Optional dedicated READ-ONLY GitHub App (contents:read) for cloning private
+  #   # GitOps (what_changed) repositories, decoupled from the KB-writing forge
+  #   # credential below. Supports multiple organizations on one App. (source_diff
+  #   # still uses forge credentials.) Omit to fall back to forge.github_app / forge.gitlab.
+  #   clone:
+  #     github_app:
+  #       app_id: 12345
+  #       private_key_env: GITOPS_CLONE_APP_PRIVATE_KEY
+  #       # api_url: https://ghe.example.com/api/v3   # GHES only; omit for github.com
+  #       # git_host: ghe.example.com                 # required for subdomain-isolated GHES (api.HOSTNAME)
+  #       installations:
+  #         - owner: my-org
+  #           installation_id: 67890
+  #         # - owner: other-org
+  #         #   installation_id: 67891
   # forge:
   #   kb_repo: owner/name
   #   base_branch: main

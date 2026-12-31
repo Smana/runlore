@@ -175,19 +175,39 @@ func (s *AppTokenSource) mint(ctx context.Context, perms Permissions, ids []int6
 	return tok, nil
 }
 
-// granted returns the part of perms the installation was granted, and what is missing.
-func (s *AppTokenSource) granted(ctx context.Context, jwt string, perms Permissions) (Permissions, []string, error) {
+// InstallationPermissions returns the full permission map granted to the
+// installation, authenticated with the App's RS256 JWT without minting an
+// installation access token.
+func (s *AppTokenSource) InstallationPermissions(ctx context.Context) (Permissions, error) {
+	jwt, err := mintJWT(s.appID, s.key, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	return s.installationPermissions(ctx, jwt)
+}
+
+// installationPermissions reads the installation's granted permissions from GitHub.
+func (s *AppTokenSource) installationPermissions(ctx context.Context, jwt string) (Permissions, error) {
 	var inst struct {
-		Permissions map[string]string `json:"permissions"`
+		Permissions Permissions `json:"permissions"`
 	}
 	code, msg, err := s.call(ctx, http.MethodGet, fmt.Sprintf("/app/installations/%d", s.installID), jwt, nil, &inst)
 	if err == nil && code/100 != 2 {
 		err = fmt.Errorf("status %d: %s", code, msg)
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("read the installation's permissions: %w", err)
+		return nil, fmt.Errorf("read the installation's permissions: %w", err)
 	}
-	allowed, missing := perms.within(inst.Permissions)
+	return inst.Permissions, nil
+}
+
+// granted returns the part of perms the installation was granted, and what is missing.
+func (s *AppTokenSource) granted(ctx context.Context, jwt string, perms Permissions) (Permissions, []string, error) {
+	instPerms, err := s.installationPermissions(ctx, jwt)
+	if err != nil {
+		return nil, nil, err
+	}
+	allowed, missing := perms.within(instPerms)
 	return allowed, missing, nil
 }
 

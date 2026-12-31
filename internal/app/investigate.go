@@ -302,7 +302,7 @@ func appendSourceDiffTool(cfg *config.Config, tools []investigate.Tool, log *slo
 	// uses, so a GitLab forge confines a GitLab token to the GitLab host rather
 	// than pinning it to github.com — a mismatch there withholds silently.
 	sd := &whatchanged.Differ{
-		TokenSource:   BuildCloneTokenSource(cfg, log),
+		TokenSource:   staticCloneTokenSource(BuildCloneTokenSource(cfg, log)),
 		TokenHost:     forgeGitHost(cfg),
 		TokenOverHTTP: forgeIsPlainHTTP(cfg),
 	}

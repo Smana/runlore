@@ -1446,6 +1446,53 @@ mcp:
   `actor: curate` with `op` `kb.close` / `kb.comment` / `kb.relabel` / `kb.open-issue` /
   `kb.retire-pr` / `kb.queue-issue` / `kb.refresh-entry` and decision `executed` / `dry-run` / `failed`.
 
+### `gitops.clone` — dedicated read-only clone credential
+
+By default `what_changed` clones private GitOps source repositories using the `forge` credential
+(`forge.github_app` or `forge.gitlab`). Configure `gitops.clone.github_app` to isolate `what_changed`
+clones onto a **dedicated read-only GitHub App** (`contents: read`, `metadata: read`) — keeping the
+write-capable curation App scoped to the knowledge-base repository — and to clone private GitOps
+repositories across **multiple GitHub organizations**.
+
+```yaml
+gitops:
+  clone:
+    github_app:
+      app_id: 234567
+      private_key_env: GITOPS_CLONE_APP_PRIVATE_KEY
+      installations:
+        - owner: acme-platform
+          installation_id: 1111111
+        - owner: acme-apps
+          installation_id: 2222222
+```
+
+- `app_id` — the read-only GitHub App ID (required, `> 0`).
+- `private_key_env` — name of the environment variable holding the App's PEM RSA private key
+  (required). When `gitops.clone.github_app` is configured, a missing or invalid private key fails
+  closed with an error — RunLore **never** falls back to `forge` credentials.
+- `installations` — one or more `{owner, installation_id}` entries mapping a GitHub organization or
+  user owner to the App's installation ID on that account (required, non-empty, owners unique
+  case-insensitively). RunLore extracts the repository owner from each clone URL (including SSH URLs
+  rewritten to HTTPS) and mints a `contents: read` / `metadata: read` token from that owner's
+  installation. A repository whose owner is not listed logs a warning and clones **anonymously**
+  (public repos continue to work; private repos fail auth without leaking another organization's
+  token or falling back to `forge`).
+- `api_url` — optional GitHub Enterprise Server API base URL (e.g. `https://ghe.example.com/api/v3`);
+  omit for `github.com` (default `https://api.github.com`).
+- `git_host` — optional bare hostname serving git remotes; derived from `api_url` when omitted
+  (default `github.com`), and required when `api_url` uses an `api.*` subdomain (GHES with subdomain
+  isolation). The clone token and SSH→HTTPS rewrite are strictly confined to this host; off-host
+  clone URLs never mint or receive a token.
+- **Fallback and scope.** Leaving `gitops.clone.github_app` unset preserves the default fallback to
+  `forge` credentials. `source_diff` (`source_repos.allow`), catalog git-sync (`catalog.git`),
+  curation, grooming sweeps, and `actions.revert_pr` always use `forge`, never `gitops.clone`.
+- **Write-permission check (`lore config check`).** When `private_key_env` is present in the
+  environment, `lore config check` queries each configured installation's granted permissions from
+  GitHub and emits a warning naming the owner, installation ID, and any write permissions (for
+  example `contents: write`) without failing exit code `0`. When `private_key_env` is unset, the
+  live check is skipped with a note.
+
 ### `gitops.mirror` — persistent what_changed clone mirror
 `what_changed` diffs a GitOps source repo between two revisions. By default it now keeps a
 persistent **bare mirror** per repo and fetches incrementally, instead of a full clone on every

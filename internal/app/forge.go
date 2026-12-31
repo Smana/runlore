@@ -144,6 +144,10 @@ func forgeIsPlainHTTP(cfg *config.Config) bool {
 	if cfg.Forge.Provider == "gitlab" {
 		raw = cfg.Forge.GitLab.BaseURL
 	}
+	return isPlainHTTPURL(raw)
+}
+
+func isPlainHTTPURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && u.Scheme == "http"
 }

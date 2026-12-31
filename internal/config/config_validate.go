@@ -156,24 +156,34 @@ func validateCloudAt(prefix string, cl Cloud) error {
 
 func validateForgeGitHost(f Forge) error {
 	if f.GitHost != "" {
-		if !bareHost(f.GitHost) {
-			return fmt.Errorf("forge.git_host %q is not a bare host: want just the hostname your git "+
-				"remotes use (e.g. \"ghe.example.com\"), with no scheme, path, port, userinfo or "+
-				"non-ASCII characters. It is compared against the host of every clone URL, so any "+
-				"other spelling matches nothing and silently withholds the forge credential from "+
-				"every repository", f.GitHost)
-		}
-		return nil
+		return validateGitHubHost("forge.github_api_url", "forge.git_host", f.GitHubAPIURL, f.GitHost)
 	}
 	if f.Provider == "gitlab" {
 		// gitlab.base_url IS the instance root: git, web and API share that host,
 		// so this key alone decides the credential boundary.
-		return asciiForgeHost("forge.gitlab.base_url", f.GitLab.BaseURL)
+		return asciiForgeHost("forge.gitlab.base_url", "forge.git_host", f.GitLab.BaseURL)
 	}
-	if err := asciiForgeHost("forge.github_api_url", f.GitHubAPIURL); err != nil {
+	return validateGitHubHost("forge.github_api_url", "forge.git_host", f.GitHubAPIURL, f.GitHost)
+}
+
+// validateGitHubHost validates a GitHub (or GHES) git_host / api_url pair so
+// RunLore can name unambiguously the ONE host its GitHub App token may be sent
+// to when cloning. Shared by forge and gitops.clone.github_app.
+func validateGitHubHost(apiURLKey, gitHostKey, apiURL, gitHost string) error {
+	if gitHost != "" {
+		if !bareHost(gitHost) {
+			return fmt.Errorf("%s %q is not a bare host: want just the hostname your git "+
+				"remotes use (e.g. \"ghe.example.com\"), with no scheme, path, port, userinfo or "+
+				"non-ASCII characters. It is compared against the host of every clone URL, so any "+
+				"other spelling matches nothing and silently withholds the forge credential from "+
+				"every repository", gitHostKey, gitHost)
+		}
+		return nil
+	}
+	if err := asciiForgeHost(apiURLKey, gitHostKey, apiURL); err != nil {
 		return err
 	}
-	u, err := url.Parse(f.GitHubAPIURL)
+	u, err := url.Parse(apiURL)
 	if err != nil {
 		return nil // unparseable ⇒ the github.com default; nothing ambiguous to resolve
 	}
@@ -181,13 +191,13 @@ func validateForgeGitHost(f Forge) error {
 	if h == "" || h == "api.github.com" || !strings.HasPrefix(h, "api.") {
 		return nil
 	}
-	return fmt.Errorf("forge.github_api_url %q serves the API from an \"api.\" subdomain, so RunLore "+
-		"cannot tell which host serves your git remotes: set forge.git_host to %q if this is GitHub "+
+	return fmt.Errorf("%s %q serves the API from an \"api.\" subdomain, so RunLore "+
+		"cannot tell which host serves your git remotes: set %s to %q if this is GitHub "+
 		"Enterprise with subdomain isolation (API on api.HOSTNAME, git on HOSTNAME), or to %q if git "+
 		"really is served from the API host. Guessing would either send the installation token to a "+
 		"host it is not valid for, or withhold it from every GitOps repository — which shows up only "+
 		"as an empty what_changed",
-		f.GitHubAPIURL, strings.TrimPrefix(h, "api."), h)
+		apiURLKey, apiURL, gitHostKey, strings.TrimPrefix(h, "api."), h)
 }
 
 // asciiForgeHost refuses a forge URL whose HOST carries a byte above 7-bit
@@ -209,7 +219,7 @@ func validateForgeGitHost(f Forge) error {
 // that bareHost exists to reject, and an IPv6 literal or an underscore label
 // reaching it is a legitimate self-hosted spelling that folds identically either
 // way. ASCII is the whole of what makes the normalisers agree.
-func asciiForgeHost(key, rawURL string) error {
+func asciiForgeHost(key, gitHostKey, rawURL string) error {
 	if rawURL == "" {
 		return nil // the provider's built-in default host, which is ASCII
 	}
@@ -223,8 +233,8 @@ func asciiForgeHost(key, rawURL string) error {
 			"lowercased spelling is a DIFFERENT registrable name from the one your git client "+
 			"resolves through IDNA. Accepting it would attach the forge token to whichever host the "+
 			"fold names and withhold it from yours, which surfaces only as an empty what_changed. "+
-			"Write the host in its ASCII (punycode, \"xn--\") form, or set forge.git_host to that "+
-			"form explicitly", key, rawURL, h)
+			"Write the host in its ASCII (punycode, \"xn--\") form, or set %s to that "+
+			"form explicitly", key, rawURL, h, gitHostKey)
 	}
 	return nil
 }
@@ -451,8 +461,8 @@ func (c *Config) Validate() error {
 	errs, refused := checkRules(c)
 	for _, check := range []func() error{
 		c.validateIntegrations, c.validateModel, c.validateNotify, c.validateForge,
-		c.validateInvestigation, c.validateNotifyControls, c.validateCatalog, c.validateCurate,
-		c.validateMetrics, c.validateLogs, c.validateActions, c.validateClusters,
+		c.validateGitOpsClone, c.validateInvestigation, c.validateNotifyControls, c.validateCatalog,
+		c.validateCurate, c.validateMetrics, c.validateLogs, c.validateActions, c.validateClusters,
 	} {
 		// A value the table already refused is not reported twice. Unwrap joined
 		// errors so one refused path cannot swallow unrelated sibling errors, and
@@ -790,6 +800,57 @@ func (c *Config) validateForge() error {
 		return err
 	}
 	return nil
+}
+
+// githubOwnerRE matches a valid GitHub organization or user owner name.
+var githubOwnerRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// validateGitOpsClone checks gitops.clone.github_app when present. A nil
+// GitHubApp is valid (unset ⇒ fall back to cfg.Forge); a present block fails
+// closed so an incomplete or misconfigured clone credential aborts startup.
+func (c *Config) validateGitOpsClone() error {
+	ga := c.GitOps.Clone.GitHubApp
+	if ga == nil {
+		return nil
+	}
+	var errs []error
+	if ga.AppID <= 0 {
+		errs = append(errs, fmt.Errorf("gitops.clone.github_app.app_id must be > 0, got %d", ga.AppID))
+	}
+	if strings.TrimSpace(ga.PrivateKeyEnv) == "" {
+		errs = append(errs, errors.New("gitops.clone.github_app.private_key_env is required"))
+	}
+	if len(ga.Installations) == 0 {
+		errs = append(errs, errors.New("gitops.clone.github_app.installations must list at least one owner/installation_id mapping"))
+	}
+	seenOwners := make(map[string]bool, len(ga.Installations))
+	for i, inst := range ga.Installations {
+		prefix := fmt.Sprintf("gitops.clone.github_app.installations[%d]", i)
+		switch {
+		case !githubOwnerRE.MatchString(inst.Owner):
+			errs = append(errs, fmt.Errorf("%s.owner %q must match ^[A-Za-z0-9][A-Za-z0-9._-]*$", prefix, inst.Owner))
+		case seenOwners[strings.ToLower(inst.Owner)]:
+			errs = append(errs, fmt.Errorf("%s.owner: duplicate owner %q (case-insensitive)", prefix, inst.Owner))
+		default:
+			seenOwners[strings.ToLower(inst.Owner)] = true
+		}
+		if inst.InstallationID <= 0 {
+			errs = append(errs, fmt.Errorf("%s.installation_id must be > 0, got %d", prefix, inst.InstallationID))
+		}
+	}
+	if ga.APIURL != "" {
+		if err := checkSecureKeyEndpoint("gitops.clone.github_app.api_url", "gitops.clone.github_app.private_key_env",
+			ga.APIURL, cmp.Or(strings.TrimSpace(ga.PrivateKeyEnv), "private_key_env")); err != nil {
+			errs = append(errs, err)
+		} else if u, err := url.Parse(ga.APIURL); err != nil || u.Hostname() == "" {
+			errs = append(errs, fmt.Errorf("gitops.clone.github_app.api_url %q must include a host", ga.APIURL))
+		}
+	}
+	if err := validateGitHubHost("gitops.clone.github_app.api_url", "gitops.clone.github_app.git_host",
+		ga.APIURL, ga.GitHost); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // validateInvestigation checks what the recurrence gate needs.

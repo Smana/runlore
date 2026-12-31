@@ -26,6 +26,19 @@ var (
 	findRepo = Permissions{"metadata": "read"}
 )
 
+// WritePermissions returns a sorted slice of "<name>: <level>" for every
+// permission granted above read-only (any non-empty level other than "read").
+// Returns nil when all permissions are "read" or empty.
+func (p Permissions) WritePermissions() []string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(p)) {
+		if level := p[name]; level != "" && level != "read" {
+			out = append(out, name+": "+level)
+		}
+	}
+	return out
+}
+
 // within returns the part of p that granted allows, and lists the rest.
 func (p Permissions) within(granted map[string]string) (allowed Permissions, missing []string) {
 	allowed = Permissions{}

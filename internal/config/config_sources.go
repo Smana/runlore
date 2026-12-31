@@ -427,6 +427,36 @@ func knownKeys(n *yaml.Node, t reflect.Type) error {
 type GitOps struct {
 	Engine string       `yaml:"engine"` // "flux" (default) | "argocd"
 	Mirror GitOpsMirror `yaml:"mirror"` // persistent clone mirror for what_changed
+	Clone  GitOpsClone  `yaml:"clone"`  // optional read-only credential for cloning GitOps repos
+}
+
+// GitOpsClone configures dedicated read-only clone credentials for what_changed,
+// decoupled from the KB-writing forge credential.
+type GitOpsClone struct {
+	// GitHubApp configures a dedicated read-only GitHub App (contents:read) for
+	// cloning private GitOps repositories across one or more organizations. When nil
+	// (unset), RunLore falls back to cfg.Forge for clone authentication; when
+	// present, every required field is validated fail-closed.
+	GitHubApp *GitOpsCloneGitHubApp `yaml:"github_app"`
+}
+
+// GitOpsCloneGitHubApp configures a read-only GitHub App whose installation
+// tokens authenticate what_changed GitOps clones. Because one GitHub App can
+// be installed across multiple organizations, Installations maps each GitHub
+// owner to its installation ID.
+type GitOpsCloneGitHubApp struct {
+	AppID         int64                     `yaml:"app_id"`
+	Installations []GitOpsCloneInstallation `yaml:"installations"`
+	PrivateKeyEnv string                    `yaml:"private_key_env"` // env var holding the PEM private key
+	APIURL        string                    `yaml:"api_url"`         // override for GHES/tests (default https://api.github.com)
+	GitHost       string                    `yaml:"git_host"`        // bare git remote hostname (required for subdomain-isolated GHES)
+}
+
+// GitOpsCloneInstallation pairs a GitHub organization or user owner with the
+// GitHub App installation ID granted read-only access to its repositories.
+type GitOpsCloneInstallation struct {
+	Owner          string `yaml:"owner"`
+	InstallationID int64  `yaml:"installation_id"`
 }
 
 // GitOpsMirror configures the persistent per-repo bare mirror backing

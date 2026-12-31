@@ -156,7 +156,7 @@ func TestForgeCredentialIsNotMintedForAHomoglyphOfTheForgeHost(t *testing.T) {
 		t.Fatal("no clone credential was wired; this test's premise is stale")
 	}
 	var minted atomic.Int32
-	d.TokenSource = func(context.Context) (string, error) {
+	d.TokenSource = func(context.Context, string) (string, error) {
 		minted.Add(1)
 		return cloneSecret, nil
 	}
@@ -178,7 +178,7 @@ func TestForgeCredentialIsNotMintedForAHomoglyphOfTheForgeHost(t *testing.T) {
 		ascii := gitlabForge(t, asciiFold)
 		ad := buildGitOpsDiffer(ascii, discardLog())
 		var got atomic.Int32
-		ad.TokenSource = func(context.Context) (string, error) {
+		ad.TokenSource = func(context.Context, string) (string, error) {
 			got.Add(1)
 			return cloneSecret, nil
 		}
@@ -226,7 +226,7 @@ func TestSelfHostedForgeStillAuthenticatesItsOwnRepo(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			forge := newRecordingRemote(t)
 			d := buildGitOpsDiffer(tc.cfg(t, forge.host(t)), discardLog())
-			d.TokenSource = func(context.Context) (string, error) { return cloneSecret, nil }
+			d.TokenSource = func(context.Context, string) (string, error) { return cloneSecret, nil }
 
 			if _, err := d.Remote(context.Background(), forge.cloneURL(), "a", "b", ""); err == nil {
 				t.Fatal("want a clone error from the stub remote, got nil")

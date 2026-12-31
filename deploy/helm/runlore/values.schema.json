@@ -1885,6 +1885,85 @@
         "gitops": {
           "additionalProperties": false,
           "properties": {
+            "clone": {
+              "additionalProperties": false,
+              "properties": {
+                "github_app": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "api_url": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "app_id": {
+                      "minimum": 1,
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "git_host": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "installations": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "installation_id": {
+                            "minimum": 1,
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "owner": {
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean",
+                              "null"
+                            ]
+                          }
+                        },
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "private_key_env": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "engine": {
               "enum": [
                 "",

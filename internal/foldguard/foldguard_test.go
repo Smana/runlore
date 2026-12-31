@@ -209,13 +209,15 @@ func TestEveryHostCredentialBoundaryIsPinned(t *testing.T) {
 // knownHostBoundaries is every function under internal/ that stores a host into a
 // field, with what keeps the stored value honest.
 var knownHostBoundaries = map[string]string{
-	"app buildGitOpsDiffer": "sets Differ.TokenHost and Differ.SSHRewriteHost from forgeGitHost — the " +
-		"what_changed credential boundary, and the site instance 3 shipped through. PROTECTED on both " +
-		"halves: forgeGitHost folds through asciiLowerHost so the stored host is never the fold-equal " +
-		"twin of an ASCII name, and config.validateForgeGitHost refuses a non-ASCII forge host at load " +
-		"on every key that can produce one (forge.git_host, forge.github_api_url, " +
-		"forge.gitlab.base_url). Both are needed: the fold alone fails CLOSED, which withholds the " +
-		"credential from the operator's own repo and shows up only as an empty what_changed.",
+	"app buildGitOpsDiffer": "sets Differ.TokenHost and Differ.SSHRewriteHost from gitOpsCloneGitHost " +
+		"(when gitops.clone.github_app is set) or forgeGitHost (fallback) — the what_changed credential " +
+		"boundary, and the site instance 3 shipped through. PROTECTED on both halves: both derivations " +
+		"fold through asciiLowerHost so the stored host is never the fold-equal twin of an ASCII name, " +
+		"and config.validateForgeGitHost / config.validateGitOpsClone (via validateGitHubHost) refuse a " +
+		"non-ASCII host at load on every key that can produce one (forge.git_host, forge.github_api_url, " +
+		"forge.gitlab.base_url, gitops.clone.github_app.git_host, gitops.clone.github_app.api_url). Both " +
+		"are needed: the fold alone fails CLOSED, which withholds the credential from the operator's own " +
+		"repo and shows up only as an empty what_changed.",
 
 	"app appendSourceDiffTool": "sets Differ.TokenHost for source_diff from the same forgeGitHost. " +
 		"Same protection, and the exposure is wider rather than narrower: source_diff clone URLs are " +
@@ -279,19 +281,15 @@ var knownHostComparisons = map[string]string{
 		"IDNA cannot disagree. EqualFold rather than ToLower is deliberate here: ASCII case is the only " +
 		"difference a faithful rewrite may introduce.",
 
-	"config validateForgeGitHost": "validates the forge git host on EVERY key that can produce it, " +
-		"which is what this entry used to claim without it being true. It said the function refused " +
-		"anything that was not a bare ASCII hostname, 'so the value every clone host is later compared " +
-		"against can never be the fold-equal half of an IDNA-different pair' — false on both providers " +
-		"as written: bareHost was applied ONLY to an explicit forge.git_host, and the DERIVED path most " +
-		"deployments actually use (forge.github_api_url, forge.gitlab.base_url) returned nil unchecked, " +
-		"so gitlab.base_url \"https://g\\u0130tlab.example.com\" loaded clean and became the boundary " +
-		"\"gitlab.example.com\". PROTECTED now, and only now: forge.git_host still gets bareHost, and " +
-		"the two derived keys get asciiForgeHost, which refuses a non-ASCII url.Hostname() at load " +
-		"naming the key. That refusal also guards this function's OWN ToLower(u.Hostname()), which runs " +
-		"after it on the same URL. What it is NOT is a bareHost check on the derived keys: an IPv6 " +
-		"literal or an underscore label still passes, because those fold identically and refusing them " +
-		"would break real self-hosted spellings.",
+	"config validateGitHubHost": "validates a GitHub (or GHES) git_host / api_url pair for both " +
+		"forge (forge.git_host, forge.github_api_url) and gitops.clone.github_app " +
+		"(gitops.clone.github_app.git_host, gitops.clone.github_app.api_url) so RunLore can name " +
+		"unambiguously the ONE host a GitHub App clone token may be sent to. PROTECTED: an explicit " +
+		"git_host gets bareHost (strict ASCII hostname), and api_url gets asciiForgeHost, which refuses " +
+		"a non-ASCII url.Hostname() at load naming the key. That refusal also guards this function's " +
+		"OWN ToLower(u.Hostname()), which runs after it on the same URL. What it is NOT is a bareHost " +
+		"check on the derived key: an IPv6 literal or an underscore label still passes, because those " +
+		"fold identically and refusing them would break real self-hosted spellings.",
 
 	"httpx DenyInternalRedirect": "decides whether to strip provider key headers when a redirect " +
 		"changes host. UNPROTECTED: neither hostname is ASCII-checked. The exploitable direction is " +
@@ -310,6 +308,14 @@ var knownHostComparisons = map[string]string{
 		"non-ASCII host UNCHANGED, so the operand compared here is either ASCII or a value no ASCII " +
 		"host can equal. Operator config rather than cluster state, but it feeds forgeGitHost and " +
 		"therefore Differ.TokenHost, which is why the fold is not merely cosmetic.",
+
+	"app gitOpsCloneGitHost": "derives the ONE host the dedicated gitops.clone.github_app clone " +
+		"credential may be sent to — Differ.TokenHost and Differ.SSHRewriteHost both come from here when " +
+		"gitops.clone.github_app is configured — and compares the folded result against \"\" to choose " +
+		"between the explicit gitops.clone.github_app.git_host and the host derived from " +
+		"gitops.clone.github_app.api_url via githubGitHost. PROTECTED at the fold by asciiLowerHost; the " +
+		"LOUD half is config.validateGitOpsClone (via validateGitHubHost), which refuses a non-ASCII " +
+		"host or ambiguous api.* subdomain at startup naming the key.",
 
 	"app forgeGitHost": "derives the ONE host the forge clone credential may be sent to — " +
 		"Differ.TokenHost and Differ.SSHRewriteHost both come from here — and compares the folded " +
