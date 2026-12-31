@@ -4,8 +4,11 @@ package argocd
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -299,5 +302,52 @@ func TestProviderChangesTimeWindow(t *testing.T) {
 	}
 	if len(changes) != 1 || changes[0].ToRev != head || changes[0].FromRev != "oldsha" {
 		t.Fatalf("zero window: want 1 current-revision change, got %d: %+v", len(changes), changes)
+	}
+}
+
+// TestProviderChangesSkipsWindowAfterCtxDone verifies that once ctx is done
+// (e.g. RevisionsInWindow timed out on a slow remote), subsequent Applications
+// or sources skip RevisionsInWindow and fall back to current-revision metadata
+// without issuing further clone/auth attempts.
+func TestProviderChangesSkipsWindowAfterCtxDone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	var cloneAttempts atomic.Int32
+	differ := &whatchanged.Differ{
+		TokenOverHTTP: true,
+		TokenSource: func(context.Context) (string, error) {
+			cloneAttempts.Add(1)
+			return "", nil
+		},
+	}
+
+	deployedAt := time.Unix(7000, 0)
+	r := fakeReader{apps: []application{
+		{
+			Name: "app-a", Namespace: "argocd", DestNamespace: "apps", DeployedAt: deployedAt,
+			Sources: []appSource{{RepoURL: srv.URL + "/org/repo.git", Path: "apps/a", Revision: "aaa", DeployedAt: deployedAt}},
+		},
+		{
+			Name: "app-b", Namespace: "argocd", DestNamespace: "apps", DeployedAt: deployedAt,
+			Sources: []appSource{{RepoURL: srv.URL + "/org/repo.git", Path: "apps/b", Revision: "bbb", DeployedAt: deployedAt}},
+		},
+	}}
+	p := New(r, differ)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	w := providers.TimeWindow{Start: time.Unix(500, 0), End: time.Unix(2500, 0)}
+	changes, err := p.Changes(ctx, w, providers.Selector{Namespace: "apps"})
+	if err != nil {
+		t.Fatalf("Changes: %v", err)
+	}
+	if len(changes) != 2 {
+		t.Fatalf("want 2 fallback changes, got %d", len(changes))
+	}
+	if got := cloneAttempts.Load(); got != 1 {
+		t.Fatalf("clone attempts = %d, want 1 (must not invoke extra clones/auth after ctx deadline)", got)
 	}
 }

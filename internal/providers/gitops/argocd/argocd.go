@@ -181,7 +181,7 @@ func (p *Provider) appChanges(ctx context.Context, w providers.TimeWindow, a app
 // single-revision behavior — when the window is zero, no Differ is wired, or the
 // enumeration finds/resolves nothing.
 func (p *Provider) windowChanges(ctx context.Context, w providers.TimeWindow, a application, s appSource) []providers.Change {
-	if p.differ == nil || (w.Start.IsZero() && w.End.IsZero()) {
+	if ctx.Err() != nil || p.differ == nil || (w.Start.IsZero() && w.End.IsZero()) {
 		return nil
 	}
 	revs, err := p.differ.RevisionsInWindow(ctx, s.RepoURL, s.Revision, s.Path, w, whatchanged.MaxWindowRevisions)

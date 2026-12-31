@@ -219,14 +219,22 @@ func (t IncidentTimelineTool) gitopsFacts(ctx context.Context, namespace string,
 	switch {
 	case err != nil:
 		f.unread = err
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			f.unread = errors.New("timed out")
+		}
 		f.notes = append(f.notes, trimRow(fmt.Sprintf("(gitops changes error: %v", err))+")")
 	case len(changes) == 0:
-		// The empty message below says "no dated GitOps changes", which is a claim about
-		// the world. It is only true if the enumeration actually resolved something; when
-		// it did not — nothing managed here, an undiffable object, a REFUSED source read —
-		// say what was established instead. Same defect what_changed carried, and this is
-		// the other Changes consumer.
-		f.notes = append(f.notes, "("+gitopsChangesAnswer(fmt.Sprintf("namespace %q", namespace), lk)+")")
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			f.unread = errors.New("timed out")
+			f.notes = append(f.notes, "(gitops changes timed out before Git history could be read)")
+		} else {
+			// The empty message below says "no dated GitOps changes", which is a claim about
+			// the world. It is only true if the enumeration actually resolved something; when
+			// it did not — nothing managed here, an undiffable object, a REFUSED source read —
+			// say what was established instead. Same defect what_changed carried, and this is
+			// the other Changes consumer.
+			f.notes = append(f.notes, "("+gitopsChangesAnswer(fmt.Sprintf("namespace %q", namespace), lk)+")")
+		}
 	default:
 		undated := 0
 		for _, c := range changes {
@@ -236,6 +244,13 @@ func (t IncidentTimelineTool) gitopsFacts(ctx context.Context, namespace string,
 			}
 			recordObserved(ctx, c.Workload)
 			f.rows = append(f.rows, timelineRow{when: c.When, tag: changeTag(c.Engine), text: renderChangeRow(c)})
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			// The provider fell back to current-revision metadata after Git history
+			// enumeration (RevisionsInWindow) timed out; record the timeout as a gap
+			// instead of presenting the fallback as a complete timeline.
+			f.unread = errors.New("timed out")
+			f.notes = append(f.notes, "(gitops Git history timed out; showing current revision only)")
 		}
 		// Dropping these silently is how "no dated GitOps changes" can be printed while
 		// the provider returned changes: the timeline needs a wall-clock anchor, but their

@@ -271,6 +271,7 @@ func runDemoInvestigateWithModel(args []string, out, errOut io.Writer, model pro
 		MaxTokensPerInvestigation: cfg.Investigation.MaxTokensPerInvestigation,
 		MaxCostPerInvestigation:   cfg.Investigation.MaxCostPerInvestigation,
 		Timeout:                   cfg.Investigation.Timeout.Std(),
+		ToolTimeout:               effectiveToolTimeout(cfg),
 		OnComplete:                func(inv providers.Investigation) { result = &inv },
 	}
 	req := investigate.Request{

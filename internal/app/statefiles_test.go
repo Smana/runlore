@@ -22,6 +22,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/Smana/runlore/internal/audit"
+	"github.com/Smana/runlore/internal/catalog"
 	"github.com/Smana/runlore/internal/config"
 	"github.com/Smana/runlore/internal/outcome"
 )
@@ -249,4 +250,119 @@ func (l *lockedLog) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
+}
+
+// TestDotMirrorsInsideCatalogMount verifies the Helm PVC default layout where
+// gitops.mirror.dir lives at <catalog.mountPath>/.mirrors alongside the outcome
+// ledger and audit log: catalog sync refuses any KB revision that tracks
+// .mirrors, preserves .mirrors across initial clone and corrupt-mirror recovery,
+// and catalog.Load skips the dot-prefixed directory without indexing or warning.
+func TestDotMirrorsInsideCatalogMount(t *testing.T) {
+	t.Run("sync refuses KB repo tracking .mirrors", func(t *testing.T) {
+		for _, name := range []string{
+			".mirrors/0123456789abcdef/HEAD",
+			".mirrors/source/0123456789abcdef/HEAD",
+		} {
+			t.Run(name, func(t *testing.T) {
+				dir := t.TempDir()
+				cfg := allStateIn(dir)
+				cfg.GitOps.Mirror.Dir = filepath.Join(dir, ".mirrors")
+				src := kbRepo(t, "a.md", name)
+				_, _, err := newSyncer(cfg, src, "", dir, nil, discardLog()).Sync(context.Background())
+				if err == nil || !strings.Contains(err.Error(), ".mirrors") {
+					t.Errorf("Sync = %v, want a refusal naming .mirrors", err)
+				}
+			})
+		}
+	})
+
+	t.Run("sync and load coexist with .mirrors, outcomes.jsonl, and audit.jsonl", func(t *testing.T) {
+		dir := t.TempDir()
+		cfg := allStateIn(dir)
+		cfg.GitOps.Mirror.Dir = filepath.Join(dir, ".mirrors")
+
+		const (
+			ledgerBody = `{"event":"open"}` + "\n"
+			auditBody  = `{"op":"test"}` + "\n"
+			headBody   = "ref: refs/heads/main\n"
+		)
+		preExisting := map[string]string{
+			filepath.Join(dir, "outcomes.jsonl"):                                 ledgerBody,
+			filepath.Join(dir, "audit.jsonl"):                                    auditBody,
+			filepath.Join(dir, ".mirrors", "0123456789abcdef", "HEAD"):           headBody,
+			filepath.Join(dir, ".mirrors", "source", "fedcba9876543210", "HEAD"): headBody,
+			// Even a markdown file inside .mirrors must be ignored by catalog.Load.
+			filepath.Join(dir, ".mirrors", "0123456789abcdef", "note.md"): "---\ntype: Playbook\ntitle: Stray\ndescription: d\n---\nbody\n",
+		}
+		for p, body := range preExisting {
+			if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Create a valid OKF entry in the KB repo and sync into the populated PVC dir.
+		src := t.TempDir()
+		repo, err := git.PlainInitWithOptions(src, &git.PlainInitOptions{InitOptions: git.InitOptions{DefaultBranch: "refs/heads/main"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wt, err := repo.Worktree()
+		if err != nil {
+			t.Fatal(err)
+		}
+		const kbEntry = "---\ntype: Playbook\ntitle: Real Runbook\ndescription: valid entry\n---\n# Check\nok\n"
+		if err := os.WriteFile(filepath.Join(src, "real.md"), []byte(kbEntry), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := wt.Add("real.md"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := wt.Commit("kb", &git.CommitOptions{Author: &object.Signature{Name: "t", Email: "t@example.com", When: time.Unix(1_700_000_000, 0)}}); err != nil {
+			t.Fatal(err)
+		}
+
+		syncer := newSyncer(cfg, src, "main", dir, nil, discardLog())
+		if _, _, err := syncer.Sync(context.Background()); err != nil {
+			t.Fatalf("initial Sync into dir with .mirrors: %v", err)
+		}
+
+		// catalog.Load must index only real.md and skip .mirrors silently.
+		entries, skipped, err := catalog.Load(dir)
+		if err != nil {
+			t.Fatalf("catalog.Load: %v", err)
+		}
+		if len(skipped) != 0 {
+			t.Errorf("catalog.Load skipped = %v, want none", skipped)
+		}
+		if len(entries) != 1 || entries[0].Title != "Real Runbook" {
+			t.Errorf("catalog.Load entries = %+v, want only Real Runbook", entries)
+		}
+
+		// Corrupt the catalog .git to trigger dropMirror recovery and re-clone.
+		if err := os.Remove(filepath.Join(dir, ".git", "index")); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := syncer.Sync(context.Background()); err != nil {
+			t.Fatalf("recovery Sync after corrupt .git: %v", err)
+		}
+
+		// Outcomes, audit log, and bare mirror HEAD files must all survive intact.
+		for _, check := range []struct {
+			path string
+			want string
+		}{
+			{filepath.Join(dir, "outcomes.jsonl"), ledgerBody},
+			{filepath.Join(dir, "audit.jsonl"), auditBody},
+			{filepath.Join(dir, ".mirrors", "0123456789abcdef", "HEAD"), headBody},
+			{filepath.Join(dir, ".mirrors", "source", "fedcba9876543210", "HEAD"), headBody},
+		} {
+			got, err := os.ReadFile(check.path)
+			if err != nil || string(got) != check.want {
+				t.Errorf("%s = %q (%v), want %q", check.path, got, err, check.want)
+			}
+		}
+	})
 }
