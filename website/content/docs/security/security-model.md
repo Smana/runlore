@@ -167,9 +167,12 @@ The chart's RBAC is scoped tightly (`deploy/helm/runlore/templates/rbac.yaml`):
   enumerates a kind (`list`) and is registered automatically alongside it. Granting `get` alone
   leaves `list_resources` permanently denied — and the agent reports that as a **data gap rather
   than an error**, so it reasons around the missing evidence and nothing says why.
-  **Adding a rule REPLACES this list rather than merging into it** — a values overlay or Kustomize
-  patch that names one CRD leaves you with that one rule and silently drops the shipped ten, with
-  no install-time error. To extend, copy the whole list and append.
+  **Overriding `rbac.resourceSpecRules` REPLACES this list rather than merging into it** — a values
+  overlay or Kustomize patch that names one CRD leaves you with that one rule and silently drops the
+  shipped ten, with no install-time error. To append custom kinds on top of the shipped defaults
+  without copying them, use **`rbac.extraResourceSpecRules`** on the main chart (and
+  **`extraResourceSpecRules`** on `runlore-reader`); reserve `rbac.resourceSpecRules` for replacing
+  or clearing the defaults outright.
   **It ships populated — this is a default grant, not an opt-in menu**: a stock
   install adds 10 rules — 28 resource types, 23 of them granted nowhere else — of cluster-wide
   `get` and `list`, on top of the ClusterRole's 9 base rules. Set
@@ -180,11 +183,13 @@ The chart's RBAC is scoped tightly (`deploy/helm/runlore/templates/rbac.yaml`):
   the read would return nothing while the grant stayed entirely real, and a cluster-wide
   ServiceAccount read in particular exposes the IRSA / Workload-Identity role ARNs in its
   annotations. It is an **allowlist, never a wildcard**, on purpose: `resources: ["*"]` includes
-  `secrets`. The tool refuses the `Secret` kind before *and* after resolution — a spelling that
-  case-folds to "secret", and any resource literally named `secrets` in any API group, is refused —
-  but that is an application-layer policy. **RBAC is the boundary.** A kind missing from the list is
-  reported to the model as a *denial*, never as a missing object, so a gap degrades the tool instead
-  of fabricating evidence.
+  `secrets`. Both charts enforce these guardrails in `values.schema.json` on `resourceSpecRules` and
+  `extraResourceSpecRules`: `verbs` are restricted to `get`, `list`, or `watch` only, and
+  `resources` can never include `*` or `secrets`. The tool refuses the `Secret` kind before *and*
+  after resolution — a spelling that case-folds to "secret", and any resource literally named
+  `secrets` in any API group, is refused — but that is an application-layer policy. **RBAC is the
+  boundary.** A kind missing from the list is reported to the model as a *denial*, never as a
+  missing object, so a gap degrades the tool instead of fabricating evidence.
 - **Namespaced Role for actions:** only when `rbac.allowActions` is set, `get/patch` on
   `kustomizations`/`helmreleases` over `rbac.actionNamespaces` — a bounded, opt-in blast radius that
   must mirror `config.actions.allow.namespaces`.

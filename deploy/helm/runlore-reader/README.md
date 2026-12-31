@@ -58,4 +58,4 @@ With `serviceAccount.create: true` and `tokenSecret.create: false`, no token `Se
 
 ## Keeping `resourceSpecRules` in sync
 
-`resourceSpecRules` ships with the same 10 default rules as `rbac.resourceSpecRules` in the main `runlore` chart. Because YAML lists replace rather than merge, if you customise `resourceSpecRules` (for example to add operator CRDs), set the same list on **both** the `runlore` and `runlore-reader` charts so `resource_spec` and `list_resources` see the same kinds on every cluster.
+`resourceSpecRules` ships with the same 10 default rules as `rbac.resourceSpecRules` in the main `runlore` chart. To add operator CRDs without copying the defaults or keeping them in sync across upgrades, append them via `extraResourceSpecRules` on `runlore-reader` and `rbac.extraResourceSpecRules` on `runlore` so `resource_spec` and `list_resources` see the same kinds on every cluster. Both fields enforce read-only verbs (`get`, `list`, `watch`) and reject `*` and `secrets` in `resources`. Set `resourceSpecRules: []` only if you want to decline the default grant wholesale.

@@ -724,7 +724,8 @@ rbac:
   # does not add an eleventh rule; it leaves you with ONE, and silently drops the ten
   # below. Everything the agent could previously read — Deployments, Services, PVCs,
   # HPAs, the scrape CRs — becomes "forbidden", with no error at install time and no
-  # warning at runtime. To extend, COPY the whole list and append.
+  # warning at runtime. To extend without copying the defaults, use
+  # `rbac.extraResourceSpecRules` below instead.
   #
   # TO DECLINE THE WHOLE GRANT:
   #
@@ -739,7 +740,8 @@ rbac:
   #
   # CROSSPLANE: before RunLore trusts a known answer it reads whether the object behind the
   # workload is paused. A composite or managed resource of your own API group needs its
-  # rule appended to the COPIED list, or RunLore reports that it could not read it:
+  # rule added via `rbac.extraResourceSpecRules` below, or RunLore reports that it could
+  # not read it:
   #     - apiGroups: ["cloud.example.com"]
   #       resources: ["xsqlinstances", "sqlinstances"]
   #       verbs: ["get", "list"]
@@ -795,6 +797,21 @@ rbac:
     - apiGroups: ["monitoring.coreos.com"]
       resources: ["servicemonitors", "podmonitors", "prometheusrules", "probes"]
       verbs: ["get", "list"]
+  # Additional read-only rules APPENDED to `rbac.resourceSpecRules` in the ClusterRole.
+  # Use this to grant `resource_spec` / `list_resources` access to your own operators'
+  # CRDs (e.g. Crossplane, Cert-Manager) without copying the default list above and
+  # keeping it in sync across chart upgrades.
+  #
+  # Enforced by values.schema.json:
+  #   - verbs: only "get", "list", and "watch" are allowed (read-only).
+  #   - resources: "*" and "secrets" are forbidden (RBAC is the security boundary).
+  #
+  # Example:
+  #   extraResourceSpecRules:
+  #     - apiGroups: ["cloud.example.com"]
+  #       resources: ["xsqlinstances", "sqlinstances"]
+  #       verbs: ["get", "list"]
+  extraResourceSpecRules: []
 
 # Default-deny NetworkPolicy: restrict ingress to the webhook/health port and egress
 # to DNS, HTTPS, the Kubernetes API and the ports of the addresses under `config`

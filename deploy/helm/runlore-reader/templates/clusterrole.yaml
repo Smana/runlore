@@ -42,6 +42,6 @@ rules:
   - apiGroups: ["batch"]
     resources: ["jobs", "cronjobs"]
     verbs: ["get"]
-  {{- with .Values.resourceSpecRules }}
+  {{- with (concat (default list .Values.resourceSpecRules) (default list .Values.extraResourceSpecRules)) }}
   {{- toYaml . | nindent 2 }}
   {{- end }}

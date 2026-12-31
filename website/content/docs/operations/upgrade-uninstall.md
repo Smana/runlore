@@ -43,6 +43,37 @@ clusters:
       pod_log_namespaces: []
 ```
 
+- **Append custom RBAC kinds without copying the default list.** Both charts now accept
+  `rbac.extraResourceSpecRules` (`runlore`) and `extraResourceSpecRules` (`runlore-reader`), which
+  append to the shipped `resourceSpecRules` defaults (verbs are schema-checked to
+  `get`/`list`/`watch` only; `*` and `secrets` are rejected). If you previously copied the default
+  `rbac.resourceSpecRules` (or `resourceSpecRules` on `runlore-reader`) to add CRDs, drop the
+  copied defaults and move only your custom rules:
+
+  Before:
+
+  <!-- docsguard:ignore Helm chart values, not a runlore.yaml -->
+  ```yaml
+  rbac:
+    resourceSpecRules:
+      # … hand-copied defaults from the chart's values.yaml …
+      - apiGroups: ["cloud.example.com"]
+        resources: ["xsqlinstances", "sqlinstances"]
+        verbs: ["get", "list"]
+  ```
+
+  After:
+
+  <!-- docsguard:ignore Helm chart values, not a runlore.yaml -->
+  ```yaml
+  rbac:
+    extraResourceSpecRules:
+      - apiGroups: ["cloud.example.com"]
+        resources: ["xsqlinstances", "sqlinstances"]
+        verbs: ["get", "list"]
+  ```
+
+  (On `runlore-reader`, use the top-level `extraResourceSpecRules` key instead of `resourceSpecRules`.)
 ## Changes in 0.25.0
 
 **A security and reliability release: upgrade soon.** No setting is added or removed.

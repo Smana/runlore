@@ -1363,6 +1363,9 @@ where `pods/log` is granted, namespaced; the strict app-layer `config.investigat
 allowlist **auto-tracks this value** unless overridden, so RBAC scope and app guard never drift —
 installs with out-of-band `pods/log` RBAC in other namespaces should add them to
 `config.investigation.pod_log_namespaces` explicitly),
+`resourceSpecRules` (read-only kind allowlist for `resource_spec`/`list_resources`; setting it
+replaces the shipped defaults), `extraResourceSpecRules` (appended to the defaults; both fields are
+schema-checked to allow only `get`/`list`/`watch` verbs and never `*` or `secrets`),
 `allowActions` (gate for the patch Role), `actionNamespaces` (the patch allowlist — **must mirror
 `config.actions.allow.namespaces`**). See [Security model]({{< relref "security-model.md" >}}).
 

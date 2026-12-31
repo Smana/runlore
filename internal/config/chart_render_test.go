@@ -847,3 +847,334 @@ config:
 		}
 	})
 }
+
+type renderedClusterRoleRule struct {
+	APIGroups     []string `yaml:"apiGroups"`
+	Resources     []string `yaml:"resources"`
+	Verbs         []string `yaml:"verbs"`
+	ResourceNames []string `yaml:"resourceNames,omitempty"`
+}
+
+// renderedClusterRoleRules extracts the rules slice from the single rendered
+// ClusterRole document, preserving rule order and resourceNames.
+func renderedClusterRoleRules(t *testing.T, docs []map[string]any) []renderedClusterRoleRule {
+	t.Helper()
+	crs := ofKind(docs, "ClusterRole")
+	if len(crs) != 1 {
+		t.Fatalf("want one ClusterRole, got %d", len(crs))
+	}
+	raw, err := yaml.Marshal(crs[0])
+	if err != nil {
+		t.Fatalf("marshal ClusterRole: %v", err)
+	}
+	var cr struct {
+		Rules []renderedClusterRoleRule `yaml:"rules"`
+	}
+	if err := yaml.Unmarshal(raw, &cr); err != nil {
+		t.Fatalf("unmarshal ClusterRole: %v", err)
+	}
+	if len(cr.Rules) == 0 {
+		t.Fatal("rendered ClusterRole has no rules")
+	}
+	return cr.Rules
+}
+
+// assertRenderedRunloreConfigValid checks that the rendered ConfigMap's
+// runlore.yaml passes both strict Load and Validate.
+func assertRenderedRunloreConfigValid(t *testing.T, docs []map[string]any) {
+	t.Helper()
+	raw, _ := renderedRunloreConfig(t, docs)
+	p := filepath.Join(t.TempDir(), "runlore.yaml")
+	if err := os.WriteFile(p, []byte(raw), 0o600); err != nil {
+		t.Fatalf("write rendered config: %v", err)
+	}
+	cfg, err := Load(p)
+	if err != nil {
+		t.Fatalf("strict Load rejected rendered config: %v\n%s", err, raw)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate rejected rendered config: %v\n%s", err, raw)
+	}
+}
+
+func TestChartExtraResourceSpecRules(t *testing.T) {
+	const (
+		staticRuleCount      = 10
+		defaultSpecRuleCount = 10
+		defaultTotalRules    = staticRuleCount + defaultSpecRuleCount
+	)
+
+	defaultDocs := renderChart(t, "")
+	defaultRules := renderedClusterRoleRules(t, defaultDocs)
+	if len(defaultRules) != defaultTotalRules {
+		t.Fatalf("default ClusterRole rule count = %d, want %d (%d static + %d default resourceSpecRules)",
+			len(defaultRules), defaultTotalRules, staticRuleCount, defaultSpecRuleCount)
+	}
+	if want := len(readStaticClusterRoleRules(t)) + len(readResourceSpecRules(t)); len(defaultRules) != want {
+		t.Fatalf("default ClusterRole rule count = %d, want %d from static+values", len(defaultRules), want)
+	}
+	assertRenderedRunloreConfigValid(t, defaultDocs)
+
+	wantExtra := []renderedClusterRoleRule{
+		{
+			APIGroups: []string{"cloud.example.com"},
+			Resources: []string{"xsqlinstances", "sqlinstances"},
+			Verbs:     []string{"get", "list", "watch"},
+		},
+		{
+			APIGroups:     []string{""},
+			Resources:     []string{"configmaps"},
+			Verbs:         []string{"get"},
+			ResourceNames: []string{"cluster-metadata"},
+		},
+	}
+
+	const extraValues = `
+rbac:
+  extraResourceSpecRules:
+    - apiGroups: ["cloud.example.com"]
+      resources: ["xsqlinstances", "sqlinstances"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: [""]
+      resources: ["configmaps"]
+      resourceNames: ["cluster-metadata"]
+      verbs: ["get"]
+`
+
+	t.Run("appends extra rules after defaults preserving order", func(t *testing.T) {
+		docs := renderChart(t, extraValues)
+		got := renderedClusterRoleRules(t, docs)
+		if wantLen := len(defaultRules) + len(wantExtra); len(got) != wantLen {
+			t.Fatalf("ClusterRole rule count = %d, want %d", len(got), wantLen)
+		}
+		if !reflect.DeepEqual(got[:len(defaultRules)], defaultRules) {
+			t.Errorf("default rule prefix changed:\ngot:  %+v\nwant: %+v", got[:len(defaultRules)], defaultRules)
+		}
+		if !reflect.DeepEqual(got[len(defaultRules):], wantExtra) {
+			t.Errorf("trailing extra rules mismatch:\ngot:  %+v\nwant: %+v", got[len(defaultRules):], wantExtra)
+		}
+		assertRenderedRunloreConfigValid(t, docs)
+	})
+
+	t.Run("empty resourceSpecRules with non-empty extraResourceSpecRules", func(t *testing.T) {
+		values := `
+rbac:
+  resourceSpecRules: []
+  extraResourceSpecRules:
+    - apiGroups: ["cloud.example.com"]
+      resources: ["xsqlinstances", "sqlinstances"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: [""]
+      resources: ["configmaps"]
+      resourceNames: ["cluster-metadata"]
+      verbs: ["get"]
+`
+		docs := renderChart(t, values)
+		got := renderedClusterRoleRules(t, docs)
+		if wantLen := staticRuleCount + len(wantExtra); len(got) != wantLen {
+			t.Fatalf("ClusterRole rule count = %d, want %d (%d static + %d extra)",
+				len(got), wantLen, staticRuleCount, len(wantExtra))
+		}
+		if !reflect.DeepEqual(got[:staticRuleCount], defaultRules[:staticRuleCount]) {
+			t.Errorf("static rule prefix mismatch:\ngot:  %+v\nwant: %+v",
+				got[:staticRuleCount], defaultRules[:staticRuleCount])
+		}
+		if !reflect.DeepEqual(got[staticRuleCount:], wantExtra) {
+			t.Errorf("trailing extra rules mismatch:\ngot:  %+v\nwant: %+v", got[staticRuleCount:], wantExtra)
+		}
+		assertRenderedRunloreConfigValid(t, docs)
+	})
+
+	for _, tc := range []struct {
+		name   string
+		values string
+	}{
+		{
+			name:   "explicit empty extraResourceSpecRules matches default",
+			values: "rbac:\n  extraResourceSpecRules: []\n",
+		},
+		{
+			name:   "explicit null extraResourceSpecRules matches default",
+			values: "rbac:\n  extraResourceSpecRules: null\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			docs := renderChart(t, tc.values)
+			got := renderedClusterRoleRules(t, docs)
+			if !reflect.DeepEqual(got, defaultRules) {
+				t.Errorf("ClusterRole rules differ from default:\ngot:  %+v\nwant: %+v", got, defaultRules)
+			}
+			assertRenderedRunloreConfigValid(t, docs)
+		})
+	}
+
+	t.Run("accepts real-world secret-adjacent CRDs and subresources", func(t *testing.T) {
+		values := `
+rbac:
+  extraResourceSpecRules:
+    - apiGroups: ["external-secrets.io"]
+      resources: ["externalsecrets", "secretstores", "clustersecretstores"]
+      verbs: ["get", "list"]
+    - apiGroups: ["bitnami.com"]
+      resources: ["sealedsecrets"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: ["apps"]
+      resources: ["deployments/status"]
+      verbs: ["get"]
+`
+		docs := renderChart(t, values)
+		got := renderedClusterRoleRules(t, docs)
+		if wantLen := len(defaultRules) + 3; len(got) != wantLen {
+			t.Fatalf("ClusterRole rule count = %d, want %d", len(got), wantLen)
+		}
+		assertRenderedRunloreConfigValid(t, docs)
+	})
+
+	t.Run("rc.2 values overriding resourceSpecRules without extraResourceSpecRules stays valid", func(t *testing.T) {
+		values := `
+rbac:
+  resourceSpecRules:
+    - apiGroups: ["apps"]
+      resources: ["deployments"]
+      verbs: ["get", "list"]
+`
+		docs := renderChart(t, values)
+		got := renderedClusterRoleRules(t, docs)
+		if wantLen := staticRuleCount + 1; len(got) != wantLen {
+			t.Fatalf("ClusterRole rule count = %d, want %d", len(got), wantLen)
+		}
+		assertRenderedRunloreConfigValid(t, docs)
+	})
+}
+
+func TestChartExtraResourceSpecRulesSchemaRejections(t *testing.T) {
+	tests := []struct {
+		name   string
+		values string
+	}{
+		{
+			name:   "extra verb create",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: [\"widgets\"]\n      verbs: [\"create\"]\n",
+		},
+		{
+			name:   "extra verb update",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: [\"widgets\"]\n      verbs: [\"update\"]\n",
+		},
+		{
+			name:   "extra verb patch",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: [\"widgets\"]\n      verbs: [\"patch\"]\n",
+		},
+		{
+			name:   "extra verb delete",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: [\"widgets\"]\n      verbs: [\"delete\"]\n",
+		},
+		{
+			name:   "extra verb wildcard",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: [\"widgets\"]\n      verbs: [\"*\"]\n",
+		},
+		{
+			name:   "extra mixed verb get and delete",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: [\"widgets\"]\n      verbs: [\"get\", \"delete\"]\n",
+		},
+		{
+			name:   "extra apiGroup wildcard",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"*\"]\n      resources: [\"widgets\"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra resource wildcard",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: [\"*\"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra resource wildcard subresource all",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"\"]\n      resources: [\"*/*\"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra resource wildcard prefix subresource",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"\"]\n      resources: [\"*/status\"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra resource pods wildcard subresource",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"\"]\n      resources: [\"pods/*\"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra resource padded wildcard",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"\"]\n      resources: [\" * \"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra resource secrets",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"\"]\n      resources: [\"secrets\"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra resource secrets uppercase",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"\"]\n      resources: [\"SECRETS\"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra resource secrets subresource",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"\"]\n      resources: [\"secrets/status\"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra resource secrets wildcard subresource",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"\"]\n      resources: [\"secrets/*\"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra resource padded secrets",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"\"]\n      resources: [\" secrets \"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra resource whitespace only",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: [\"   \"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra mixed resource widgets and secrets",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"\"]\n      resources: [\"widgets\", \"secrets\"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra resource empty string",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: [\"\"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra empty verbs",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: [\"widgets\"]\n      verbs: []\n",
+		},
+		{
+			name:   "extra empty resources",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: []\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra empty apiGroups",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: []\n      resources: [\"widgets\"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "extra missing required verbs",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: [\"widgets\"]\n",
+		},
+		{
+			name:   "extra unknown field nonResourceURLs",
+			values: "rbac:\n  extraResourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: [\"widgets\"]\n      verbs: [\"get\"]\n      nonResourceURLs: [\"/metrics\"]\n",
+		},
+		{
+			name:   "resourceSpecRules resource secrets",
+			values: "rbac:\n  resourceSpecRules:\n    - apiGroups: [\"\"]\n      resources: [\"secrets\"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "resourceSpecRules verb patch",
+			values: "rbac:\n  resourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: [\"widgets\"]\n      verbs: [\"patch\"]\n",
+		},
+		{
+			name:   "resourceSpecRules resource wildcard",
+			values: "rbac:\n  resourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: [\"*\"]\n      verbs: [\"get\"]\n",
+		},
+		{
+			name:   "resourceSpecRules verb wildcard",
+			values: "rbac:\n  resourceSpecRules:\n    - apiGroups: [\"example.com\"]\n      resources: [\"widgets\"]\n      verbs: [\"*\"]\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := runChartHelm(t, tc.values, "template", "runlore", chartDir); err == nil {
+				t.Errorf("helm template succeeded for %s, want schema validation error", tc.name)
+			}
+		})
+	}
+}
