@@ -14,6 +14,35 @@ Read the ⚠ BREAKING CHANGES section of every release you cross; the migration 
 are spelled out under
 [Upgrade & Uninstall](https://runlore.io/docs/operations/upgrade-uninstall/).
 
+## [0.26.0](https://github.com/Smana/runlore/compare/v0.25.0...v0.26.0) (2027-01-01)
+
+
+### Features
+
+* **chart,eval,docs:** add runlore-reader chart, egress rules, eval case, E2E tests, and docs (5/5) ([#723](https://github.com/Smana/runlore/issues/723)) ([746a577](https://github.com/Smana/runlore/commit/746a5772bb3c3adcf17e48362c606b0f676c6209))
+* **chart:** add rbac.extraResourceSpecRules and extraResourceSpecRules with schema validation ([#731](https://github.com/Smana/runlore/issues/731)) ([3eae980](https://github.com/Smana/runlore/commit/3eae9803b3e11af737d9096b66cc690175b5d701))
+* **cloud:** add cloud.cloudtrail.exclude_event_names and exclude_principals ([#725](https://github.com/Smana/runlore/issues/725)) ([5bcb307](https://github.com/Smana/runlore/commit/5bcb30729d51e0d6902643ec1f679876a0fab178))
+* **clusters:** add multi-cluster registry, auth clients, scopes, and CLI (1/5) ([#719](https://github.com/Smana/runlore/issues/719)) ([b5ed0e8](https://github.com/Smana/runlore/commit/b5ed0e8e38a6ebda9055e5ffca0d7d34229ebd31))
+* **clusters:** add per-cluster pod_log_namespaces to clusters.registry ([#732](https://github.com/Smana/runlore/issues/732)) ([3b29748](https://github.com/Smana/runlore/commit/3b29748eacef1cc5693e582a7e6df74e8c4a8aa8))
+* **gitops:** add read-only gitops.clone.github_app credential with per-org installations ([#728](https://github.com/Smana/runlore/issues/728)) ([f6b621c](https://github.com/Smana/runlore/commit/f6b621ca34904fbe556d1b3769344fd593926dc6))
+* **kb:** add environment and cluster scoping for knowledge and outcomes (2/5) ([#720](https://github.com/Smana/runlore/issues/720)) ([4077b16](https://github.com/Smana/runlore/commit/4077b1696b6503246ab8634d9597b3e1f4714c01))
+* **scope:** add metrics and logs cluster scope hints, flags, and enforcement (4/5) ([#722](https://github.com/Smana/runlore/issues/722)) ([f15eedc](https://github.com/Smana/runlore/commit/f15eedcbbb18d677eeecfad66eec111d262429c5))
+* **serve:** add multi-cluster alert routing, isolated watches, breakers, and action guards (3/5) ([#721](https://github.com/Smana/runlore/issues/721)) ([b42db6e](https://github.com/Smana/runlore/commit/b42db6e3f7c4c7c90133715760d9a9fa01fd8863))
+
+
+### Bug Fixes
+
+* **clusters:** bound EKS bearer tokens to STS credential expiry and reset on 401 ([#733](https://github.com/Smana/runlore/issues/733)) ([1ce5f76](https://github.com/Smana/runlore/commit/1ce5f760304ccb24431a823bcf3631cdde97b98a))
+* **investigate:** suppress collector-covered pod_logs data gaps and enforce strict pod_log_namespaces allowlist ([#727](https://github.com/Smana/runlore/issues/727)) ([ad21ef1](https://github.com/Smana/runlore/commit/ad21ef1ad21857a8f8e4a5c26832ba6d50f1cb37))
+* **observability:** add cluster log field to serve logs and fix runlore_cluster_watch_up ([#729](https://github.com/Smana/runlore/issues/729)) ([bcd53c9](https://github.com/Smana/runlore/commit/bcd53c922d863024d6324f2569a49e028a53a1b2))
+* **whatchanged,chart:** fetch heads/tags only, bound clone deadline, and default gitops.mirror.dir to PVC ([#726](https://github.com/Smana/runlore/issues/726)) ([086f21e](https://github.com/Smana/runlore/commit/086f21ea3c2361198157e313482aaabbd2bae7c3))
+
+
+### Documentation
+
+* **concepts:** add multi-cluster architecture page and diagram ([#730](https://github.com/Smana/runlore/issues/730)) ([3f702fc](https://github.com/Smana/runlore/commit/3f702fccdeda2a031ee5b8ea5a866dd57424be6c))
+* design multi-cluster serve and plan it in five steps ([#718](https://github.com/Smana/runlore/issues/718)) ([fc6087e](https://github.com/Smana/runlore/commit/fc6087ef2f6360045ff6ce3f1b793bc6033e7aa4))
+
 ## [0.25.0](https://github.com/Smana/runlore/compare/v0.24.0...v0.25.0) (2026-12-29)
 
 
