@@ -7,6 +7,15 @@ How to upgrade RunLore in place, what survives a restart, and how to remove it c
 
 ## Changes in 0.26.0
 
+### From v0.26.0-rc.3
+
+- **EKS spoke authentication stability (no config changes).** Fixes a periodic 5-minute
+  `Unauthorized` outage every 20 minutes on EKS spokes using `auth.type: eks` with a per-cluster
+  `cloud.role_arn`: `RoleCache` now requests 1-hour STS sessions (with a 1-minute credential cache
+  expiry window), `EKSTokenSource` bounds cached bearer tokens to their signing credentials' expiry
+  and refreshes credentials before presigning whenever less than the token TTL remains, and the EKS
+  transport drops the cached token and credentials immediately on HTTP `401`.
+
 ### From v0.26.0-rc.2
 
 - **Per-cluster `pod_log_namespaces` overrides.** Each entry in `clusters.registry[]` can now set
@@ -74,6 +83,7 @@ clusters:
   ```
 
   (On `runlore-reader`, use the top-level `extraResourceSpecRules` key instead of `resourceSpecRules`.)
+
 ## Changes in 0.25.0
 
 **A security and reliability release: upgrade soon.** No setting is added or removed.

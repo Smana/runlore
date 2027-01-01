@@ -5,6 +5,7 @@ package clusters
 import (
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
@@ -12,8 +13,10 @@ import (
 )
 
 const (
-	sessionNamePrefix = "runlore"
-	maxSessionNameLen = 64
+	sessionNamePrefix     = "runlore"
+	maxSessionNameLen     = 64
+	assumeRoleDuration    = time.Hour
+	roleCredsExpiryWindow = time.Minute
 )
 
 // SessionName builds an AWS STS RoleSessionName from podName. It returns
@@ -113,10 +116,13 @@ func (c *RoleCache) Config(roleARN, region string) aws.Config {
 
 	provider := stscreds.NewAssumeRoleProvider(c.newSTS(regionalBase), roleARN, func(o *stscreds.AssumeRoleOptions) {
 		o.RoleSessionName = c.sessionName
+		o.Duration = assumeRoleDuration
 	})
 
 	cfg := regionalBase
-	cfg.Credentials = aws.NewCredentialsCache(provider)
+	cfg.Credentials = aws.NewCredentialsCache(provider, func(o *aws.CredentialsCacheOptions) {
+		o.ExpiryWindow = roleCredsExpiryWindow
+	})
 	c.configs[key] = cfg
 	return cfg
 }

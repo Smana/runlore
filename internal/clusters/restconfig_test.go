@@ -3,6 +3,7 @@
 package clusters
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"k8s.io/client-go/kubernetes"
@@ -217,6 +219,258 @@ func TestRestConfigEKSSendsToken(t *testing.T) {
 	}
 	if !outerWrapped.Load() {
 		t.Errorf("additional cfg.Wrap wrapper was not invoked")
+	}
+}
+
+func TestRestConfigEKSResetsTokenOn401(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu         sync.Mutex
+		seenTokens []string
+	)
+	api := startFakeAPIServer(t, "api.example.net", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seenTokens = append(seenTokens, r.Header.Get("Authorization"))
+		call := len(seenTokens)
+		mu.Unlock()
+		if call == 2 {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"Unauthorized","reason":"Unauthorized","code":401}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"major":"1","minor":"31","gitVersion":"v1.31.0"}`))
+	}))
+
+	roles := NewRoleCache(aws.Config{Region: "us-east-1"}, "runlore-test", (&fakeSTS{}).factory)
+	var mintCount atomic.Int64
+	presigner := &countingPresigner{
+		fn: func() string {
+			n := mintCount.Add(1)
+			return fmt.Sprintf("https://sts.eu-central-1.amazonaws.com/?Action=GetCallerIdentity&X-Amz-Signature=sig-%d", n)
+		},
+	}
+
+	entry := config.ClusterEntry{
+		Name:          "prod-a",
+		Server:        api.server.URL,
+		TLSServerName: "api.example.net",
+		CAData:        string(api.pki.caPEM),
+		Auth: config.ClusterAuth{
+			Type: config.ClusterAuthEKS,
+		},
+		Cloud: &config.Cloud{
+			Provider:    config.CloudAWS,
+			Region:      "eu-central-1",
+			ClusterName: "prod-a-eks",
+			RoleARN:     "arn:aws:iam::111122223333:role/runlore",
+		},
+	}
+
+	cfg, err := RestConfig(entry, Sources{
+		Roles:     roles,
+		UserAgent: "runlore/test",
+		Presign:   func(aws.Config) Presigner { return presigner },
+	})
+	if err != nil {
+		t.Fatalf("RestConfig() error = %v", err)
+	}
+
+	cs, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		t.Fatalf("kubernetes.NewForConfig() error = %v", err)
+	}
+
+	// Request 1 succeeds and caches token 1.
+	if _, err := cs.Discovery().ServerVersion(); err != nil {
+		t.Fatalf("first ServerVersion() error = %v", err)
+	}
+	// Ensure request 2's RoundTrip start timestamp is strictly after token 1's
+	// mint timestamp so client-go's ResetTokenOlderThan(start) resets it.
+	time.Sleep(2 * time.Millisecond)
+
+	// Request 2 returns 401 Unauthorized, which must reset the cached token.
+	if _, err := cs.Discovery().ServerVersion(); err == nil {
+		t.Fatal("second ServerVersion() succeeded, want 401 Unauthorized")
+	}
+
+	// Request 3 must mint a fresh token instead of reusing the rejected one.
+	if _, err := cs.Discovery().ServerVersion(); err != nil {
+		t.Fatalf("third ServerVersion() error = %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seenTokens) != 3 {
+		t.Fatalf("server saw %d requests, want 3", len(seenTokens))
+	}
+	if seenTokens[0] != seenTokens[1] {
+		t.Fatalf("expected request 2 to use cached token 1 (%q vs %q)", seenTokens[0], seenTokens[1])
+	}
+	if seenTokens[2] == seenTokens[1] {
+		t.Fatalf("third request after 401 reused the same cached token %q instead of resetting and minting a fresh one", seenTokens[1])
+	}
+}
+
+type countingPresigner struct {
+	fn func() string
+}
+
+func (c *countingPresigner) PresignGetCallerIdentity(_ context.Context, _ string) (string, error) {
+	return c.fn(), nil
+}
+
+func TestRestConfigEKS401ResetsCredentialsAndAvoidsThunderingHerd(t *testing.T) {
+	t.Parallel()
+
+	const staleWorkers = 4
+
+	staleInFlight := make(chan struct{}, staleWorkers)
+	releaseStale401s := make(chan struct{})
+	var rejectSession1 atomic.Bool
+
+	api := startFakeAPIServer(t, "api.example.net", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		sess, err := parseEKSBearerSessionToken(bearer)
+		if err != nil {
+			t.Errorf("parseEKSBearerSessionToken: %v", err)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if rejectSession1.Load() && sess == "session-1" {
+			// Hold concurrent stale requests if requested via header so their
+			// 401 responses arrive AFTER a fresher session-2 token is cached.
+			if r.Header.Get("X-Hold-Stale") == "1" {
+				staleInFlight <- struct{}{}
+				<-releaseStale401s
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"Unauthorized","reason":"Unauthorized","code":401}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"major":"1","minor":"31","gitVersion":"v1.31.0"}`))
+	}))
+
+	fake := &clockFakeSTS{
+		now:      time.Now,
+		lifetime: time.Hour,
+	}
+	roles := NewRoleCache(aws.Config{Region: "us-east-1"}, "runlore-test", fake.factory)
+
+	entry := config.ClusterEntry{
+		Name:          "prod-a",
+		Server:        api.server.URL,
+		TLSServerName: "api.example.net",
+		CAData:        string(api.pki.caPEM),
+		Auth: config.ClusterAuth{
+			Type: config.ClusterAuthEKS,
+		},
+		Cloud: &config.Cloud{
+			Provider:    config.CloudAWS,
+			Region:      "eu-central-1",
+			ClusterName: "prod-a-eks",
+			RoleARN:     "arn:aws:iam::111122223333:role/runlore",
+		},
+	}
+
+	// Use the default NewSTSPresigner (Presign == nil) to exercise real
+	// RoleCache + CredentialsCache invalidation through client-go transport.
+	cfg, err := RestConfig(entry, Sources{
+		Roles:     roles,
+		UserAgent: "runlore/test",
+	})
+	if err != nil {
+		t.Fatalf("RestConfig() error = %v", err)
+	}
+
+	httpClient, err := rest.HTTPClientFor(cfg)
+	if err != nil {
+		t.Fatalf("rest.HTTPClientFor() error = %v", err)
+	}
+
+	doVersion := func(holdStale bool) (int, error) {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, api.server.URL+"/version", nil)
+		if err != nil {
+			return 0, err
+		}
+		if holdStale {
+			req.Header.Set("X-Hold-Stale", "1")
+		}
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode, nil
+	}
+
+	// Request 1 succeeds using AssumeRole #1 (session-1).
+	if code, err := doVersion(false); err != nil || code != http.StatusOK {
+		t.Fatalf("initial request = (%d, %v), want (200, nil)", code, err)
+	}
+	if got := fake.callCount(); got != 1 {
+		t.Fatalf("AssumeRole calls after request 1 = %d, want 1", got)
+	}
+	if got := decodeEKSBearerSessionToken(t, strings.TrimPrefix(api.authHeader(), "Bearer ")); got != "session-1" {
+		t.Fatalf("initial session = %q, want session-1", got)
+	}
+
+	// Advance past token 1's cachedAt timestamp, then reject session-1.
+	time.Sleep(2 * time.Millisecond)
+	rejectSession1.Store(true)
+
+	// Start concurrent requests that all pick up cached session-1 before reset.
+	var wg sync.WaitGroup
+	for range staleWorkers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if code, err := doVersion(true); err != nil || code != http.StatusUnauthorized {
+				t.Errorf("concurrent stale request = (%d, %v), want (401, nil)", code, err)
+			}
+		}()
+	}
+	for range staleWorkers {
+		<-staleInFlight
+	}
+
+	// One unheld request gets 401 and resets both the bearer token AND
+	// RoleCache's CredentialsCache.
+	if code, err := doVersion(false); err != nil || code != http.StatusUnauthorized {
+		t.Fatalf("triggering 401 request = (%d, %v), want (401, nil)", code, err)
+	}
+
+	// Next request mints fresh credentials (AssumeRole #2, session-2) and succeeds.
+	if code, err := doVersion(false); err != nil || code != http.StatusOK {
+		t.Fatalf("post-401 recovery request = (%d, %v), want (200, nil)", code, err)
+	}
+	if got := fake.callCount(); got != 2 {
+		t.Fatalf("AssumeRole calls after 401 recovery = %d, want 2", got)
+	}
+	if got := decodeEKSBearerSessionToken(t, strings.TrimPrefix(api.authHeader(), "Bearer ")); got != "session-2" {
+		t.Fatalf("recovered session = %q, want session-2", got)
+	}
+
+	// Release the concurrent stale 401 responses. Because those requests started
+	// before session-2 was minted, they must NOT reset session-2 or trigger a
+	// thundering herd of AssumeRole refreshes.
+	close(releaseStale401s)
+	wg.Wait()
+
+	if code, err := doVersion(false); err != nil || code != http.StatusOK {
+		t.Fatalf("post-stale-401 request = (%d, %v), want (200, nil)", code, err)
+	}
+	if got := fake.callCount(); got != 2 {
+		t.Fatalf("AssumeRole calls after concurrent stale 401s = %d, want 2 (no thundering herd)", got)
+	}
+	if got := decodeEKSBearerSessionToken(t, strings.TrimPrefix(api.authHeader(), "Bearer ")); got != "session-2" {
+		t.Fatalf("session after concurrent stale 401s = %q, want session-2", got)
 	}
 }
 
