@@ -197,7 +197,7 @@ func restConfigEKS(e config.ClusterEntry, s Sources) (*rest.Config, error) {
 	tokSrc := NewEKSTokenSource(presign(awsCfg), e.Cloud.ClusterName, time.Now)
 
 	cfg.Wrap(noRedirectWrapper(e.Name))
-	cfg.Wrap(transport.TokenSourceWrapTransport(tokSrc))
+	cfg.Wrap(transport.ResettableTokenSourceWrapTransport(tokSrc))
 	return cfg, nil
 }
 

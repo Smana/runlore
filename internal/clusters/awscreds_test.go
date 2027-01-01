@@ -76,6 +76,9 @@ func TestRoleCacheSharesOneAssumeRole(t *testing.T) {
 	if got := aws.ToString(call.RoleSessionName); got != "runlore-pod-0" {
 		t.Errorf("RoleSessionName = %q, want %q", got, "runlore-pod-0")
 	}
+	if got, want := aws.ToInt32(call.DurationSeconds), int32(time.Hour/time.Second); got != want {
+		t.Errorf("DurationSeconds = %d, want %d (1h)", got, want)
+	}
 }
 
 func TestRoleCacheSeparatesRegions(t *testing.T) {
